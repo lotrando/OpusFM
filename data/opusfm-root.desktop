@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpusFM (root)
+GenericName=File Manager as root
+GenericName[cs]=Správce souborů jako root
+Comment=OpusFM started as root with the settings of the current user
+Comment[cs]=OpusFM spuštěný jako root s nastavením aktuálního uživatele
+Exec=opusfm-root
+Icon=opusfm
+Terminal=false
+Categories=System;FileTools;FileManager;GTK;
+Keywords=files;manager;root;sudo;admin;

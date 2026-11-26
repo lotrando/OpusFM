@@ -1,0 +1,4 @@
+#!/bin/sh
+# Graphical password window for `sudo -A` (SUDO_ASKPASS).
+# (also SSH_ASKPASS for git; GTK / driver warnings must not end up in git's output)
+exec opusfm --askpass "$@" 2>/dev/null

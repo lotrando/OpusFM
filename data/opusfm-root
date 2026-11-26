@@ -1,0 +1,38 @@
+#!/bin/sh
+# Starts OpusFM as root. The graphics session (Wayland or X11) is handed over because sudo drops it.
+# On the first start root copies the settings of the calling user (OPUSFM_SEED_DIR).
+bin="$(command -v opusfm)" || { echo "opusfm-root: opusfm not found" >&2; exit 1; }
+if [ "$(id -u)" = 0 ]; then exec "$bin" "$@"; fi
+
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/opusfm"
+# The Wayland socket is handed over as a full path, so root does not get the user's XDG_RUNTIME_DIR: there a root
+# process would write files (dconf …) that the user's programs then cannot change (broken GTK settings, fonts).
+# Root keeps its GTK settings in memory only (GSETTINGS_BACKEND=memory) and talks to no session bus of the user.
+wl=""
+if [ -n "$WAYLAND_DISPLAY" ]; then
+    case "$WAYLAND_DISPLAY" in
+        /*) wl="$WAYLAND_DISPLAY" ;;
+        *)  wl="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$WAYLAND_DISPLAY" ;;
+    esac
+fi
+set -- env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR \
+    ${wl:+WAYLAND_DISPLAY="$wl"} \
+    ${DISPLAY:+DISPLAY="$DISPLAY"} \
+    ${XAUTHORITY:+XAUTHORITY="$XAUTHORITY"} \
+    ${GDK_BACKEND:+GDK_BACKEND="$GDK_BACKEND"} \
+    GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
+    OPUSFM_SEED_DIR="$cfg" "$bin" "$@"
+
+command -v sudo >/dev/null 2>&1 || { echo "opusfm-root: sudo not found" >&2; exit 1; }
+
+# 1) sudo without a password (NOPASSWD): start straight away.
+if sudo -n true 2>/dev/null; then exec sudo "$@"; fi
+
+# 2) Graphical password window (opusfm --askpass) through sudo -A.
+askpass="$(dirname "$bin")/opusfm-askpass"
+if [ -x "$askpass" ] && { [ -n "$WAYLAND_DISPLAY" ] || [ -n "$DISPLAY" ]; }; then
+    SUDO_ASKPASS="$askpass" exec sudo -A "$@"
+fi
+
+# 3) Started from a terminal, or no graphics: ask in the terminal like a normal sudo.
+exec sudo "$@"

@@ -1,0 +1,952 @@
+#include "buttoncfg.hh"
+
+#include <glib.h>
+#include <glib/gstdio.h>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace bcfg {
+
+std::string format(const Func &f) {
+    if (f.id.empty()) return "";
+    return f.arg.empty() ? f.id : f.id + " " + f.arg;
+}
+
+Func parse(const std::string &text) {
+    Func f;
+    size_t b = text.find_first_not_of(" \t");
+    if (b == std::string::npos) return f;
+    size_t sp = text.find_first_of(" \t", b);
+    f.id = text.substr(b, sp == std::string::npos ? std::string::npos : sp - b);
+    if (sp != std::string::npos) {
+        size_t a = text.find_first_not_of(" \t", sp);
+        if (a != std::string::npos) f.arg = text.substr(a);
+    }
+    return f;
+}
+
+Override *Config::find(int bank, int slot) {
+    auto it = slots.find({bank, slot});
+    return it == slots.end() ? nullptr : &it->second;
+}
+
+const Override *Config::find(int bank, int slot) const {
+    auto it = slots.find({bank, slot});
+    return it == slots.end() ? nullptr : &it->second;
+}
+
+std::string path() {
+    if (const char *e = g_getenv("OPUSFM_BUTTONS"); e && *e) return e;
+    gchar *p = g_build_filename(g_get_user_config_dir(), "opusfm", "buttons.conf", nullptr);
+    std::string s = p;
+    g_free(p);
+    return s;
+}
+
+void Config::resize(int new_rows, int new_cols) {
+    if (new_rows < 1) new_rows = 1;
+    if (new_cols < 1) new_cols = 1;
+    std::map<std::pair<int, int>, Override> out;
+    for (auto &[key, o] : slots) {
+        int bank = key.first, slot = key.second;
+        if (bank == kPathBank) {                       // one column: slot = row
+            if (slot < std::max(new_rows, path_rows)) out[{bank, slot}] = o;
+            else if (o.any()) hidden[{bank, slot, 0}] = o;
+            continue;
+        }
+        int r = cols > 0 ? slot / cols : 0, c = cols > 0 ? slot % cols : slot;
+        if (r < new_rows && c < new_cols) out[{bank, r * new_cols + c}] = o;
+        else if (o.any()) hidden[{bank, r, c}] = o;    // kept out of sight, not deleted
+    }
+    // Hidden buttons that fit into the new grid come back (unless the place is taken by a button now).
+    for (auto it = hidden.begin(); it != hidden.end();) {
+        auto [bank, r, c] = it->first;
+        bool fits, path = bank == kPathBank;
+        int slot;
+        if (path) { slot = r; fits = slot < std::max(new_rows, path_rows); }
+        else { slot = r * new_cols + c; fits = r < new_rows && c < new_cols; }
+        if (fits) {
+            auto cur = out.find({bank, slot});
+            if (cur == out.end() || !cur->second.any()) { out[{bank, slot}] = it->second; it = hidden.erase(it); continue; }
+        }
+        ++it;
+    }
+    slots = std::move(out);
+    rows = new_rows;
+    cols = new_cols;
+}
+
+void Config::remove_bank(int bank) {
+    std::map<std::pair<int, int>, Override> out;
+    for (auto &[key, o] : slots) {
+        if (key.first == kPathBank || key.first < bank) out[key] = o;
+        else if (key.first > bank) out[{key.first - 1, key.second}] = o;
+    }
+    slots = std::move(out);
+    if (banks > 1) --banks;
+}
+
+void Config::set_banks(int n) {
+    if (n < 1) n = 1;
+    for (auto it = slots.begin(); it != slots.end();) {
+        if (it->first.first != kPathBank && it->first.first >= n) it = slots.erase(it);
+        else ++it;
+    }
+    banks = n;
+}
+
+void Config::swap_slots(int bank, int a, int b) {
+    if (a == b) return;
+    Override oa = slots.count({bank, a}) ? slots[{bank, a}] : Override{};
+    Override ob = slots.count({bank, b}) ? slots[{bank, b}] : Override{};
+    slots[{bank, a}] = ob;
+    slots[{bank, b}] = oa;
+}
+
+void Config::copy_slot(int bank, int from, int to) {
+    if (from == to) return;
+    slots[{bank, to}] = slots.count({bank, from}) ? slots[{bank, from}] : Override{};
+}
+
+void Config::swap_side(int bank, int a, int sa, int b, int sb) {
+    if (a == b && sa == sb) return;
+    Side x = slots[{bank, a}].side[sa];
+    Side y = slots[{bank, b}].side[sb];
+    slots[{bank, a}].side[sa] = y;
+    slots[{bank, b}].side[sb] = x;
+}
+
+void Config::copy_side(int bank, int from, int sf, int to, int st) {
+    if (from == to && sf == st) return;
+    Side x = slots[{bank, from}].side[sf];
+    slots[{bank, to}].side[st] = x;
+}
+
+namespace {
+
+bool has(GKeyFile *kf, const char *group, const char *key) { return g_key_file_has_key(kf, group, key, nullptr); }
+
+std::string get(GKeyFile *kf, const char *group, const char *key) {
+    gchar *v = g_key_file_get_string(kf, group, key, nullptr);
+    std::string s = v ? v : "";
+    g_free(v);
+    return s;
+}
+
+} // namespace
+
+// Default layout, written as buttons.conf on the first start (the user can then edit it freely).
+static const char *kDefaultText = R"CFG([layout]
+owned=true
+rows=7
+cols=8
+banks=1
+path_rows=9
+
+[ui]
+selected=rgba(53,132,228,0.35)
+cursor=rgba(53,132,228,0.35)
+active=rgb(153,193,241)
+font_list=Roboto Condensed, 12px
+font_buttons=Inter Medium 12px
+font_tabs=Roboto Condensed, Medium 12px
+font_status=JetBrains Mono Semi-Bold 12px
+font_code=JetBrains Mono 12px
+up_mode=off
+up_width=16
+path_width=230
+path_side=left
+close_to_tray=1
+mpv_hwdec=auto-safe
+col_owner=1
+player_docked=1
+player_title=50
+yt_layout=side
+path_pos=top
+status_pos=bottom
+tab_height=compact
+tab_gap=2
+tab_radius=3
+tab_expand=1
+yt_size_top=1885x604
+yt_size_side=2168x838
+col_group=1
+col_comment=1
+columns_left=name,size,mtime,mode,ext,type
+columns_right=name,size,mtime,mode,owner,group,ext,type
+column_order=ext,size,mtime,mode,owner,group,type,comment
+name_noext=1
+start_left=~
+start_right=/
+grid_left=0
+icons_dirs=1
+icons_files=1
+
+[media]
+bg=rgb(26,95,180)
+
+[b0.0]
+key=F3
+label=F3 - View
+fg=rgb(246,211,45)
+left=view
+
+[b0.1]
+key=F4
+label=F4 - Edit
+fg=rgb(0,0,0)
+bg=rgb(255,163,72)
+left=edit
+
+[b0.2]
+key=F5
+label=F5 - Copy
+fg=rgb(0,0,0)
+bg=rgb(246,211,45)
+left=copy
+right_label=Copy As
+right_fg=rgb(249,240,107)
+right_bg=rgb(94,92,100)
+right=copy_as
+
+[b0.3]
+key=F6
+label=F6 - Move
+fg=rgb(0,0,0)
+bg=rgb(255,120,0)
+left=move
+right_label=Move As
+right_fg=rgb(255,190,111)
+right_bg=rgb(94,92,100)
+right=move_as
+
+[b0.4]
+key=F7
+label=F7 - New Directory
+fg=rgb(255,255,255)
+bg=rgb(98,160,234)
+left=mkdir
+
+[b0.5]
+label=F8 - Delete
+fg=rgb(255,255,255)
+bg=rgb(224,27,36)
+left=delete
+right_label=Move to Trash
+right_fg=rgb(246,97,81)
+right_bg=rgb(94,92,100)
+right=trash
+
+[b0.6]
+key=F2
+label=F2 - Rename
+fg=rgb(255,255,255)
+bg=rgb(145,65,172)
+left=rename
+right_key=<Shift>F2
+right_label=Batch Rename
+right_fg=rgb(220,138,221)
+right_bg=rgb(94,92,100)
+right=batch_rename
+
+[b0.7]
+label=Symlink
+fg=rgb(0,0,0)
+bg=rgb(192,191,188)
+left=symlink
+
+[b0.8]
+label=Select All
+fg=rgb(246,211,45)
+bg=rgb(53,132,228)
+left=select_all
+right_label=Select All Other
+right_fg=rgb(153,193,241)
+right_bg=rgb(94,92,100)
+right=select_all_other
+
+[b0.9]
+label=Select None
+fg=rgb(153,193,241)
+bg=rgb(53,132,228)
+left=select_none
+right_label=Select None Other
+right_fg=rgb(153,193,241)
+right_bg=rgb(94,92,100)
+right=select_none_other
+
+[b0.10]
+label=Invert Selection
+fg=rgb(0,0,0)
+bg=rgb(38,162,105)
+left=select_invert
+right_label=Invert Other
+right_fg=rgb(143,240,164)
+right_bg=rgb(94,92,100)
+right=select_invert_other
+
+[b0.11]
+label=Hidden
+fg=rgb(255,120,0)
+left=hidden
+right_label=Hidden Other
+right_fg=rgb(255,163,72)
+right_bg=rgb(94,92,100)
+right=hidden_other
+
+[b0.12]
+label=Reload
+fg=rgb(0,0,0)
+bg=rgb(143,240,164)
+left=reload
+right_label=Reload Other
+right_fg=rgb(143,240,164)
+right_bg=rgb(94,92,100)
+right=reload_other
+
+[b0.13]
+label=Parent
+fg=rgb(153,193,241)
+left=up
+right_label=Parent Other
+right_fg=rgb(153,193,241)
+right_bg=rgb(94,92,100)
+right=up_other
+
+[b0.14]
+label=Grid / List
+fg=rgb(229,165,10)
+bg=rgb(94,92,100)
+left=view_grid
+
+[b0.15]
+label=Fit Columns
+fg=rgb(0,0,0)
+bg=rgb(192,191,188)
+left=columns_fit
+right_label=Reset Columns
+right_fg=rgb(255,255,255)
+right_bg=rgb(94,92,100)
+right=columns_reset
+
+[b0.16]
+label=New Tab
+fg=rgb(153,193,241)
+left=tab_new
+right_label=Close Tab
+right_fg=rgb(153,193,241)
+right_bg=rgb(94,92,100)
+right=tab_close
+
+[b0.17]
+label=Next Tab
+fg=rgb(153,193,241)
+left=tab_next
+right_label=Previous Tab
+right_fg=rgb(153,193,241)
+right_bg=rgb(94,92,100)
+right=tab_prev
+
+[b0.18]
+label=Swap Panels
+fg=rgb(192,97,203)
+left=swap
+right_label=Switch Lister
+right_fg=rgb(220,138,221)
+right_bg=rgb(94,92,100)
+right=switch_lister
+
+[b0.19]
+label=Mirror Panel
+fg=rgb(192,97,203)
+left=mirror
+right_label=Mirror Back
+right_fg=rgb(220,138,221)
+right_bg=rgb(94,92,100)
+right=mirror_back
+
+[b0.20]
+label=Copy Lister
+fg=rgb(192,97,203)
+left=lister_copy
+right_label=Copy Lister Back
+right_fg=rgb(220,138,221)
+right_bg=rgb(94,92,100)
+right=lister_copy_back
+
+[b0.21]
+label=Directory Sizes
+fg=rgb(246,211,45)
+left=dirsize
+
+[b0.22]
+key=<Control>f
+label=Find
+fg=rgb(249,240,107)
+bg=rgb(192,97,203)
+left=find
+
+[b0.23]
+label=Apps
+fg=rgb(0,0,0)
+bg=rgb(153,193,241)
+left=apps
+right_label=Tox
+right_fg=rgb(143,240,164)
+right_bg=rgb(94,92,100)
+right=tox
+
+[b0.24]
+label=Permissions
+fg=rgb(249,240,107)
+bg=rgb(191,64,64)
+left=perms
+
+[b0.25]
+label=Comment
+fg=rgb(255,255,255)
+bg=rgb(129,61,156)
+left=comment
+right_label=Version
+right_fg=rgb(220,138,221)
+right_bg=rgb(94,92,100)
+right=version
+
+[b0.26]
+label=Checksum
+fg=rgb(53,132,228)
+bg=rgb(255,255,255)
+left=checksum
+
+[b0.27]
+label=Diff Text
+fg=rgb(38,162,105)
+bg=rgb(0,0,0)
+left=diff
+right_label=Compare
+right_fg=rgb(237,51,59)
+right_bg=rgb(94,92,100)
+right=compare
+
+[b0.28]
+label=Preview
+fg=rgb(0,0,0)
+bg=rgb(220,138,221)
+left=preview
+right_label=Image Viewer
+right_fg=rgb(220,138,221)
+right_bg=rgb(94,92,100)
+right=image
+
+[b0.29]
+label=Play
+fg=rgb(0,0,0)
+bg=rgb(255,120,0)
+left=play
+right_label=Play URL
+right_fg=rgb(255,190,111)
+right_bg=rgb(94,92,100)
+right=play_url
+
+[b0.30]
+label=Markdown
+fg=rgb(249,240,107)
+left=markdown
+right_label=Documentation
+right_fg=rgb(249,240,107)
+right_bg=rgb(94,92,100)
+right=documentation
+
+[b0.31]
+label=YT Viewer
+fg=rgb(255,255,255)
+bg=rgb(191,64,64)
+left=youtube
+
+[b0.32]
+label=Create ZIP Recursive
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+
+[b0.33]
+label=Create RAR Recursive
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell rar a -r {op}/{Rs{Name of the archive}{archive}}.rar {a}
+
+[b0.34]
+label=Create 7Z Recursive
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell 7z a {op}/{Rs{Name of the archive}{archive}}.7z {a}
+
+[b0.35]
+label=Create TAR.GZ
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell tar czf {op}/{Rs{Name of the archive}{archive}}.tar.gz {a}
+
+[b0.36]
+label=Create TAR.XZ
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell tar cJf {op}/{Rs{Name of the archive}{archive}}.tar.xz {a}
+
+[b0.37]
+label=Create TAR.ZST
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell tar --zstd -cf {op}/{Rs{Name of the archive}{archive}}.tar.zst {a}
+
+[b0.38]
+label=Create LHA
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell lha a {op}/{Rs{Name of the archive}{archive}}.lha {a}
+
+[b0.39]
+label=Unpack
+fg=rgb(0,0,0)
+bg=rgb(38,162,105)
+left=shell for f in {a}; do 7z x "$f" -o{op}; done
+right_label=Unpack to Folders
+right_fg=rgb(143,240,164)
+right_bg=rgb(94,92,100)
+right=shell for f in {a}; do mkdir -p {op}/"${f%.*}" && 7z x "$f" -o{op}/"${f%.*}"; done
+
+[b0.40]
+label=Create ZIP Separate
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell for f in {a}; do zip -r {op}/"${f%.*}.zip" "$f"; done
+
+[b0.41]
+label=Create RAR Separate
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell for f in {a}; do rar a -r {op}/"${f%.*}.rar" "$f"; done
+
+[b0.42]
+label=Create 7Z Separate
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell for f in {a}; do 7z a {op}/"${f%.*}.7z" "$f"; done
+
+[b0.43]
+label=Create TAR.GZ Separate
+fg=rgb(0,0,0)
+bg=rgb(238,170,68)
+left=shell for f in {a}; do tar czf {op}/"${f%.*}.tar.gz" "$f"; done
+
+[b0.44]
+label=Unpack LHA
+fg=rgb(0,0,0)
+bg=rgb(38,162,105)
+left=shell for f in {a}; do (cd {op} && lha x "$f"); done
+right_label=Unpack LHA to Folders
+right_fg=rgb(143,240,164)
+right_bg=rgb(94,92,100)
+right=shell for f in {a}; do d={op}/"$(basename "${f%.*}")"; mkdir -p "$d" && (cd "$d" && lha x "$f"); done
+
+[b0.45]
+label=YT Opus Audio
+fg=rgb(255,255,255)
+bg=rgb(246,97,81)
+left=shell progress: yt-dlp -f bestaudio --extract-audio --audio-format opus '{Rs{YouTube URL (audio)}{}}'
+
+[b0.46]
+label=YT MKV Video
+fg=rgb(255,255,255)
+bg=rgb(246,97,81)
+left=shell progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mkv '{Rs{YouTube URL (video)}{}}'
+
+[b0.47]
+label=YT MP4 Video
+fg=rgb(255,255,255)
+bg=rgb(246,97,81)
+left=shell progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mp4 '{Rs{YouTube URL (video)}{}}'
+
+[b0.48]
+label=Terminal Here
+fg=rgb(224,27,36)
+bg=rgb(0,0,0)
+left=terminal
+
+[b0.49]
+label=Command Line
+fg=rgb(224,27,36)
+bg=rgb(0,0,0)
+left=cmdline
+right_label=OpusFM as Root
+right_fg=rgb(246,97,81)
+right_bg=rgb(94,92,100)
+right=as_root
+
+[b0.50]
+label=Run Script
+fg=rgb(87,227,137)
+bg=rgb(0,0,0)
+left=script
+right_label=Edit Path
+right_fg=rgb(143,240,164)
+right_bg=rgb(94,92,100)
+right=enter_path
+
+[b0.51]
+label=SSH
+fg=rgb(0,0,0)
+bg=rgb(165,29,45)
+left=ssh
+
+[b0.52]
+label=Connections
+fg=rgb(0,0,0)
+bg=rgb(152,106,68)
+left=connect
+
+[b0.53]
+label=Tox
+fg=rgb(0,0,0)
+bg=rgb(38,162,105)
+left=tox
+
+[b0.54]
+key=<Control>comma
+label=Settings
+fg=rgb(245,194,17)
+left=settings
+
+[b0.55]
+label=Quit
+fg=rgb(246,97,81)
+left=quit
+
+[b1000.0]
+label=HOME
+fg=rgb(143,240,164)
+left=goto ~
+right=goto_other ~
+
+[b1000.1]
+label=DESKTOP
+fg=rgb(249,240,107)
+left=goto ~/Desktop
+right=goto_other ~/Desktop
+
+[b1000.2]
+label=DOWNLOADS
+fg=rgb(255,163,72)
+left=goto ~/Downloads
+right=goto_other ~/Downloads
+
+[b1000.3]
+label=DOCUMENTS
+fg=rgb(153,193,241)
+left=goto ~/Documents
+right=goto_other ~/Documents
+
+[b1000.4]
+label=MUSIC
+fg=rgb(153,193,241)
+left=goto ~/Music
+right=goto_other ~/Music
+
+[b1000.5]
+label=PICTURES
+fg=rgb(153,193,241)
+left=goto ~/Pictures
+right=goto_other ~/Pictures
+
+[b1000.6]
+label=VIDEOS
+fg=rgb(153,193,241)
+left=goto ~/Videos
+right=goto_other ~/Videos
+
+[b1000.7]
+label=PUBLIC
+fg=rgb(153,193,241)
+left=goto ~/Public
+right=goto_other ~/Public
+
+[b1000.8]
+label=TRASH
+fg=rgb(246,211,45)
+bg=rgb(0,0,0)
+left=goto ~/.local/share/Trash/files
+right=goto_other ~/.local/share/Trash/files
+)CFG";
+
+void ensure_default() {
+    std::string file = path();
+    if (g_file_test(file.c_str(), G_FILE_TEST_EXISTS)) return;
+    gchar *dir = g_path_get_dirname(file.c_str());
+    g_mkdir_with_parents(dir, 0700);
+    g_free(dir);
+    g_file_set_contents(file.c_str(), kDefaultText, -1, nullptr);
+}
+
+namespace {
+const char *const kOvKeys[2][4] = {{"label", "fg", "bg", "left"}, {"right_label", "right_fg", "right_bg", "right"}};
+const char *const kOvHot[2] = {"key", "right_key"};
+
+Override read_override(GKeyFile *kf, const char *group) {
+    Override o;
+    for (int s = 0; s < 2; ++s) {
+        Side &sd = o.side[s];
+        if ((sd.has_key = has(kf, group, kOvHot[s]))) {
+            sd.key = get(kf, group, kOvHot[s]);
+            if (sd.key.empty()) sd.has_key = false;
+        }
+        if ((sd.has_label = has(kf, group, kOvKeys[s][0]))) sd.label = get(kf, group, kOvKeys[s][0]);
+        if ((sd.has_fg = has(kf, group, kOvKeys[s][1])))    sd.fg = get(kf, group, kOvKeys[s][1]);
+        if ((sd.has_bg = has(kf, group, kOvKeys[s][2])))    sd.bg = get(kf, group, kOvKeys[s][2]);
+        if ((sd.has_func = has(kf, group, kOvKeys[s][3])))  sd.func = parse(get(kf, group, kOvKeys[s][3]));
+    }
+    return o;
+}
+
+void write_override(GKeyFile *kf, const std::string &g, const Override &o) {
+    for (int s = 0; s < 2; ++s) {
+        const Side &sd = o.side[s];
+        if (sd.has_key && !sd.key.empty()) g_key_file_set_string(kf, g.c_str(), kOvHot[s], sd.key.c_str());
+        if (sd.has_label) g_key_file_set_string(kf, g.c_str(), kOvKeys[s][0], sd.label.c_str());
+        if (sd.has_fg)    g_key_file_set_string(kf, g.c_str(), kOvKeys[s][1], sd.fg.c_str());
+        if (sd.has_bg)    g_key_file_set_string(kf, g.c_str(), kOvKeys[s][2], sd.bg.c_str());
+        if (sd.has_func)  g_key_file_set_string(kf, g.c_str(), kOvKeys[s][3], format(sd.func).c_str());
+    }
+}
+}  // namespace
+
+namespace {
+void parse(GKeyFile *kf, Config &out);
+}
+
+bool load(Config &out) {
+    GKeyFile *kf = g_key_file_new();
+    if (!g_key_file_load_from_file(kf, path().c_str(), G_KEY_FILE_NONE, nullptr)) {
+        g_key_file_free(kf);
+        return false;
+    }
+    parse(kf, out);
+    g_key_file_free(kf);
+    return true;
+}
+
+bool load_default(Config &out) {
+    GKeyFile *kf = g_key_file_new();
+    bool ok = g_key_file_load_from_data(kf, kDefaultText, -1, G_KEY_FILE_NONE, nullptr);
+    if (ok) parse(kf, out);
+    g_key_file_free(kf);
+    return ok;
+}
+
+namespace {
+void parse(GKeyFile *kf, Config &out) {
+    if (g_key_file_has_group(kf, "layout")) {
+        GError *e = nullptr;
+        out.owned = g_key_file_get_boolean(kf, "layout", "owned", &e);
+        if (e) { g_error_free(e); out.owned = false; }
+        auto geti = [&](const char *k, int def) {
+            GError *er = nullptr;
+            int v = g_key_file_get_integer(kf, "layout", k, &er);
+            if (er) { g_error_free(er); return def; }
+            return v;
+        };
+        out.rows = std::max(1, geti("rows", 1));
+        out.cols = std::max(1, geti("cols", 1));
+        out.banks = std::max(1, geti("banks", 1));
+        out.path_rows = std::max(0, geti("path_rows", 0));
+    }
+
+    out.ui_selected = get(kf, "ui", "selected");
+    out.ui_selected_text = get(kf, "ui", "selected_text");
+    out.ui_cursor = get(kf, "ui", "cursor");
+    out.ui_active = get(kf, "ui", "active");
+    out.ui_root_selected = get(kf, "ui", "root_selected");
+    out.ui_root_active = get(kf, "ui", "root_active");
+    out.font_list = get(kf, "ui", "font_list");
+    out.font_buttons = get(kf, "ui", "font_buttons");
+    out.font_tabs = get(kf, "ui", "font_tabs");
+    out.font_status = get(kf, "ui", "font_status");
+    out.font_code = get(kf, "ui", "font_code");
+    out.up_mode = get(kf, "ui", "up_mode");
+    out.up_width = get(kf, "ui", "up_width");
+    out.path_width = get(kf, "ui", "path_width");
+    out.path_side = get(kf, "ui", "path_side");
+    out.close_to_tray = get(kf, "ui", "close_to_tray");
+    out.tray_cover = get(kf, "ui", "tray_cover");
+    out.preview_mode = get(kf, "ui", "preview_mode");
+    out.preview_size = get(kf, "ui", "preview_size");
+    out.mpv_hwdec = get(kf, "ui", "mpv_hwdec");
+    out.col_owner = get(kf, "ui", "col_owner");
+    out.player_docked = get(kf, "ui", "player_docked");
+    out.player_title = get(kf, "ui", "player_title");
+    out.yt_audio = get(kf, "ui", "yt_audio");
+    out.yt_layout = get(kf, "ui", "yt_layout");
+    out.text_wrap = get(kf, "ui", "text_wrap");
+    out.path_pos = get(kf, "ui", "path_pos");
+    out.status_pos = get(kf, "ui", "status_pos");
+    out.tab_height = get(kf, "ui", "tab_height");
+    out.tab_gap = get(kf, "ui", "tab_gap");
+    out.tab_radius = get(kf, "ui", "tab_radius");
+    out.tab_expand = get(kf, "ui", "tab_expand");
+    out.yt_size_top = get(kf, "ui", "yt_size_top");
+    out.yt_size_side = get(kf, "ui", "yt_size_side");
+    out.col_group = get(kf, "ui", "col_group");
+    out.col_comment = get(kf, "ui", "col_comment");
+    out.columns_left = get(kf, "ui", "columns_left");
+    out.columns_right = get(kf, "ui", "columns_right");
+    out.column_order = get(kf, "ui", "column_order");
+    out.name_noext = get(kf, "ui", "name_noext");
+    out.start_left = get(kf, "ui", "start_left");
+    out.start_right = get(kf, "ui", "start_right");
+    out.thumbs_rows = get(kf, "ui", "thumbs_rows");
+    out.grid_left = get(kf, "ui", "grid_left");
+    out.grid_right = get(kf, "ui", "grid_right");
+    out.grid_size = get(kf, "ui", "grid_size");
+    out.path_arrows = get(kf, "ui", "path_arrows");
+    out.size_editor = get(kf, "ui", "size_editor");
+    out.size_viewer = get(kf, "ui", "size_viewer");
+    out.size_image = get(kf, "ui", "size_image");
+    out.size_markdown = get(kf, "ui", "size_markdown");
+    out.syntax_scheme = get(kf, "ui", "syntax_scheme");
+    out.icons_dirs = get(kf, "ui", "icons_dirs");
+    out.icons_files = get(kf, "ui", "icons_files");
+    out.media_fg = get(kf, "media", "fg");
+    out.media_bg = get(kf, "media", "bg");
+    out.sysdir_fg = get(kf, "sysdirs", "fg");
+    out.torrent_url = get(kf, "torrent", "url");
+    out.torrent_user = get(kf, "torrent", "user");
+    out.torrent_pass = get(kf, "torrent", "password");
+    out.torrent_open = get(kf, "torrent", "open");
+    out.github_user = get(kf, "github", "user");
+    out.github_token = get(kf, "github", "token");
+    out.github_https = get(kf, "github", "https");
+    out.sysdir_bg = get(kf, "sysdirs", "bg");
+
+    gsize n = 0;
+    gchar **groups = g_key_file_get_groups(kf, &n);
+    for (gsize i = 0; i < n; ++i) {
+        int bank = 0, slot = 0, hb = 0, hr = 0, hc = 0;
+        char tail = 0;
+        if (std::sscanf(groups[i], "h%d.%d.%d%c", &hb, &hr, &hc, &tail) == 3 && hb >= 0 && hr >= 0 && hc >= 0) {
+            Override ho = read_override(kf, groups[i]);
+            if (ho.any()) out.hidden[{hb, hr, hc}] = ho;
+            continue;
+        }
+        if (std::sscanf(groups[i], "b%d.%d%c", &bank, &slot, &tail) != 2 || bank < 0 || slot < 0) continue;
+        Override o = read_override(kf, groups[i]);
+        if (o.any() || out.owned) out.slots[{bank, slot}] = o;
+    }
+    g_strfreev(groups);
+}
+}  // namespace
+
+bool save(const Config &in, std::string *error) {
+    GKeyFile *kf = g_key_file_new();
+    if (in.owned) {
+        g_key_file_set_boolean(kf, "layout", "owned", TRUE);
+        g_key_file_set_integer(kf, "layout", "rows", in.rows);
+        g_key_file_set_integer(kf, "layout", "cols", in.cols);
+        g_key_file_set_integer(kf, "layout", "banks", in.banks);
+        if (in.path_rows > 0) g_key_file_set_integer(kf, "layout", "path_rows", in.path_rows);
+    }
+    if (!in.ui_selected.empty()) g_key_file_set_string(kf, "ui", "selected", in.ui_selected.c_str());
+    if (!in.ui_selected_text.empty()) g_key_file_set_string(kf, "ui", "selected_text", in.ui_selected_text.c_str());
+    if (!in.ui_cursor.empty())   g_key_file_set_string(kf, "ui", "cursor", in.ui_cursor.c_str());
+    if (!in.ui_active.empty())   g_key_file_set_string(kf, "ui", "active", in.ui_active.c_str());
+    if (!in.ui_root_selected.empty()) g_key_file_set_string(kf, "ui", "root_selected", in.ui_root_selected.c_str());
+    if (!in.ui_root_active.empty())   g_key_file_set_string(kf, "ui", "root_active", in.ui_root_active.c_str());
+    if (!in.font_list.empty())    g_key_file_set_string(kf, "ui", "font_list", in.font_list.c_str());
+    if (!in.font_buttons.empty()) g_key_file_set_string(kf, "ui", "font_buttons", in.font_buttons.c_str());
+    if (!in.font_tabs.empty())    g_key_file_set_string(kf, "ui", "font_tabs", in.font_tabs.c_str());
+    if (!in.font_status.empty())  g_key_file_set_string(kf, "ui", "font_status", in.font_status.c_str());
+    if (!in.font_code.empty())    g_key_file_set_string(kf, "ui", "font_code", in.font_code.c_str());
+    if (!in.up_mode.empty())      g_key_file_set_string(kf, "ui", "up_mode", in.up_mode.c_str());
+    if (!in.up_width.empty())     g_key_file_set_string(kf, "ui", "up_width", in.up_width.c_str());
+    if (!in.path_width.empty())   g_key_file_set_string(kf, "ui", "path_width", in.path_width.c_str());
+    if (!in.path_side.empty())    g_key_file_set_string(kf, "ui", "path_side", in.path_side.c_str());
+    if (!in.close_to_tray.empty()) g_key_file_set_string(kf, "ui", "close_to_tray", in.close_to_tray.c_str());
+    if (!in.tray_cover.empty())   g_key_file_set_string(kf, "ui", "tray_cover", in.tray_cover.c_str());
+    if (!in.preview_mode.empty()) g_key_file_set_string(kf, "ui", "preview_mode", in.preview_mode.c_str());
+    if (!in.preview_size.empty()) g_key_file_set_string(kf, "ui", "preview_size", in.preview_size.c_str());
+    if (!in.mpv_hwdec.empty())    g_key_file_set_string(kf, "ui", "mpv_hwdec", in.mpv_hwdec.c_str());
+    if (!in.col_owner.empty())    g_key_file_set_string(kf, "ui", "col_owner", in.col_owner.c_str());
+    if (!in.player_docked.empty()) g_key_file_set_string(kf, "ui", "player_docked", in.player_docked.c_str());
+    if (!in.player_title.empty()) g_key_file_set_string(kf, "ui", "player_title", in.player_title.c_str());
+    if (!in.yt_audio.empty())     g_key_file_set_string(kf, "ui", "yt_audio", in.yt_audio.c_str());
+    if (!in.yt_layout.empty())    g_key_file_set_string(kf, "ui", "yt_layout", in.yt_layout.c_str());
+    if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
+    if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
+    if (!in.status_pos.empty())   g_key_file_set_string(kf, "ui", "status_pos", in.status_pos.c_str());
+    if (!in.tab_height.empty())   g_key_file_set_string(kf, "ui", "tab_height", in.tab_height.c_str());
+    if (!in.tab_gap.empty())      g_key_file_set_string(kf, "ui", "tab_gap", in.tab_gap.c_str());
+    if (!in.tab_radius.empty())   g_key_file_set_string(kf, "ui", "tab_radius", in.tab_radius.c_str());
+    if (!in.tab_expand.empty())   g_key_file_set_string(kf, "ui", "tab_expand", in.tab_expand.c_str());
+    if (!in.yt_size_top.empty())  g_key_file_set_string(kf, "ui", "yt_size_top", in.yt_size_top.c_str());
+    if (!in.yt_size_side.empty()) g_key_file_set_string(kf, "ui", "yt_size_side", in.yt_size_side.c_str());
+    if (!in.col_group.empty())    g_key_file_set_string(kf, "ui", "col_group", in.col_group.c_str());
+    if (!in.col_comment.empty())  g_key_file_set_string(kf, "ui", "col_comment", in.col_comment.c_str());
+    if (!in.columns_left.empty())  g_key_file_set_string(kf, "ui", "columns_left", in.columns_left.c_str());
+    if (!in.columns_right.empty()) g_key_file_set_string(kf, "ui", "columns_right", in.columns_right.c_str());
+    if (!in.column_order.empty())  g_key_file_set_string(kf, "ui", "column_order", in.column_order.c_str());
+    if (!in.name_noext.empty())    g_key_file_set_string(kf, "ui", "name_noext", in.name_noext.c_str());
+    if (!in.start_left.empty())    g_key_file_set_string(kf, "ui", "start_left", in.start_left.c_str());
+    if (!in.start_right.empty())   g_key_file_set_string(kf, "ui", "start_right", in.start_right.c_str());
+    if (!in.thumbs_rows.empty())   g_key_file_set_string(kf, "ui", "thumbs_rows", in.thumbs_rows.c_str());
+    if (!in.grid_left.empty())     g_key_file_set_string(kf, "ui", "grid_left", in.grid_left.c_str());
+    if (!in.grid_right.empty())    g_key_file_set_string(kf, "ui", "grid_right", in.grid_right.c_str());
+    if (!in.grid_size.empty())     g_key_file_set_string(kf, "ui", "grid_size", in.grid_size.c_str());
+    if (!in.path_arrows.empty())   g_key_file_set_string(kf, "ui", "path_arrows", in.path_arrows.c_str());
+    if (!in.size_editor.empty())   g_key_file_set_string(kf, "ui", "size_editor", in.size_editor.c_str());
+    if (!in.size_viewer.empty())   g_key_file_set_string(kf, "ui", "size_viewer", in.size_viewer.c_str());
+    if (!in.size_image.empty())    g_key_file_set_string(kf, "ui", "size_image", in.size_image.c_str());
+    if (!in.size_markdown.empty()) g_key_file_set_string(kf, "ui", "size_markdown", in.size_markdown.c_str());
+    if (!in.syntax_scheme.empty()) g_key_file_set_string(kf, "ui", "syntax_scheme", in.syntax_scheme.c_str());
+    if (!in.icons_dirs.empty())   g_key_file_set_string(kf, "ui", "icons_dirs", in.icons_dirs.c_str());
+    if (!in.icons_files.empty())  g_key_file_set_string(kf, "ui", "icons_files", in.icons_files.c_str());
+    if (!in.media_fg.empty()) g_key_file_set_string(kf, "media", "fg", in.media_fg.c_str());
+    if (!in.media_bg.empty()) g_key_file_set_string(kf, "media", "bg", in.media_bg.c_str());
+    if (!in.sysdir_fg.empty()) g_key_file_set_string(kf, "sysdirs", "fg", in.sysdir_fg.c_str());
+    if (!in.torrent_url.empty()) g_key_file_set_string(kf, "torrent", "url", in.torrent_url.c_str());
+    if (!in.torrent_user.empty()) g_key_file_set_string(kf, "torrent", "user", in.torrent_user.c_str());
+    if (!in.torrent_pass.empty()) g_key_file_set_string(kf, "torrent", "password", in.torrent_pass.c_str());
+    if (!in.torrent_open.empty()) g_key_file_set_string(kf, "torrent", "open", in.torrent_open.c_str());
+    if (!in.github_user.empty()) g_key_file_set_string(kf, "github", "user", in.github_user.c_str());
+    if (!in.github_token.empty()) g_key_file_set_string(kf, "github", "token", in.github_token.c_str());
+    if (!in.github_https.empty()) g_key_file_set_string(kf, "github", "https", in.github_https.c_str());
+    if (!in.sysdir_bg.empty()) g_key_file_set_string(kf, "sysdirs", "bg", in.sysdir_bg.c_str());
+    for (const auto &[key, o] : in.slots) {
+        if (!o.any() && !in.owned) continue;
+        std::string g = "b" + std::to_string(key.first) + "." + std::to_string(key.second);
+        write_override(kf, g, o);
+    }
+    for (const auto &[key, o] : in.hidden) {
+        if (!o.any()) continue;
+        std::string g = "h" + std::to_string(std::get<0>(key)) + "." + std::to_string(std::get<1>(key)) + "." +
+                        std::to_string(std::get<2>(key));
+        write_override(kf, g, o);
+    }
+    gsize len = 0;
+    gchar *data = g_key_file_to_data(kf, &len, nullptr);
+    g_key_file_free(kf);
+
+    std::string file = path();
+    gchar *dir = g_path_get_dirname(file.c_str());
+    g_mkdir_with_parents(dir, 0700);
+    g_free(dir);
+
+    GError *err = nullptr;
+    bool ok = g_file_set_contents(file.c_str(), data, static_cast<gssize>(len), &err);
+    g_free(data);
+    if (!ok) {
+        if (error && err) *error = err->message;
+        if (err) g_error_free(err);
+    }
+    return ok;
+}
+
+} // namespace bcfg

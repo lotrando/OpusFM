@@ -1,0 +1,445 @@
+#include "textedit.hh"
+#include "syntaxtheme.hh"
+#include "fileops.hh"
+#include "closebtn.hh"
+#include "winsize.hh"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#ifdef HAVE_GTKSOURCEVIEW
+#include <gtksourceview/gtksource.h>
+#endif
+
+namespace textedit {
+
+namespace {
+
+constexpr gsize kMaxEdit = 30u * 1024 * 1024;      // bigger files are only viewed (cut)
+constexpr gsize kHexBytes = 256u * 1024;           // how much of a binary file is shown as hex
+
+struct Doc {
+    GtkWidget *win = nullptr, *view = nullptr, *search = nullptr, *status = nullptr, *save_btn = nullptr;
+    GtkTextBuffer *buf = nullptr;
+    std::string path, enc = "UTF-8", language, note;
+    bool edit = false, binary = false, confirmed = false;
+};
+
+[[maybe_unused]] bool dark_theme() {
+    GtkSettings *s = gtk_settings_get_default();
+    gboolean prefer = FALSE;
+    gchar *name = nullptr;
+    g_object_get(s, "gtk-application-prefer-dark-theme", &prefer, "gtk-theme-name", &name, nullptr);
+    bool dark = prefer;
+    if (name) {
+        gchar *low = g_ascii_strdown(name, -1);
+        if (std::strstr(low, "dark")) dark = true;
+        g_free(low);
+    }
+    g_free(name);
+    return dark;
+}
+
+std::string hex_dump(const char *data, gsize len) {
+    std::string out;
+    char line[128];
+    for (gsize i = 0; i < len; i += 16) {
+        int n = std::snprintf(line, sizeof line, "%08lx  ", static_cast<unsigned long>(i));
+        std::string text;
+        for (gsize j = 0; j < 16; ++j) {
+            if (i + j < len) {
+                unsigned char c = static_cast<unsigned char>(data[i + j]);
+                n += std::snprintf(line + n, sizeof line - n, "%02x ", c);
+                text += (c >= 32 && c < 127) ? static_cast<char>(c) : '.';
+            } else {
+                n += std::snprintf(line + n, sizeof line - n, "   ");
+            }
+            if (j == 7) n += std::snprintf(line + n, sizeof line - n, " ");
+        }
+        out += line;
+        out += " |" + text + "|\n";
+    }
+    return out;
+}
+
+void update_title(Doc *d) {
+    gchar *base = g_path_get_basename(d->path.c_str());
+    bool mod = gtk_text_buffer_get_modified(d->buf);
+    std::string t = std::string(mod ? "* " : "") + base + (d->edit ? " - OpusFM editor" : " - OpusFM viewer");
+    gtk_window_set_title(GTK_WINDOW(d->win), t.c_str());
+    g_free(base);
+}
+
+void update_status(Doc *d) {
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_mark(d->buf, &it, gtk_text_buffer_get_insert(d->buf));
+    int line = gtk_text_iter_get_line(&it) + 1;
+    int col = gtk_text_iter_get_line_offset(&it) + 1;
+    std::string s = d->enc + "   |   " + std::to_string(gtk_text_buffer_get_line_count(d->buf)) + " lines   |   Ln " +
+                    std::to_string(line) + ", Col " + std::to_string(col);
+    if (!d->language.empty()) s += "   |   " + d->language;
+    if (!d->note.empty()) s += "   |   " + d->note;
+    gtk_label_set_text(GTK_LABEL(d->status), s.c_str());
+}
+
+// Reads the file into the buffer. Returns false (and a message in *err) when it cannot be shown.
+bool load(Doc *d, std::string *err) {
+    gchar *data = nullptr;
+    gsize len = 0;
+    GError *e = nullptr;
+    if (!g_file_get_contents(d->path.c_str(), &data, &len, &e)) {
+        *err = e ? e->message : "cannot read the file";
+        if (e) g_error_free(e);
+        return false;
+    }
+    std::string text;
+    bool truncated = false;
+    if (len > kMaxEdit) {
+        if (d->edit) {
+            g_free(data);
+            *err = "The file is too big for the editor (over 30 MB). Use the viewer.";
+            return false;
+        }
+        len = kMaxEdit;
+        truncated = true;
+    }
+    d->binary = len > 0 && std::memchr(data, 0, len < 8192 ? len : 8192) != nullptr;
+    gchar *conv = nullptr;
+    if (d->binary) {
+        text = hex_dump(data, len < kHexBytes ? len : kHexBytes);
+        d->note = len > kHexBytes ? "binary file (hex dump of the first 256 kB)" : "binary file (hex dump)";
+        d->enc = "bytes";
+    } else if (g_utf8_validate(data, static_cast<gssize>(len), nullptr)) {
+        text.assign(data, len);
+    } else {
+        // Not UTF-8: Central European Windows text first, then ISO-8859-1 (which accepts every byte).
+        for (const char *cs : {"CP1250", "ISO-8859-2", "ISO-8859-1"}) {
+            conv = g_convert(data, static_cast<gssize>(len), "UTF-8", cs, nullptr, nullptr, nullptr);
+            if (conv) { d->enc = cs; break; }
+        }
+        if (conv) text = conv;
+        else text.assign(data, len);
+    }
+    if (truncated) d->note = "shown only the first 30 MB";
+    d->edit = d->edit && !d->binary && !truncated;
+
+    // Language: from the name and the content type, then from a "#!" line.
+#ifdef HAVE_GTKSOURCEVIEW
+    GtkSourceBuffer *sb = GTK_SOURCE_BUFFER(d->buf);
+    if (!d->binary) {
+        GtkSourceLanguageManager *lm = gtk_source_language_manager_get_default();
+        gchar *base = g_path_get_basename(d->path.c_str());
+        gboolean uncertain = FALSE;
+        gchar *ct = g_content_type_guess(d->path.c_str(), reinterpret_cast<const guchar *>(data),
+                                         len < 4096 ? len : 4096, &uncertain);
+        GtkSourceLanguage *lang = gtk_source_language_manager_guess_language(lm, base, ct);
+        if (!lang && text.compare(0, 2, "#!") == 0) {
+            std::string first = text.substr(0, text.find('\n'));
+            const char *id = nullptr;
+            if (first.find("python") != std::string::npos) id = "python3";
+            else if (first.find("perl") != std::string::npos) id = "perl";
+            else if (first.find("ruby") != std::string::npos) id = "ruby";
+            else if (first.find("node") != std::string::npos) id = "js";
+            else if (first.find("sh") != std::string::npos) id = "sh";
+            if (id) lang = gtk_source_language_manager_get_language(lm, id);
+        }
+        // JSON that the name calls something else (composer.lock is JSON, Cargo.lock is TOML): the content decides
+        if (!lang || g_strcmp0(gtk_source_language_get_id(lang), "toml") == 0 || g_strcmp0(gtk_source_language_get_id(lang), "ini") == 0) {
+            size_t i = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;   // a BOM
+            while (i < text.size() && g_ascii_isspace(text[i])) ++i;
+            if (i < text.size() && text[i] == '{')
+                if (GtkSourceLanguage *json = gtk_source_language_manager_get_language(lm, "json")) lang = json;
+        }
+        if (lang) {
+            gtk_source_buffer_set_language(sb, lang);
+            d->language = gtk_source_language_get_name(lang);
+        }
+        g_free(ct);
+        g_free(base);
+    }
+    gtk_text_buffer_begin_irreversible_action(d->buf);
+#endif
+    gtk_text_buffer_set_text(d->buf, text.c_str(), static_cast<gint>(text.size()));
+#ifdef HAVE_GTKSOURCEVIEW
+    gtk_text_buffer_end_irreversible_action(d->buf);
+#endif
+    gtk_text_buffer_set_modified(d->buf, FALSE);
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(d->buf, &start);
+    gtk_text_buffer_place_cursor(d->buf, &start);
+    g_free(conv);
+    g_free(data);
+    return true;
+}
+
+std::function<void(const std::string &)> g_saved_hook;
+
+bool save(Doc *d) {
+    if (!d->edit) return false;
+    GtkTextIter a, b;
+    gtk_text_buffer_get_bounds(d->buf, &a, &b);
+    gchar *text = gtk_text_buffer_get_text(d->buf, &a, &b, TRUE);
+    gchar *out = text;
+    gsize outlen = std::strlen(text);
+    gchar *conv = nullptr;
+    if (d->enc != "UTF-8") {
+        gsize written = 0;
+        conv = g_convert(text, -1, d->enc.c_str(), "UTF-8", nullptr, &written, nullptr);
+        if (!conv) {
+            d->note = "cannot convert the text back to " + d->enc;
+            update_status(d);
+            g_free(text);
+            return false;
+        }
+        out = conv;
+        outlen = written;
+    }
+    GFile *f = g_file_new_for_path(d->path.c_str());
+    GError *e = nullptr;
+    bool ok = g_file_replace_contents(f, out, outlen, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, nullptr, &e);
+    g_object_unref(f);
+    if (ok) {
+        gtk_text_buffer_set_modified(d->buf, FALSE);
+        d->note = "saved";
+        if (g_saved_hook) g_saved_hook(d->path);
+    } else {
+        d->note = std::string("cannot save: ") + (e ? e->message : "?");
+    }
+    if (e) g_error_free(e);
+    g_free(conv);
+    g_free(text);
+    update_title(d);
+    update_status(d);
+    return ok;
+}
+
+// Find the text of the search entry. incremental: restart from the start of the current match.
+void find(Doc *d, bool forward, bool incremental) {
+    const char *q = gtk_editable_get_text(GTK_EDITABLE(d->search));
+    if (!q || !*q) return;
+    GtkTextIter s, e, ms, me;
+    if (gtk_text_buffer_get_selection_bounds(d->buf, &s, &e)) {
+        if (forward && !incremental) s = e;       // incremental: keep the start of the current match
+    } else {
+        gtk_text_buffer_get_iter_at_mark(d->buf, &s, gtk_text_buffer_get_insert(d->buf));
+    }
+    auto flags = static_cast<GtkTextSearchFlags>(GTK_TEXT_SEARCH_TEXT_ONLY | GTK_TEXT_SEARCH_CASE_INSENSITIVE);
+    bool found = forward ? gtk_text_iter_forward_search(&s, q, flags, &ms, &me, nullptr)
+                         : gtk_text_iter_backward_search(&s, q, flags, &ms, &me, nullptr);
+    if (!found) {                                   // wrap around
+        GtkTextIter edge;
+        if (forward) gtk_text_buffer_get_start_iter(d->buf, &edge);
+        else gtk_text_buffer_get_end_iter(d->buf, &edge);
+        found = forward ? gtk_text_iter_forward_search(&edge, q, flags, &ms, &me, nullptr)
+                        : gtk_text_iter_backward_search(&edge, q, flags, &ms, &me, nullptr);
+    }
+    if (found) {
+        gtk_text_buffer_select_range(d->buf, &ms, &me);
+        gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(d->view), &ms, 0.1, FALSE, 0.0, 0.0);
+        d->note.clear();
+    } else {
+        d->note = "not found";
+    }
+    update_status(d);
+}
+
+void on_search_changed(GtkSearchEntry *, gpointer p) { find(static_cast<Doc *>(p), true, true); }
+void on_search_activate(GtkWidget *, gpointer p) { find(static_cast<Doc *>(p), true, false); }
+void on_next(GtkButton *, gpointer p) { find(static_cast<Doc *>(p), true, false); }
+void on_prev(GtkButton *, gpointer p) { find(static_cast<Doc *>(p), false, false); }
+void on_save(GtkButton *, gpointer p) { save(static_cast<Doc *>(p)); }
+void on_modified(GtkTextBuffer *, gpointer p) { update_title(static_cast<Doc *>(p)); }
+void on_cursor(GObject *, GParamSpec *, gpointer p) { update_status(static_cast<Doc *>(p)); }
+
+bool g_wrap = false;                         // the last choice of the user (remembered in buttons.conf)
+std::function<void(bool)> g_wrap_hook;
+
+void on_wrap(GtkToggleButton *b, gpointer p) {
+    Doc *d = static_cast<Doc *>(p);
+    bool on = gtk_toggle_button_get_active(b);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(d->view), on ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+    if (on != g_wrap) {
+        g_wrap = on;
+        if (g_wrap_hook) g_wrap_hook(on);
+    }
+}
+
+void on_destroy(GtkWidget *, gpointer p) {
+    Doc *d = static_cast<Doc *>(p);
+    g_signal_handlers_disconnect_by_data(d->buf, d);     // the buffer may still emit while it is torn down
+    delete d;
+}
+
+gboolean on_close(GtkWindow *, gpointer p) {
+    Doc *d = static_cast<Doc *>(p);
+    if (d->confirmed || !d->edit || !gtk_text_buffer_get_modified(d->buf)) return FALSE;
+    gchar *base = g_path_get_basename(d->path.c_str());
+    std::string q = std::string("Save changes to ") + base + "?";
+    g_free(base);
+    fileops::ask(GTK_WINDOW(d->win), "Save changes", q, {"Cancel", "Discard", "Save"}, 0, 2, [d](int r) {
+        if (r == 1 || (r == 2 && save(d))) {
+            d->confirmed = true;
+            gtk_window_destroy(GTK_WINDOW(d->win));
+        }
+    });
+    return TRUE;                                    // stays open until answered
+}
+
+gboolean on_key(GtkEventControllerKey *, guint keyval, guint, GdkModifierType state, gpointer p) {
+    Doc *d = static_cast<Doc *>(p);
+    bool ctrl = (state & GDK_CONTROL_MASK) != 0, shift = (state & GDK_SHIFT_MASK) != 0;
+    if (ctrl && (keyval == GDK_KEY_s || keyval == GDK_KEY_S)) { save(d); return TRUE; }
+    if (ctrl && (keyval == GDK_KEY_f || keyval == GDK_KEY_F)) {
+        gtk_widget_grab_focus(d->search);
+        return TRUE;
+    }
+    if (ctrl && (keyval == GDK_KEY_w || keyval == GDK_KEY_W)) { gtk_window_close(GTK_WINDOW(d->win)); return TRUE; }
+    if (keyval == GDK_KEY_F3) {
+        find(d, !shift, false);
+        return TRUE;
+    }
+    if (keyval == GDK_KEY_Escape) {
+        GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(d->win));
+        if (f && (f == d->search || gtk_widget_is_ancestor(f, d->search))) {
+            gtk_widget_grab_focus(d->view);
+            return TRUE;
+        }
+        gtk_window_close(GTK_WINDOW(d->win));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+}  // namespace
+
+void set_wrap(bool on) { g_wrap = on; }
+void on_wrap_change(std::function<void(bool)> hook) { g_wrap_hook = std::move(hook); }
+void on_saved(std::function<void(const std::string &)> hook) { g_saved_hook = std::move(hook); }
+
+bool highlighting_available() {
+#ifdef HAVE_GTKSOURCEVIEW
+    return true;
+#else
+    return false;
+#endif
+}
+
+void open(GtkWindow *parent, const std::string &path, bool edit) {
+    Doc *d = new Doc;
+    d->path = path;
+    d->edit = edit;
+
+    GtkWidget *view;
+#ifdef HAVE_GTKSOURCEVIEW
+    GtkSourceBuffer *sb = gtk_source_buffer_new(nullptr);
+    gtk_source_buffer_set_highlight_syntax(sb, TRUE);
+    gtk_source_buffer_set_highlight_matching_brackets(sb, TRUE);
+    // the syntax colours chosen in Settings (One Dark, terminal colours …), else Adwaita light / dark
+    if (GtkSourceStyleScheme *scheme = syntaxtheme::scheme(dark_theme())) gtk_source_buffer_set_style_scheme(sb, scheme);
+    view = gtk_source_view_new_with_buffer(sb);
+    GtkSourceView *sv = GTK_SOURCE_VIEW(view);
+    gtk_source_view_set_show_line_numbers(sv, TRUE);
+    gtk_source_view_set_highlight_current_line(sv, TRUE);
+    gtk_source_view_set_auto_indent(sv, TRUE);
+    gtk_source_view_set_indent_on_tab(sv, TRUE);
+    gtk_source_view_set_tab_width(sv, 4);
+    gtk_source_view_set_smart_home_end(sv, GTK_SOURCE_SMART_HOME_END_BEFORE);
+    d->buf = GTK_TEXT_BUFFER(sb);
+#else
+    view = gtk_text_view_new();
+    d->buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+#endif
+    d->view = view;
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(view), TRUE);
+    gtk_widget_add_css_class(view, "opusfm-code");      // Settings → Fonts → Editor and viewer
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(view), 6);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(view), 6);
+
+    std::string err;
+    if (!load(d, &err)) {
+        fileops::show_message(parent, "Cannot open", path + ": " + err);
+        g_object_ref_sink(view);
+        g_object_unref(view);
+        delete d;
+        return;
+    }
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(view), d->edit);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(view), TRUE);
+
+    d->win = gtk_window_new();
+    if (parent) gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
+    {
+        int ww = 0;
+        int wh = 0;
+        winsize::get(d->edit ? winsize::Editor : winsize::Viewer, 1000, 720, &ww, &wh);
+        gtk_window_set_default_size(GTK_WINDOW(d->win), ww, wh);
+    }
+
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
+                     gtk_widget_set_margin_start, gtk_widget_set_margin_end})
+        set(bar, 5);
+    if (d->edit) {
+        d->save_btn = gtk_button_new_with_label("Save");
+        gtk_widget_set_tooltip_text(d->save_btn, "Ctrl+S");
+        g_signal_connect(d->save_btn, "clicked", G_CALLBACK(on_save), d);
+        gtk_box_append(GTK_BOX(bar), d->save_btn);
+    }
+    d->search = gtk_search_entry_new();
+    gtk_widget_set_hexpand(d->search, TRUE);
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(d->search), "Find (Ctrl+F, F3 next, Shift+F3 previous)");
+    g_signal_connect(d->search, "search-changed", G_CALLBACK(on_search_changed), d);
+    g_signal_connect(d->search, "activate", G_CALLBACK(on_search_activate), d);
+    GtkWidget *prev = gtk_button_new_from_icon_name("go-up-symbolic");
+    GtkWidget *next = gtk_button_new_from_icon_name("go-down-symbolic");
+    g_signal_connect(prev, "clicked", G_CALLBACK(on_prev), d);
+    g_signal_connect(next, "clicked", G_CALLBACK(on_next), d);
+    GtkWidget *wrap = gtk_toggle_button_new_with_label("Wrap");   // a normal button, pressed (darker) = on
+    gtk_widget_set_focusable(wrap, FALSE);
+    gtk_widget_set_tooltip_text(wrap, "Word wrap on / off (remembered)");
+    g_signal_connect(wrap, "toggled", G_CALLBACK(on_wrap), d);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(wrap), g_wrap);
+    gtk_box_append(GTK_BOX(bar), d->search);
+    gtk_box_append(GTK_BOX(bar), prev);
+    gtk_box_append(GTK_BOX(bar), next);
+    gtk_box_append(GTK_BOX(bar), wrap);
+    // Close in the bar, next to Wrap (not in a row of its own at the bottom): more room for the text
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    gtk_widget_set_tooltip_text(close, "Esc");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_close), d->win);
+    gtk_box_append(GTK_BOX(bar), close);
+
+    GtkWidget *scroll = gtk_scrolled_window_new();
+    gtk_widget_set_vexpand(scroll, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), view);
+
+    d->status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(d->status), 0.0f);
+    gtk_widget_set_margin_start(d->status, 8);
+    gtk_widget_set_margin_end(d->status, 8);
+    gtk_widget_set_margin_top(d->status, 3);
+    gtk_widget_set_margin_bottom(d->status, 3);
+
+    gtk_box_append(GTK_BOX(vbox), bar);
+    gtk_box_append(GTK_BOX(vbox), scroll);
+    gtk_box_append(GTK_BOX(vbox), d->status);
+    gtk_window_set_child(GTK_WINDOW(d->win), vbox);
+
+    g_signal_connect(d->buf, "modified-changed", G_CALLBACK(on_modified), d);
+    g_signal_connect(d->buf, "notify::cursor-position", G_CALLBACK(on_cursor), d);
+    g_signal_connect(d->win, "close-request", G_CALLBACK(on_close), d);
+    g_signal_connect(d->win, "destroy", G_CALLBACK(on_destroy), d);
+    GtkEventController *keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key), d);
+    gtk_widget_add_controller(d->win, keys);
+
+    update_title(d);
+    update_status(d);
+    gtk_window_present(GTK_WINDOW(d->win));
+    gtk_widget_grab_focus(view);
+}
+
+}  // namespace textedit

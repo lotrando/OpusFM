@@ -1,0 +1,618 @@
+#include "buttoned.hh"
+#include "settingsui.hh"
+
+#include <algorithm>
+#include <memory>
+
+namespace buttoned {
+namespace {
+
+enum Type { Unchanged = 0, NoFunction = 1, System = 2, Custom = 3, Script = 4 };
+
+// Widgets of one click (0 = left, 1 = right).
+struct SideForm {
+    GtkWidget *label = nullptr, *fg_check = nullptr, *fg_btn = nullptr, *bg_check = nullptr, *bg_btn = nullptr;
+    GtkWidget *type = nullptr, *func = nullptr, *arg = nullptr, *key = nullptr;
+};
+
+struct Editor {
+    Host host;
+    GtkWidget *root = nullptr, *bank_label = nullptr, *grid[2] = {nullptr, nullptr}, *status = nullptr;
+    GtkWidget *rows_spin = nullptr, *cols_spin = nullptr, *copy_check = nullptr;
+    SideForm form[2];
+    GtkCssProvider *css = nullptr;
+    int bank = 0, slot = -1;
+    bool updating = false;
+};
+Editor *ed = nullptr;
+
+// ---- helpers --------------------------------------------------------------
+
+bool parse_color(const std::string &s, GdkRGBA &out) { return !s.empty() && gdk_rgba_parse(&out, s.c_str()); }
+
+bool same_color(const std::string &a, const std::string &b) {
+    GdkRGBA x, y;
+    bool pa = parse_color(a, x), pb = parse_color(b, y);
+    if (pa != pb) return false;
+    return !pa || gdk_rgba_equal(&x, &y);
+}
+
+std::string color_of(GtkWidget *btn) {
+    char *s = gdk_rgba_to_string(gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(btn)));
+    std::string r = s;
+    g_free(s);
+    return r;
+}
+
+void set_color(GtkWidget *check, GtkWidget *btn, const std::string &css) {
+    GdkRGBA c;
+    bool ok = parse_color(css, c);
+    if (ok) gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(btn), &c);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), ok);
+}
+
+const CommandInfo *command_at(int index) {
+    return index >= 0 && index < static_cast<int>(ed->host.commands.size()) ? &ed->host.commands[index] : nullptr;
+}
+
+void say(const std::string &text) { gtk_label_set_text(GTK_LABEL(ed->status), text.c_str()); }
+
+// The last "bank" of the selector is the column of path buttons.
+bool is_path() { return ed->bank >= ed->host.banks(); }
+int key() { return is_path() ? bcfg::kPathBank : ed->bank; }
+int ncols() { return is_path() ? 1 : ed->host.cols(); }
+int nslots() { return is_path() ? (ed->host.config->owned ? std::max(ed->host.rows(), ed->host.config->prows()) : ed->host.rows()) : ed->host.rows() * ed->host.cols(); }
+
+bool is_base(const bcfg::Func &f) { return f.id == "base"; }
+bool is_custom(const bcfg::Func &f) { return f.id == "shell"; }
+bool is_script(const bcfg::Func &f) { return f.id == "script"; }
+
+// ---- grids ---------------------------------------------------------------
+
+void on_cell(GtkButton *, gpointer slot);
+void select_slot(int slot);
+
+struct Look { std::string text, fg, bg; bool shown; };
+
+Look look_of(const ButtonSpec &e, int side) {
+    if (side == 0) return {e.label.empty() ? "·" : e.label, e.fg, e.bg, true};
+    bool own = !e.right_label.empty() || !e.right_fg.empty() || !e.right_bg.empty();
+    if (!e.on_right && !own) return {"—", "", "", false};
+    return {!e.right_label.empty() ? e.right_label : (e.label.empty() ? "·" : e.label),
+            !e.right_fg.empty() ? e.right_fg : e.fg,
+            !e.right_bg.empty() ? e.right_bg : e.bg, true};
+}
+
+struct Drop { int from, fside, to, tside; bool copy; };
+
+void do_drop(const Drop &d) {
+    if (d.from == d.to && d.fside == d.tside) return;
+    ed->host.make_owned();
+    if (d.fside != d.tside) {
+        // Dragged between the left and the right grid: touch only those two sides.
+        if (d.copy) ed->host.config->copy_side(key(), d.from, d.fside, d.to, d.tside);
+        else ed->host.config->swap_side(key(), d.from, d.fside, d.to, d.tside);
+    } else if (d.copy) ed->host.config->copy_slot(key(), d.from, d.to);
+    else ed->host.config->swap_slots(key(), d.from, d.to);
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    select_slot(d.to);
+    say(ok ? (d.copy ? "Button copied." : "Buttons swapped.") : "Cannot save: " + err);
+}
+
+gboolean on_drop(GtkDropTarget *t, const GValue *v, double, double, gpointer to_slot) {
+    if (!ed) return FALSE;
+    GdkEvent *ev = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(t));
+    bool ctrl = ev && (gdk_event_get_modifier_state(ev) & GDK_CONTROL_MASK);
+    int src = g_value_get_int(v), dst = GPOINTER_TO_INT(to_slot);
+    auto *d = new Drop{src % 100000, src / 100000, dst % 100000, dst / 100000,
+                       ctrl || gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->copy_check))};
+    // Rebuilding the grids destroys the widget that is still handling this drop: do it from an idle.
+    g_idle_add(+[](gpointer p) -> gboolean {
+        std::unique_ptr<Drop> dd(static_cast<Drop *>(p));
+        if (ed) do_drop(*dd);
+        return G_SOURCE_REMOVE;
+    }, d);
+    return TRUE;
+}
+
+void make_draggable(GtkWidget *b, int slot, int side) {
+    slot += side * 100000;
+    GtkDragSource *src = gtk_drag_source_new();
+    gtk_drag_source_set_actions(src, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    g_signal_connect(src, "prepare", G_CALLBACK(+[](GtkDragSource *, double, double, gpointer s) -> GdkContentProvider * {
+        GValue v = G_VALUE_INIT;
+        g_value_init(&v, G_TYPE_INT);
+        g_value_set_int(&v, GPOINTER_TO_INT(s));
+        GdkContentProvider *p = gdk_content_provider_new_for_value(&v);
+        g_value_unset(&v);
+        return p;
+    }), GINT_TO_POINTER(slot));
+    g_signal_connect(src, "drag-begin", G_CALLBACK(+[](GtkDragSource *s, GdkDrag *, gpointer w) {
+        GdkPaintable *pa = gtk_widget_paintable_new(GTK_WIDGET(w));
+        gtk_drag_source_set_icon(s, pa, 0, 0);
+        g_object_unref(pa);
+    }), b);
+    gtk_widget_add_controller(b, GTK_EVENT_CONTROLLER(src));
+
+    GtkDropTarget *tgt = gtk_drop_target_new(G_TYPE_INT, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    g_signal_connect(tgt, "drop", G_CALLBACK(on_drop), GINT_TO_POINTER(slot));
+    gtk_widget_add_controller(b, GTK_EVENT_CONTROLLER(tgt));
+}
+
+void refresh_grids() {
+    std::string css;
+    for (int side = 0; side < 2; ++side) {
+        GtkWidget *grid = ed->grid[side];
+        while (GtkWidget *c = gtk_widget_get_first_child(grid)) gtk_grid_remove(GTK_GRID(grid), c);
+
+        for (int i = 0; i < nslots(); ++i) {
+            ButtonSpec e = ed->host.effective(key(), i);
+            Look lk = look_of(e, side);
+            GtkWidget *b = gtk_button_new_with_label(lk.text.c_str());
+            gtk_widget_set_hexpand(b, TRUE);
+            gtk_widget_set_vexpand(b, FALSE);
+            gtk_widget_set_focusable(b, FALSE);
+            if (GtkWidget *child = gtk_button_get_child(GTK_BUTTON(b)); child && GTK_IS_LABEL(child)) {
+                gtk_label_set_ellipsize(GTK_LABEL(child), PANGO_ELLIPSIZE_END);
+                gtk_label_set_width_chars(GTK_LABEL(child), 5);
+            }
+            const std::string &title = side == 0 ? e.left_title : e.right_title;
+            std::string tip = lk.text + (title.empty() ? (side == 0 || e.on_right ? "\n(built-in function)" : "") : "\n" + title);
+            tip += "\nDrag onto another button to swap, Ctrl+drag to copy";
+            gtk_widget_set_tooltip_text(b, tip.c_str());
+
+            std::string cls = std::string("edc") + (side == 0 ? "L-" : "R-") + std::to_string(i);
+            gtk_widget_add_css_class(b, cls.c_str());
+            if (lk.shown && (!lk.fg.empty() || !lk.bg.empty())) {
+                css += "button." + cls + " {";
+                if (!lk.bg.empty()) css += " background: " + lk.bg + ";";
+                if (!lk.fg.empty()) css += " color: " + lk.fg + ";";
+                css += " }\n";
+            }
+            if (i == ed->slot) gtk_widget_add_css_class(b, "ed-selected");
+            g_signal_connect(b, "clicked", G_CALLBACK(on_cell), GINT_TO_POINTER(i));
+            make_draggable(b, i, side);
+            gtk_grid_attach(GTK_GRID(grid), b, i % ncols(), i / ncols(), 1, 1);
+        }
+    }
+    css += "button.ed-selected { outline: 3px solid #e5a50a; outline-offset: -1px; }\n";
+    gtk_css_provider_load_from_string(ed->css, css.c_str());
+
+    std::string t = is_path() ? "Path column" : "Bank " + std::to_string(ed->bank + 1) + "/" + std::to_string(ed->host.banks());
+    gtk_label_set_text(GTK_LABEL(ed->bank_label), t.c_str());
+
+    ed->updating = true;
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ed->rows_spin), ed->host.rows());
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(ed->cols_spin), ed->host.cols());
+    ed->updating = false;
+}
+
+// ---- form <-> button -------------------------------------------------------
+
+void update_side_state(int side) {
+    SideForm &f = ed->form[side];
+    int type = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(f.type)));
+    const CommandInfo *c = command_at(static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(f.func))));
+
+    gtk_widget_set_sensitive(f.func, type == System);
+    bool needs_arg = type == Custom || type == Script || (type == System && c && !c->arg_label.empty());
+    gtk_widget_set_sensitive(f.arg, needs_arg);
+    if (type == Custom)
+        gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), "The whole command: program and parameters, e.g. subl {F}");
+    else if (type == Script)
+        gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), "Path of the sh script and parameters, e.g. ~/bin/pack.sh {A}");
+    else
+        gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), type == System && c ? c->arg_label.c_str() : "");
+    if (!needs_arg) gtk_editable_set_text(GTK_EDITABLE(f.arg), "");
+}
+
+void load_side(int side, const ButtonSpec &e, const bcfg::Side &o) {
+    SideForm &f = ed->form[side];
+    gtk_editable_set_text(GTK_EDITABLE(f.label), (side == 0 ? e.label : e.right_label).c_str());
+    set_color(f.fg_check, f.fg_btn, side == 0 ? e.fg : e.right_fg);
+    set_color(f.bg_check, f.bg_btn, side == 0 ? e.bg : e.right_bg);
+
+    guint type = Unchanged, func = 0;
+    std::string arg;
+    if (o.has_func) {
+        if (o.func.empty()) {
+            type = NoFunction;
+        } else if (is_base(o.func)) {
+            type = Unchanged;                   // an imported function: kept as it is
+        } else if (is_custom(o.func)) {
+            type = Custom;
+            arg = o.func.arg;
+        } else if (is_script(o.func)) {
+            type = Script;
+            arg = o.func.arg;
+        } else {
+            type = System;
+            for (size_t i = 0; i < ed->host.commands.size(); ++i)
+                if (ed->host.commands[i].id == o.func.id) { func = static_cast<guint>(i); break; }
+            arg = o.func.arg;
+        }
+    }
+    gtk_editable_set_text(GTK_EDITABLE(f.key), o.has_key ? o.key.c_str() : "");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(f.type), type);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(f.func), func);
+    update_side_state(side);
+    if (gtk_widget_get_sensitive(f.arg)) gtk_editable_set_text(GTK_EDITABLE(f.arg), arg.c_str());
+}
+
+void select_slot(int slot) {
+    ed->slot = slot;
+    refresh_grids();
+    if (slot < 0) return;
+
+    ButtonSpec e = ed->host.effective(key(), slot);
+    const bcfg::Override *o = ed->host.config->find(key(), slot);
+    bcfg::Override none;
+    for (int side = 0; side < 2; ++side) load_side(side, e, (o ? *o : none).side[side]);
+    say("");
+}
+
+void on_cell(GtkButton *, gpointer slot) { select_slot(GPOINTER_TO_INT(slot)); }
+
+bool read_side(int side, const ButtonSpec &base, bcfg::Side &n) {
+    SideForm &f = ed->form[side];
+    const std::string &base_label = side == 0 ? base.label : base.right_label;
+    const std::string &base_fg = side == 0 ? base.fg : base.right_fg;
+    const std::string &base_bg = side == 0 ? base.bg : base.right_bg;
+    const char *name = side == 0 ? "Left click" : "Right click";
+
+    std::string text = gtk_editable_get_text(GTK_EDITABLE(f.label));
+    n.has_label = text != base_label && !(side == 1 && text.empty());   // empty right label = same as left
+    n.label = n.has_label ? text : "";
+
+    std::string fg = color_of(f.fg_btn), bg = color_of(f.bg_btn);
+    n.has_fg = gtk_check_button_get_active(GTK_CHECK_BUTTON(f.fg_check)) && !same_color(fg, base_fg);
+    n.fg = n.has_fg ? fg : "";
+    n.has_bg = gtk_check_button_get_active(GTK_CHECK_BUTTON(f.bg_check)) && !same_color(bg, base_bg);
+    n.bg = n.has_bg ? bg : "";
+
+    n.key = gtk_editable_get_text(GTK_EDITABLE(f.key));
+    n.has_key = !n.key.empty();
+
+    int type = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(f.type)));
+    std::string arg = gtk_editable_get_text(GTK_EDITABLE(f.arg));
+    bool blank = arg.find_first_not_of(" \t") == std::string::npos;
+
+    if (type == Unchanged) {                      // an imported function stays, otherwise no function
+        if (!(n.has_func && is_base(n.func))) { n.has_func = false; n.func = {}; }
+        return true;
+    }
+    n.has_func = true;
+    n.func = {};
+    if (type == Custom) {
+        if (blank) { say(std::string(name) + ": enter the program and its parameters."); return false; }
+        n.func = {"shell", arg};
+    } else if (type == Script) {
+        if (blank) { say(std::string(name) + ": enter the path of the script."); return false; }
+        n.func = {"script", arg};
+    } else if (type == System) {
+        const CommandInfo *c = command_at(static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(f.func))));
+        if (!c) { n.has_func = false; return true; }
+        if (!c->arg_label.empty() && blank) {
+            say(std::string(name) + ": \"" + c->title + "\" needs: " + c->arg_label);
+            return false;
+        }
+        n.func = {c->id, c->arg_label.empty() ? "" : arg};
+    }
+    return true;
+}
+
+void on_apply(GtkButton *, gpointer) {
+    if (ed->slot < 0) { say("Select a button first."); return; }
+
+    const bcfg::Override *cur = ed->host.config->find(key(), ed->slot);
+    bcfg::Override n = cur ? *cur : bcfg::Override{};
+    ButtonSpec base = ed->host.base(key(), ed->slot);
+    if (!read_side(0, base, n.side[0]) || !read_side(1, base, n.side[1])) return;
+
+    if (n.any() || ed->host.config->owned) ed->host.config->get(key(), ed->slot) = n;
+    else ed->host.config->drop(key(), ed->slot);
+
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    int keep = ed->slot;
+    select_slot(keep);
+    say(ok ? "Saved." : "Cannot save: " + err);
+}
+
+void on_reset(GtkButton *, gpointer) {
+    if (ed->slot < 0) { say("Select a button first."); return; }
+    if (ed->host.config->owned) {
+        // The button as it is in the built-in default set (same row and column); empty where the default has none.
+        bcfg::Override o{};
+        bcfg::Config def;
+        if (bcfg::load_default(def)) {
+            int s = ed->slot, ds = -1;
+            if (is_path()) {
+                ds = s;
+            } else {
+                int cols = std::max(1, ed->host.cols());
+                int r = s / cols, c = s % cols;
+                if (c < def.cols && r < def.rows) ds = r * def.cols + c;
+            }
+            if (ds >= 0) {
+                auto it = def.slots.find({key(), ds});
+                if (it != def.slots.end()) o = it->second;
+            }
+        }
+        ed->host.config->get(key(), ed->slot) = o;
+    } else {
+        ed->host.config->drop(key(), ed->slot);
+    }
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    int keep = ed->slot;
+    select_slot(keep);
+    say(ok ? "Button restored to its original." : "Cannot save: " + err);
+}
+
+void on_bank(GtkButton *, gpointer dir) {
+    int n = std::max(1, ed->host.banks()) + 1;          // banks + the path column
+    ed->bank = (ed->bank + GPOINTER_TO_INT(dir) + n) % n;
+    select_slot(-1);
+}
+
+void on_size(GtkSpinButton *, gpointer) {
+    if (!ed || ed->updating) return;
+    int r = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ed->rows_spin));
+    int c = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ed->cols_spin));
+    if (r == ed->host.rows() && c == ed->host.cols()) return;
+    ed->host.make_owned();
+    ed->host.config->resize(r, c);
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    select_slot(-1);
+    say(ok ? "Grid size changed." : "Cannot save: " + err);
+}
+
+void on_add_bank(GtkButton *, gpointer) {
+    ed->host.make_owned();
+    ed->host.config->set_banks(ed->host.config->banks + 1);
+    ed->bank = ed->host.config->banks - 1;
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    select_slot(-1);
+    say(ok ? "Bank added." : "Cannot save: " + err);
+}
+
+void on_remove_bank(GtkButton *, gpointer) {
+    if (is_path()) { say("The column of path buttons cannot be removed."); return; }
+    if (ed->host.banks() <= 1) { say("At least one bank is needed."); return; }
+    ed->host.make_owned();
+    ed->host.config->remove_bank(ed->bank);
+    ed->bank = std::min(ed->bank, ed->host.config->banks - 1);
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    select_slot(-1);
+    say(ok ? "Bank removed." : "Cannot save: " + err);
+}
+
+// ---- widgets --------------------------------------------------------------
+
+GtkWidget *captioned(GtkWidget *grid, int row, const char *caption, GtkWidget *w) {
+    GtkWidget *l = settingsui::caption(caption);
+    gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
+    gtk_widget_set_hexpand(w, TRUE);
+    gtk_grid_attach(GTK_GRID(grid), w, 1, row, 1, 1);
+    return w;
+}
+
+GtkWidget *colour_box(GtkWidget **check, GtkWidget **btn) {
+    *check = gtk_check_button_new_with_label("custom");
+    *btn = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(box), *check);
+    gtk_box_append(GTK_BOX(box), *btn);
+    gtk_widget_set_halign(box, GTK_ALIGN_START);
+    return box;
+}
+
+GtkWidget *build_side(int side) {
+    SideForm &f = ed->form[side];
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+
+    f.label = gtk_entry_new();
+    if (side == 1) gtk_entry_set_placeholder_text(GTK_ENTRY(f.label), "(same as left click)");
+    captioned(grid, 0, "Label", f.label);
+    captioned(grid, 1, "Text colour", colour_box(&f.fg_check, &f.fg_btn));
+    captioned(grid, 2, "Background", colour_box(&f.bg_check, &f.bg_btn));
+
+    const char *types[] = {"(keep / none)", "(no function)", "Internal command", "Custom command", "Shell script (sh)", nullptr};
+    f.type = gtk_drop_down_new_from_strings(types);
+    captioned(grid, 3, "Function", f.type);
+
+    std::vector<const char *> names;
+    for (const auto &c : ed->host.commands) names.push_back(c.title.c_str());
+    names.push_back(nullptr);
+    f.func = gtk_drop_down_new_from_strings(names.data());
+    captioned(grid, 4, "Which internal", f.func);
+    gtk_widget_set_tooltip_text(f.func,
+        "This lister = the active one (with the coloured frame), the other = the other side.\n"
+        "… Other = the same action, done in the other lister (Reload Other, Hidden Other …).\n"
+        "… Back = the other way round: from the other lister to this one (Copy Back, Mirror Back …);\n"
+        "the same as pressing Tab (the other lister becomes active) and then the normal function.");
+
+    f.arg = gtk_entry_new();
+    captioned(grid, 5, "Command line / parameter", f.arg);
+
+    // Keyboard shortcut: focus the field and press the key (F5, Ctrl+K, …). Delete clears it.
+    f.key = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(f.key), "click here and press a key (Delete clears)");
+    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(f.key), GTK_ENTRY_ICON_SECONDARY, "edit-clear-symbolic");
+    g_signal_connect(f.key, "icon-press", G_CALLBACK(+[](GtkEntry *e, GtkEntryIconPosition, gpointer) {
+        gtk_editable_set_text(GTK_EDITABLE(e), "");
+    }), nullptr);
+    GtkEventController *kc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *c, guint keyval, guint, GdkModifierType st, gpointer) -> gboolean {
+        GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        switch (keyval) {
+        case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: case GDK_KEY_Control_L: case GDK_KEY_Control_R:
+        case GDK_KEY_Alt_L: case GDK_KEY_Alt_R: case GDK_KEY_Super_L: case GDK_KEY_Super_R:
+        case GDK_KEY_Meta_L: case GDK_KEY_Meta_R: case GDK_KEY_ISO_Level3_Shift:
+            return TRUE;
+        case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: case GDK_KEY_Escape:
+            return FALSE;                                   // keep moving focus / closing the window
+        default: break;
+        }
+        GdkModifierType mods = static_cast<GdkModifierType>(st & gtk_accelerator_get_default_mod_mask());
+        if ((keyval == GDK_KEY_BackSpace || keyval == GDK_KEY_Delete) && !mods) {
+            gtk_editable_set_text(GTK_EDITABLE(w), "");
+            return TRUE;
+        }
+        char *name = gtk_accelerator_name(gdk_keyval_to_lower(keyval), mods);
+        gtk_editable_set_text(GTK_EDITABLE(w), name);
+        g_free(name);
+        return TRUE;
+    }), nullptr);
+    gtk_widget_add_controller(f.key, kc);
+    captioned(grid, 6, "Shortcut", f.key);
+
+    g_signal_connect(f.type, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer s) {
+        if (ed) update_side_state(GPOINTER_TO_INT(s));
+    }), GINT_TO_POINTER(side));
+    g_signal_connect(f.func, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer s) {
+        if (ed) update_side_state(GPOINTER_TO_INT(s));
+    }), GINT_TO_POINTER(side));
+    update_side_state(side);
+
+    return settingsui::card(side == 0 ? "Left click of the selected button" : "Right click of the selected button", grid);
+}
+
+} // namespace
+
+void refresh() {
+    if (ed) select_slot(-1);
+}
+
+GtkWidget *build(const Host &host) {
+    delete ed;
+    ed = new Editor;
+    ed->host = host;
+
+    ed->css = gtk_css_provider_new();
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(ed->css),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    settingsui::page_margin(root);
+    ed->root = root;
+    gtk_widget_set_hexpand(root, TRUE);
+    gtk_widget_set_vexpand(root, FALSE);
+    gtk_widget_set_valign(root, GTK_ALIGN_START);
+
+    // bank selector and size of the grid
+    GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *prev = gtk_button_new_with_label("◂");
+    GtkWidget *next = gtk_button_new_with_label("▸");
+    ed->bank_label = gtk_label_new("");
+    gtk_widget_set_size_request(ed->bank_label, 90, -1);
+    g_signal_connect(prev, "clicked", G_CALLBACK(on_bank), GINT_TO_POINTER(-1));
+    g_signal_connect(next, "clicked", G_CALLBACK(on_bank), GINT_TO_POINTER(1));
+    gtk_box_append(GTK_BOX(nav), prev);
+    gtk_box_append(GTK_BOX(nav), ed->bank_label);
+    gtk_box_append(GTK_BOX(nav), next);
+
+    GtkWidget *add_bank = gtk_button_new_with_label("Add bank");
+    GtkWidget *rm_bank = gtk_button_new_with_label("Remove bank");
+    g_signal_connect(add_bank, "clicked", G_CALLBACK(on_add_bank), nullptr);
+    g_signal_connect(rm_bank, "clicked", G_CALLBACK(on_remove_bank), nullptr);
+    gtk_box_append(GTK_BOX(nav), add_bank);
+    gtk_box_append(GTK_BOX(nav), rm_bank);
+
+    ed->rows_spin = gtk_spin_button_new_with_range(1, 8, 1);
+    ed->cols_spin = gtk_spin_button_new_with_range(1, 24, 1);
+    g_signal_connect(ed->rows_spin, "value-changed", G_CALLBACK(on_size), nullptr);
+    g_signal_connect(ed->cols_spin, "value-changed", G_CALLBACK(on_size), nullptr);
+    GtkWidget *spacer = gtk_label_new("");
+    gtk_widget_set_hexpand(spacer, TRUE);
+    gtk_box_append(GTK_BOX(nav), spacer);
+    gtk_box_append(GTK_BOX(nav), gtk_label_new("Rows"));
+    gtk_box_append(GTK_BOX(nav), ed->rows_spin);
+    gtk_box_append(GTK_BOX(nav), gtk_label_new("Columns"));
+    gtk_box_append(GTK_BOX(nav), ed->cols_spin);
+    ed->copy_check = gtk_check_button_new_with_label("Drag copies");
+    gtk_widget_set_tooltip_text(ed->copy_check, "Dropping a button on another one copies it instead of swapping (same as holding Ctrl)");
+    gtk_box_append(GTK_BOX(nav), ed->copy_check);
+    gtk_box_append(GTK_BOX(root), settingsui::card("Bank", nav));
+
+    // the two grids: look and function of the left click, below it the right click (one above the other,
+    // side by side they don't fit on the screen)
+    GtkWidget *grids = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_box_set_homogeneous(GTK_BOX(grids), TRUE);
+    const char *titles[2] = {"Left click", "Right click (shown while the right button is pressed)"};
+    for (int side = 0; side < 2; ++side) {
+        ed->grid[side] = gtk_grid_new();
+        gtk_grid_set_row_spacing(GTK_GRID(ed->grid[side]), 3);
+        gtk_grid_set_column_spacing(GTK_GRID(ed->grid[side]), 3);
+        gtk_grid_set_row_homogeneous(GTK_GRID(ed->grid[side]), TRUE);
+        gtk_widget_set_valign(ed->grid[side], GTK_ALIGN_START);
+        gtk_grid_set_column_homogeneous(GTK_GRID(ed->grid[side]), TRUE);
+        gtk_box_append(GTK_BOX(grids), settingsui::card(titles[side], ed->grid[side]));
+    }
+    gtk_widget_set_vexpand(grids, FALSE);
+    gtk_widget_set_valign(grids, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(root), grids);
+
+    GtkWidget *forms = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_set_homogeneous(GTK_BOX(forms), TRUE);
+    gtk_box_append(GTK_BOX(forms), build_side(0));
+    gtk_box_append(GTK_BOX(forms), build_side(1));
+    gtk_box_append(GTK_BOX(root), forms);
+
+    GtkWidget *help = gtk_label_new(
+        "Custom command = a program with parameters, run through the shell. Placeholders: "
+        "{f} name and {F} full path of the selected file, {a} / {A} the same for all selected files, "
+        "{p} current directory, {op} directory of the other panel. Prefix o = selection of the other panel "
+        "({of}, {oF}), suffix E = without extension ({fE}).");
+    gtk_label_set_wrap(GTK_LABEL(help), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(help), 0.0f);
+    settingsui::note(help);
+    gtk_box_append(GTK_BOX(root), help);
+
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    ed->status = gtk_label_new("");
+    gtk_widget_set_hexpand(ed->status, TRUE);
+    gtk_widget_set_halign(ed->status, GTK_ALIGN_START);
+    GtkWidget *apply = gtk_button_new_with_label("Apply");
+    GtkWidget *reset = gtk_button_new_with_label("Restore original");
+    gtk_widget_add_css_class(apply, "suggested-action");
+    g_signal_connect(apply, "clicked", G_CALLBACK(on_apply), nullptr);
+    g_signal_connect(reset, "clicked", G_CALLBACK(on_reset), nullptr);
+    gtk_box_append(GTK_BOX(row), ed->status);
+    gtk_box_append(GTK_BOX(row), reset);
+    if (host.close) {                            // dialog style: Close first, the main action (Apply) last
+        GtkWidget *cl = gtk_button_new_with_label("Close");
+        g_signal_connect_swapped(cl, "clicked", G_CALLBACK(+[](gpointer p) { (*static_cast<std::function<void()> *>(p))(); }),
+                                 new std::function<void()>(host.close));
+        gtk_box_append(GTK_BOX(row), cl);
+    }
+    gtk_box_append(GTK_BOX(row), apply);
+    for (GtkWidget *b : {reset, apply}) gtk_widget_set_size_request(b, 88, -1);
+    gtk_box_append(GTK_BOX(root), row);
+
+    g_signal_connect(root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
+        if (!ed) return;
+        gtk_style_context_remove_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(ed->css));
+        g_object_unref(ed->css);
+        delete ed;
+        ed = nullptr;
+    }), nullptr);
+
+    select_slot(-1);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), root);
+    gtk_widget_set_hexpand(sw, TRUE);
+    gtk_widget_set_vexpand(sw, TRUE);
+    return sw;
+}
+
+} // namespace buttoned

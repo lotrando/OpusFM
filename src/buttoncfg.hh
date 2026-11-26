@@ -1,0 +1,134 @@
+// buttoncfg – the user's own changes to the button bar, kept in
+// ~/.config/opusfm/buttons.conf ($OPUSFM_BUTTONS overrides the path).
+//
+// The bar itself comes from the built-in defaults. This file only holds *overrides* of single slots, so every
+// button that is not mentioned stays as it is:
+//
+//     [layout]                only when the file describes the whole bar:
+//     owned = true            rows / cols / banks = size of the grid and the number of banks
+//
+//     [b0.3]                  bank 0, slot 3 (row by row); [b1000.2] = path column, row 2
+//     label = Copy            left click: label, text colour, background (absent = unchanged)
+//     fg    = #ffffff
+//     bg    = rgb(28,113,216)
+//     left  = copy            left click function: "id" or "id argument" (empty = none)
+//     right_label / right_fg / right_bg / right
+//                             the same for the right click; the button shows this look
+//                             while the right mouse button is pressed
+//     id "shell" runs a command: right = shell xdg-open {F}
+#pragma once
+
+#include <map>
+#include <string>
+#include <tuple>
+
+namespace bcfg {
+
+struct Func {
+    std::string id, arg;
+    bool empty() const { return id.empty(); }
+};
+
+std::string format(const Func &f);       // "id" or "id arg"
+Func parse(const std::string &text);     // inverse of format()
+
+// One click of a button: its own look (label, colours) and its own function.
+struct Side {
+    bool has_label = false, has_fg = false, has_bg = false, has_func = false;
+    std::string label, fg, bg;
+    bool has_key = false;                // keyboard shortcut of this click (GTK accelerator, e.g. "F5")
+    std::string key;
+    Func func;                           // has_func with an empty id = "no function"
+    bool any() const { return has_label || has_fg || has_bg || has_func || has_key; }
+};
+
+struct Override {
+    Side side[2];                        // 0 = left click, 1 = right click
+    bool any() const { return side[0].any() || side[1].any(); }
+};
+
+// Bank number of the column of path buttons (the first button column).
+constexpr int kPathBank = 1000;
+
+struct Config {
+    // owned = false: the bar comes from the built-in set and `slots` only
+    // hold changes of single buttons. owned = true: this file describes the whole bar - the
+    // grid size and every button (functions of built-in buttons are kept as "base b.s").
+    bool owned = false;
+    int rows = 0, cols = 0, banks = 0;                 // valid when owned
+    std::string ui_selected_text;                     // text colour of the selected rows (over the file type colours; "" = yellow)
+    std::string ui_selected, ui_cursor, ui_active;     // colours of selected rows, the cursor row, the active panel's frame
+    std::string ui_root_selected, ui_root_active;      // the same two when OpusFM runs as root ("" = red)
+    std::string icons_dirs, icons_files;            // "0" = hide the icons of folders / files (empty = shown)
+    std::string yt_layout;                          // YouTube viewer: "top" (player above the list, default) or "side"
+    std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
+    std::string status_pos;                         // "top" / "bottom": the status line of each panel (default bottom, above the address line)
+    std::string path_pos;                           // "top" / "bottom": the address line of each panel (default bottom)
+    std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width
+    std::string text_wrap;                          // "1": word wrap in the text viewer / editor
+    std::string yt_audio;                           // audio format of the YouTube downloads: "opus" (default), "mp3", "m4a" ...
+    std::string player_title;                       // characters: width of the track title of the docked player (default 40)
+    std::string player_docked;                      // "1": the audio player starts docked at the bottom
+    std::string col_comment;                       // "1" = show the Comment column (user.xdg.comment)
+    // The columns of the left / right lister: "name,size,mtime,…" (see FilePanel::column_key); "" = from col_owner … above.
+    std::string columns_left, columns_right;
+    std::string name_noext;                        // "1" = Name without the extension where the Extension column is on
+    std::string column_order;
+    std::string start_left, start_right;
+    std::string thumbs_rows;                       // "1" = small thumbnails of pictures in the list
+    std::string grid_left, grid_right;             // "1" = the lister shows the grid of thumbnails
+    std::string grid_size;                         // "small", "medium" (default), "large"
+    std::string size_editor, size_viewer, size_image, size_markdown;   // "WxH" px of those windows ("" = default)
+    std::string syntax_scheme;                     // GtkSourceView scheme of the code views ("" = Adwaita by the theme)           // start folder of the first tab ("" = the last saved one)                      // "size,mtime,…" = the order after Name in both listers ("" = default)
+    std::string col_owner, col_group;              // "1" = show the Owner / Group column of the lists
+    std::string mpv_hwdec;                         // "auto-safe" (default) or "no"
+    std::string up_width;                          // px, width of the ".." button (rows and strip), default 36
+    std::string path_width;                        // px, width of the path / disks column, default 210
+    std::string path_arrows;                       // "0" = path buttons without the ◀ ▶ parts (default on)
+    std::string preview_mode;                      // "lister" (default: in place of the other lister) / "window"
+    std::string preview_size;                      // "WxH": the size of the preview window
+    std::string tray_cover;                        // the album cover as the tray icon: "hidden" (default, only while the window is hidden) / "always" / "never"
+    std::string close_to_tray;                     // "1" = the window's close button hides OpusFM into the tray
+    std::string path_side;                         // "left" / "right": the path / disks column beside the buttons (default left)
+    std::string up_mode;                           // the ".." button: "rows" (default), "strip" or "off"
+    std::string font_list, font_buttons, font_tabs, font_status;   // fonts (Pango description, e.g. "Noto Sans 11"); empty = theme default
+    std::string font_code;                         // the text of the editor, viewer and preview ("" = monospace)
+    std::string media_fg, media_bg;                    // look of the automatic buttons of mounted media (empty = default)
+    std::string torrent_url, torrent_user;             // Transmission RPC (Settings → Services); "" = localhost
+    std::string torrent_pass;                          // only without a keyring (otherwise the keyring keeps it)
+    std::string github_user, github_token;             // GitHub tab (the token only without a keyring)
+    std::string github_https;                          // "1" = clone with https:// (default: SSH, your key)
+    std::string torrent_open;                          // Enter on a torrent: "0" = show it in its folder, else open its folder
+    std::string sysdir_fg, sysdir_bg;                  // look of the system directory buttons (/boot, /etc …; empty = default)
+    int path_rows = 0;                                 // rows of the path column (0 = same as rows)
+    int prows() const { return path_rows > 0 ? path_rows : rows; }
+
+    // Buttons that fell outside the grid when it was made smaller (bank, row, column; the path column: column 0).
+    // They are kept (and saved) so that making the grid bigger again - or an accidental click on "less rows / columns" -
+    // brings them back.
+    std::map<std::tuple<int, int, int>, Override> hidden;
+    std::map<std::pair<int, int>, Override> slots;     // (bank, slot); the path column is kPathBank
+
+    Override *find(int bank, int slot);
+    const Override *find(int bank, int slot) const;
+    Override &get(int bank, int slot) { return slots[{bank, slot}]; }
+    void drop(int bank, int slot) { slots.erase({bank, slot}); }
+
+    // Owned config only. Buttons keep their row and column.
+    void resize(int new_rows, int new_cols);
+    void remove_bank(int bank);                        // later banks move down by one
+    void set_banks(int n);                             // drops the buttons of banks that no longer exist
+    void swap_slots(int bank, int a, int b);
+    void copy_slot(int bank, int from, int to);
+    // Move/copy only one side (0 = left click, 1 = right click) between slots, also across sides.
+    void swap_side(int bank, int a, int sa, int b, int sb);
+    void copy_side(int bank, int from, int sf, int to, int st);
+};
+
+std::string path();
+bool load(Config &out);                  // false: no file / unreadable
+bool load_default(Config &out);          // the built-in default set (the one written on the first start)
+void ensure_default();                   // writes the built-in default buttons.conf when there is none
+bool save(const Config &in, std::string *error = nullptr);
+
+} // namespace bcfg

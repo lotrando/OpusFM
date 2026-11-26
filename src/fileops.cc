@@ -1,0 +1,1176 @@
+#include "fileops.hh"
+#include "sizefmt.hh"
+#include "filepanel.hh"
+#include <utility>
+#include "dlgframe.hh"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+namespace fileops {
+namespace {
+
+std::function<void()> g_dialog_closed;
+
+void after_dialog() {
+    if (!g_dialog_closed) return;
+    g_idle_add_once([](gpointer) { if (g_dialog_closed) g_dialog_closed(); }, nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// Small dialog helpers (main thread only)
+// ---------------------------------------------------------------------------
+
+// A confirmation / question dialog of our own (looks the same for delete, copy and "file exists"): an icon with the
+// heading, the details in a scrollable card, and a row of buttons. Esc = the cancel button, Enter = the default one.
+struct ChooseCtx {
+    GtkWidget *win = nullptr;
+    std::function<void(int)> cb;
+    int cancel_idx = -1;
+    bool done = false;
+    bool hook = true;            // run the "dialog closed" hook (refocus of the main window) afterwards
+};
+
+void choose_finish(ChooseCtx *c, int idx) {
+    if (c->done) return;
+    c->done = true;
+    auto cb = std::move(c->cb);
+    bool hook = c->hook;
+    gtk_window_destroy(GTK_WINDOW(c->win));          // frees c
+    if (cb) cb(idx);
+    if (hook) after_dialog();
+}
+
+// `wtitle` is the short text in the title bar (e.g. "Copy"); `title` is the question shown in the dialog. With an
+// empty `wtitle` the title bar shows `title` and the question is not repeated in the dialog.
+void choose(GtkWindow *parent, const std::string &title, const std::string &detail,
+            const std::vector<std::string> &buttons, int cancel_idx, int default_idx,
+            std::function<void(int)> cb, const std::string &wtitle = "", bool hook = true,
+            GtkWidget *extra = nullptr, bool danger = false) {
+    static bool css_done = false;
+    if (!css_done) {
+        css_done = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".choose-detail { background: alpha(currentColor, 0.07); border-radius: 6px; padding: 8px 10px; }"
+            ".choose-title { font-weight: bold; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    auto *c = new ChooseCtx;
+    c->cb = std::move(cb);
+    c->cancel_idx = cancel_idx;
+    c->hook = hook;
+    c->win = gtk_window_new();
+    bool own_head = !wtitle.empty();
+    dlgframe::header(GTK_WINDOW(c->win), own_head ? wtitle.c_str() : title.c_str());
+    if (parent) gtk_window_set_transient_for(GTK_WINDOW(c->win), parent);
+    gtk_window_set_modal(GTK_WINDOW(c->win), TRUE);
+    gtk_window_set_resizable(GTK_WINDOW(c->win), FALSE);
+    // wide enough for a file name and an error on one or two lines (long texts get more room)
+    int w = buttons.size() > 3 ? 720 : 620;
+    if (detail.size() > 160 || title.size() > 120) w = 780;
+    gtk_window_set_default_size(GTK_WINDOW(c->win), w, -1);
+    g_object_set_data_full(G_OBJECT(c->win), "ctx", c, [](gpointer p) { delete static_cast<ChooseCtx *>(p); });
+
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_margin_start(box, 14);
+    gtk_widget_set_margin_end(box, 14);
+
+    // The question, when the title bar shows something else (or when there is nothing else to show).
+    if (own_head || detail.empty()) {
+        GtkWidget *tl = gtk_label_new(title.c_str());
+        gtk_widget_add_css_class(tl, "choose-title");
+        if (danger) gtk_widget_add_css_class(tl, "error");           // Delete: the question in red
+        gtk_label_set_xalign(GTK_LABEL(tl), 0);
+        gtk_label_set_wrap(GTK_LABEL(tl), TRUE);
+        gtk_box_append(GTK_BOX(box), tl);
+    }
+
+    if (extra) {
+        gtk_box_append(GTK_BOX(box), extra);                         // own content (the table of the Copy / Delete … dialogs)
+    } else if (!detail.empty()) {
+        std::string d = detail;
+        while (!d.empty() && d.back() == '\n') d.pop_back();
+        GtkWidget *dl = gtk_label_new(d.c_str());
+        gtk_label_set_xalign(GTK_LABEL(dl), 0);
+        gtk_label_set_wrap(GTK_LABEL(dl), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(dl), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_selectable(GTK_LABEL(dl), FALSE);        // a selectable label shows its whole text selected (blue) when it gets the focus
+        gtk_widget_add_css_class(dl, "choose-detail");
+        GtkWidget *sw = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 260);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), dl);
+        gtk_box_append(GTK_BOX(box), sw);
+    }
+    gtk_box_append(GTK_BOX(outer), box);
+
+    // Buttons at the bottom right: the cancel button first, the others in their order.
+    GtkWidget *row = dlgframe::button_row();
+    GtkWidget *def = nullptr;
+    std::vector<size_t> order;
+    if (cancel_idx >= 0 && static_cast<size_t>(cancel_idx) < buttons.size()) order.push_back(static_cast<size_t>(cancel_idx));
+    for (size_t i = 0; i < buttons.size(); ++i) if (static_cast<int>(i) != cancel_idx) order.push_back(i);
+    for (size_t i : order) {
+        GtkWidget *b = gtk_button_new_with_label(buttons[i].c_str());
+        g_object_set_data(G_OBJECT(b), "idx", GINT_TO_POINTER(static_cast<int>(i)));
+        const std::string &l = buttons[i];
+        if (l == "Delete" || l == "Overwrite" || l == "Overwrite all") gtk_widget_add_css_class(b, "destructive-action");
+        else if (static_cast<int>(i) == default_idx && static_cast<int>(i) != cancel_idx) gtk_widget_add_css_class(b, "suggested-action");
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer p) {
+            choose_finish(static_cast<ChooseCtx *>(p), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "idx")));
+        }), c);
+        if (static_cast<int>(i) == default_idx) def = b;
+        gtk_box_append(GTK_BOX(row), b);
+    }
+    gtk_box_append(GTK_BOX(outer), row);
+    gtk_window_set_child(GTK_WINDOW(c->win), outer);
+    if (def) { gtk_window_set_default_widget(GTK_WINDOW(c->win), def); gtk_widget_grab_focus(def); }
+
+    GtkEventController *k = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
+    g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType, gpointer p) -> gboolean {
+        if (kv != GDK_KEY_Escape) return FALSE;
+        auto *cc = static_cast<ChooseCtx *>(p);
+        choose_finish(cc, cc->cancel_idx);
+        return TRUE;
+    }), c);
+    gtk_widget_add_controller(c->win, k);
+    g_signal_connect(c->win, "close-request", G_CALLBACK(+[](GtkWindow *, gpointer p) -> gboolean {
+        auto *cc = static_cast<ChooseCtx *>(p);
+        choose_finish(cc, cc->cancel_idx);
+        return TRUE;
+    }), c);
+    gtk_window_present(GTK_WINDOW(c->win));
+}
+
+struct TextDialog {
+    GtkWidget *win = nullptr;
+    GtkWidget *entry = nullptr;
+    std::function<void(const std::string &)> cb;
+    bool allow_empty = false;            // an empty answer is an answer too (e.g. "remove the comment")
+};
+
+void ask_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
+              std::function<void(const std::string &)> cb, bool allow_empty = false) {
+    auto *dlg = new TextDialog;
+    dlg->cb = std::move(cb);
+    dlg->allow_empty = allow_empty;
+
+    dlg->win = gtk_window_new();
+    dlgframe::header(GTK_WINDOW(dlg->win), title);
+    gtk_window_set_transient_for(GTK_WINDOW(dlg->win), parent);
+    gtk_window_set_modal(GTK_WINDOW(dlg->win), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(dlg->win), 420, -1);
+    g_object_set_data_full(G_OBJECT(dlg->win), "dlg", dlg,
+                           [](gpointer p) { delete static_cast<TextDialog *>(p); });
+
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_margin_start(box, 14);
+    gtk_widget_set_margin_end(box, 14);
+
+    GtkWidget *label = gtk_label_new(prompt);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    dlg->entry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(dlg->entry), initial);
+    gtk_entry_set_activates_default(GTK_ENTRY(dlg->entry), TRUE);
+
+    GtkWidget *row = dlgframe::button_row();
+    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
+    GtkWidget *ok = gtk_button_new_with_label("OK");
+    gtk_widget_add_css_class(ok, "suggested-action");
+    gtk_box_append(GTK_BOX(row), cancel);
+    gtk_box_append(GTK_BOX(row), ok);
+
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_box_append(GTK_BOX(box), dlg->entry);
+    gtk_box_append(GTK_BOX(outer), box);
+    gtk_box_append(GTK_BOX(outer), row);
+    gtk_window_set_child(GTK_WINDOW(dlg->win), outer);
+    gtk_window_set_default_widget(GTK_WINDOW(dlg->win), ok);
+    // ✕ / Esc / the window manager: same as Cancel.
+    g_signal_connect(dlg->win, "close-request", G_CALLBACK(+[](GtkWindow *, gpointer) -> gboolean {
+        after_dialog();
+        return FALSE;
+    }), nullptr);
+
+    g_signal_connect(cancel, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) {
+        gtk_window_destroy(GTK_WINDOW(w));
+        after_dialog();
+    }), dlg->win);
+    g_signal_connect(ok, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *d = static_cast<TextDialog *>(p);
+        std::string text = gtk_editable_get_text(GTK_EDITABLE(d->entry));
+        auto cb = d->cb;                 // d dies with the window
+        bool any = d->allow_empty;
+        gtk_window_destroy(GTK_WINDOW(d->win));
+        after_dialog();
+        if (any || !text.empty()) cb(text);
+    }), dlg);
+
+    gtk_window_present(GTK_WINDOW(dlg->win));
+    gtk_widget_grab_focus(dlg->entry);
+    // Select the base name only (not the extension), like most file managers.
+    std::string init = initial;
+    size_t dot = init.rfind('.');
+    if (allow_empty)                       // not a file name: the whole text
+        gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, -1);
+    else if (dot != std::string::npos && dot > 0)
+        gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, static_cast<int>(g_utf8_strlen(init.c_str(), dot)));
+}
+
+// One item: its name; several: how many folders and files (and the size of the files; the folders are not scanned).
+std::string items_word(size_t n) { return std::to_string(n) + (n == 1 ? " item" : " items"); }
+
+// ---- the content of the Copy / Move / Delete / Trash question: a table like the panel -------------------
+
+struct Measure {                              // folder sizes, measured in a thread after the dialog is open
+    std::vector<GFile *> dirs;
+    std::vector<GtkWidget *> labels;          // the size cell of each folder
+    std::vector<guint64> sizes;
+    guint64 file_bytes = 0;                   // the files of the list (known at once)
+    GtkWidget *total = nullptr;
+    GCancellable *cancel = nullptr;
+    ~Measure() {
+        for (GFile *f : dirs) g_object_unref(f);
+        g_object_unref(cancel);
+    }
+};
+
+GtkWidget *size_label(const std::string &text) {
+    GtkWidget *l = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(l), 1.0f);
+    gtk_widget_set_size_request(l, 90, -1);
+    gtk_widget_add_css_class(l, "confirm-size");
+    return l;
+}
+
+void colour_label(GtkWidget *label, const std::string &css) {
+    GdkRGBA c;
+    if (css.empty() || !gdk_rgba_parse(&c, css.c_str())) return;
+    PangoAttrList *al = pango_attr_list_new();
+    pango_attr_list_insert(al, pango_attr_foreground_new(static_cast<guint16>(c.red * 65535), static_cast<guint16>(c.green * 65535),
+                                                         static_cast<guint16>(c.blue * 65535)));
+    gtk_label_set_attributes(GTK_LABEL(label), al);
+    pango_attr_list_unref(al);
+}
+
+GtkWidget *confirm_body(Kind kind, const std::vector<GFile *> &files, GFile *dest) {
+    static bool css_done = false;
+    if (!css_done) {
+        css_done = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".confirm-table { border: 1px solid alpha(currentColor, 0.18); border-radius: 6px; }"
+            ".confirm-head, .confirm-foot { padding: 4px 8px; background: alpha(currentColor, 0.06); }"
+            ".confirm-head { border-bottom: 1px solid alpha(currentColor, 0.12); opacity: 0.8; }"
+            ".confirm-foot { border-top: 1px solid alpha(currentColor, 0.12); }"
+            ".confirm-row { padding: 3px 8px; }"
+            ".confirm-size { font-family: monospace; }"
+            ".confirm-to { opacity: 0.8; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_size_request(body, 520, -1);
+
+    if (dest && (kind == Kind::Copy || kind == Kind::Move)) {        // where to
+        GtkWidget *to = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        GtkWidget *tl = gtk_label_new("To");
+        gtk_widget_add_css_class(tl, "confirm-to");
+        gtk_box_append(GTK_BOX(to), tl);
+        gtk_box_append(GTK_BOX(to), gtk_image_new_from_icon_name("folder"));
+        char *dn = g_file_get_parse_name(dest);
+        GtkWidget *dl = gtk_label_new(dn ? dn : "");
+        g_free(dn);
+        gtk_label_set_ellipsize(GTK_LABEL(dl), PANGO_ELLIPSIZE_START);
+        gtk_label_set_xalign(GTK_LABEL(dl), 0.0f);
+        gtk_widget_set_hexpand(dl, TRUE);
+        gtk_box_append(GTK_BOX(to), dl);
+        gtk_box_append(GTK_BOX(body), to);
+    }
+
+    GtkWidget *table = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(table, "confirm-table");
+    auto row = [](const std::string &name, GtkWidget *size, GIcon *icon, const char *css_class) {
+        GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_widget_add_css_class(r, css_class);
+        if (icon) {
+            GtkWidget *im = gtk_image_new_from_gicon(icon);
+            gtk_image_set_pixel_size(GTK_IMAGE(im), 16);
+            gtk_box_append(GTK_BOX(r), im);
+        }
+        GtkWidget *nl = gtk_label_new(name.c_str());
+        gtk_label_set_xalign(GTK_LABEL(nl), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(nl), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_widget_set_hexpand(nl, TRUE);
+        gtk_box_append(GTK_BOX(r), nl);
+        gtk_box_append(GTK_BOX(r), size);
+        return std::make_pair(r, nl);
+    };
+    gtk_box_append(GTK_BOX(table), row("Name", size_label("Size"), nullptr, "confirm-head").first);
+
+    auto *m = new Measure;
+    m->cancel = g_cancellable_new();
+    GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    for (GFile *f : files) {
+        GFileInfo *fi = g_file_query_info(f,
+            "standard::name,standard::display-name,standard::type,standard::size,standard::icon,standard::is-symlink,"
+            "standard::is-hidden,standard::fast-content-type,unix::mode", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, nullptr);
+        char *base = g_file_get_basename(f);
+        std::string name = fi && g_file_info_get_display_name(fi) ? g_file_info_get_display_name(fi) : (base ? base : "?");
+        g_free(base);
+        bool dir = fi && g_file_info_get_file_type(fi) == G_FILE_TYPE_DIRECTORY;
+        GtkWidget *sz;
+        if (dir) {
+            sz = size_label("<DIR>");
+            m->dirs.push_back(G_FILE(g_object_ref(f)));
+            m->labels.push_back(sz);
+        } else {
+            guint64 b = fi ? g_file_info_get_size(fi) : 0;
+            m->file_bytes += b;
+            char *s = fmt_size(b);
+            sz = size_label(s);
+            g_free(s);
+        }
+        auto [r, nl] = row(name, sz, fi ? g_file_info_get_icon(fi) : nullptr, "confirm-row");
+        if (fi) colour_label(nl, FilePanel::rule_colour(fi));        // the colour of its file type, as in the panel
+        gtk_box_append(GTK_BOX(list), r);
+        if (fi) g_object_unref(fi);
+    }
+    GtkWidget *sw = gtk_scrolled_window_new();                        // about 8 rows, then it scrolls
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 220);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), list);
+    gtk_box_append(GTK_BOX(table), sw);
+
+    std::string tot;
+    {
+        char *s = fmt_size(m->file_bytes);
+        tot = s;
+        g_free(s);
+    }
+    if (!m->dirs.empty()) tot = "…";                                   // the folders are still being measured
+    m->total = size_label(tot);
+    gtk_box_append(GTK_BOX(table), row(items_word(files.size()), m->total, nullptr, "confirm-foot").first);
+    gtk_box_append(GTK_BOX(body), table);
+
+    // Closing the dialog stops the measuring (and the result is not written into widgets that are gone).
+    g_signal_connect_data(body, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer c) { g_cancellable_cancel(G_CANCELLABLE(c)); }),
+                          g_object_ref(m->cancel), +[](gpointer c, GClosure *) { g_object_unref(c); }, G_CONNECT_DEFAULT);
+    if (m->dirs.empty()) { delete m; return body; }
+    m->sizes.assign(m->dirs.size(), 0);
+    GTask *task = g_task_new(nullptr, m->cancel, [](GObject *, GAsyncResult *res, gpointer) {
+        auto *mm = static_cast<Measure *>(g_task_get_task_data(G_TASK(res)));
+        if (!mm || g_cancellable_is_cancelled(mm->cancel)) return;
+        guint64 total = mm->file_bytes;
+        for (size_t i = 0; i < mm->dirs.size(); ++i) {
+            char *s = fmt_size(mm->sizes[i]);
+            gtk_label_set_text(GTK_LABEL(mm->labels[i]), s);
+            g_free(s);
+            total += mm->sizes[i];
+        }
+        char *s = fmt_size(total);
+        gtk_label_set_text(GTK_LABEL(mm->total), s);
+        g_free(s);
+    }, nullptr);
+    g_task_set_task_data(task, m, [](gpointer p) { delete static_cast<Measure *>(p); });
+    g_task_run_in_thread(task, [](GTask *t, gpointer, gpointer data, GCancellable *c) {
+        auto *mm = static_cast<Measure *>(data);
+        for (size_t i = 0; i < mm->dirs.size() && !g_cancellable_is_cancelled(c); ++i) {
+            guint64 b = 0;
+            if (g_file_measure_disk_usage(mm->dirs[i], G_FILE_MEASURE_APPARENT_SIZE, c, nullptr, nullptr, &b, nullptr, nullptr, nullptr))
+                mm->sizes[i] = b;
+        }
+        g_task_return_boolean(t, TRUE);
+    });
+    g_object_unref(task);
+    return body;
+}
+
+
+// ---------------------------------------------------------------------------
+// Job
+// ---------------------------------------------------------------------------
+
+constexpr GFileQueryInfoFlags kNoFollow = G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS;
+
+struct Job {
+    Job(Kind k, std::vector<GFile *> src, GFile *dst, GtkWindow *p, std::function<void()> fin)
+        : kind(k), sources(std::move(src)), dest(dst ? G_FILE(g_object_ref(dst)) : nullptr),
+          parent(p), on_finished(std::move(fin)), cancel(g_cancellable_new()) {}
+
+    ~Job() {
+        if (thread.joinable()) thread.join();
+        for (GFile *f : sources) g_object_unref(f);
+        g_clear_object(&dest);
+        g_object_unref(cancel);
+    }
+
+    // ---- data ----
+    Kind kind;
+    std::vector<GFile *> sources;
+    GFile *dest;
+    GtkWindow *parent;
+    std::function<void()> on_finished;
+    GCancellable *cancel;
+    std::thread thread;
+
+    std::atomic<guint64> done{0}, total{0};
+    std::atomic<guint64> items_done{0}, items_total{0}, file_done{0}, file_total{0};   // item counter and current file (bytes)
+    std::vector<guint64> item_cnt;
+    gint64 t0 = 0;                                  // start of the transfer (after scanning), main thread
+    std::atomic<bool> scanning{true}, finished{false};
+    std::vector<guint64> item_size;
+    std::string target_name;       // Copy As: the name of the (single) copy; empty = keep the names
+
+    std::mutex mu;
+    std::condition_variable cv;
+    std::string current;
+    std::vector<std::string> errors;
+    unsigned skipped = 0;          // items not (fully) processed; worker thread only
+    int overwrite_policy = 0;      // 0 ask, 1 overwrite all, 2 skip all
+    bool skip_all_errors = false;
+
+    bool prompt_pending = false, prompt_showing = false;   // guarded by mu
+    std::string p_title, p_msg;
+    std::vector<std::string> p_choices;
+    int p_answer = -1;
+
+    GtkWidget *win = nullptr, *label = nullptr, *label2 = nullptr, *bar = nullptr;
+    GtkWidget *bar_file = nullptr, *pct_file = nullptr, *pct_all = nullptr, *label_files = nullptr;
+    guint timer = 0;
+
+    bool cancelled() const { return g_cancellable_is_cancelled(cancel); }
+    bool bytes_mode() const { return kind == Kind::Copy || kind == Kind::Move; }
+
+    void request_cancel() {
+        g_cancellable_cancel(cancel);
+        std::lock_guard<std::mutex> lk(mu);
+        cv.notify_all();
+    }
+
+    // ---- the queue (main thread): one Copy / Move at a time, the others wait with their window open ----
+    bool queued = false;
+    void start_work();                 // the thread and the progress timer
+    void cancel_clicked();             // Cancel / ✕: a waiting job just leaves the queue
+    static void show_places();         // "Waiting – 2nd in the queue" in the waiting windows
+
+    // ---- UI (main thread) ----
+    void launch();
+    static gboolean tick(gpointer self);
+    void show_prompt();
+    void finish();
+
+    // ---- worker thread ----
+    void run();
+    void scan_all();
+    void scan(GFile *f, guint64 &bytes, guint64 &items);
+    void run_copy_move();
+    void run_delete();
+    void process_one(GFile *src, GFile *dst);
+    bool copy_item(GFile *src, GFile *dst);
+    bool delete_item(GFile *f, bool tick_items);
+    void set_current(GFile *f);
+
+    int  ask(const std::string &title, const std::string &msg, std::vector<std::string> choices);
+    int  resolve_conflict(GFile *dst);        // 0 overwrite, 1 skip, 2 cancel
+    bool handle_error(GFile *f, GError *err); // consumes err; true = continue
+    bool fail(GFile *f, const char *msg);
+};
+
+// ---------- worker: helpers -------------------------------------------------
+
+void Job::set_current(GFile *f) {
+    char *n = g_file_get_basename(f);
+    file_done = 0;
+    file_total = 0;
+    std::lock_guard<std::mutex> lk(mu);
+    current = n ? n : "";
+    g_free(n);
+}
+
+int Job::ask(const std::string &title, const std::string &msg, std::vector<std::string> choices) {
+    std::unique_lock<std::mutex> lk(mu);
+    p_title = title;
+    p_msg = msg;
+    p_choices = std::move(choices);
+    p_answer = -1;
+    prompt_pending = true;
+    cv.wait(lk, [&] { return p_answer >= 0 || cancelled(); });
+    prompt_pending = false;
+    int a = p_answer >= 0 ? p_answer : static_cast<int>(p_choices.size()) - 1;
+    return a;
+}
+
+int Job::resolve_conflict(GFile *dst) {
+    if (overwrite_policy == 1) return 0;
+    if (overwrite_policy == 2) return 1;
+    char *name = g_file_get_parse_name(dst);
+    std::string msg = std::string(name) + "\nalready exists.";
+    g_free(name);
+    switch (ask("File exists", msg, {"Overwrite", "Skip", "Overwrite all", "Skip all", "Cancel"})) {
+    case 0: return 0;
+    case 1: return 1;
+    case 2: overwrite_policy = 1; return 0;
+    case 3: overwrite_policy = 2; return 1;
+    default: request_cancel(); return 2;
+    }
+}
+
+bool Job::handle_error(GFile *f, GError *err) {
+    if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+        g_error_free(err);
+        return false;
+    }
+    ++skipped;
+    char *name = g_file_get_parse_name(f);
+    std::string msg = std::string(name) + ": " + err->message;
+    g_free(name);
+    g_error_free(err);
+
+    if (skip_all_errors) {
+        std::lock_guard<std::mutex> lk(mu);
+        errors.push_back(msg);
+        return true;
+    }
+    int a = ask("Error", msg, {"Skip", "Skip all", "Cancel"});
+    if (a == 0) return true;
+    if (a == 1) {
+        skip_all_errors = true;
+        std::lock_guard<std::mutex> lk(mu);
+        errors.push_back(msg);
+        return true;
+    }
+    request_cancel();
+    return false;
+}
+
+bool Job::fail(GFile *f, const char *msg) {
+    return handle_error(f, g_error_new_literal(G_IO_ERROR, G_IO_ERROR_FAILED, msg));
+}
+
+// ---------- worker: scan ----------------------------------------------------
+
+void Job::scan(GFile *f, guint64 &bytes, guint64 &items) {
+    if (cancelled()) return;
+    GFileInfo *info = g_file_query_info(f, "standard::type,standard::size", kNoFollow, cancel, nullptr);
+    if (!info) return;
+    ++items;
+    if (g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY) {
+        GFileEnumerator *en = g_file_enumerate_children(f, "standard::name", kNoFollow, cancel, nullptr);
+        if (en) {
+            while (GFileInfo *ci = g_file_enumerator_next_file(en, cancel, nullptr)) {
+                GFile *child = g_file_get_child(f, g_file_info_get_name(ci));
+                scan(child, bytes, items);
+                g_object_unref(child);
+                g_object_unref(ci);
+            }
+            g_file_enumerator_close(en, nullptr, nullptr);
+            g_object_unref(en);
+        }
+    } else {
+        bytes += g_file_info_get_size(info);
+    }
+    g_object_unref(info);
+}
+
+void Job::scan_all() {
+    guint64 all_bytes = 0, all_items = 0;
+    item_size.assign(sources.size(), 0);
+    item_cnt.assign(sources.size(), 0);
+    if (kind == Kind::Trash) {
+        total = sources.size();
+        return;
+    }
+    for (size_t i = 0; i < sources.size() && !cancelled(); ++i) {
+        guint64 b = 0, n = 0;
+        scan(sources[i], b, n);
+        item_size[i] = b;
+        item_cnt[i] = n;
+        all_bytes += b;
+        all_items += n;
+    }
+    items_total = all_items;
+    total = bytes_mode() ? all_bytes : all_items;
+}
+
+// ---------- worker: copy ----------------------------------------------------
+
+struct ProgressCtx { Job *job; guint64 base; };
+
+void progress_cb(goffset current, goffset total_bytes, gpointer data) {
+    auto *c = static_cast<ProgressCtx *>(data);
+    c->job->done = c->base + static_cast<guint64>(current);
+    c->job->file_done = static_cast<guint64>(current);
+    c->job->file_total = static_cast<guint64>(total_bytes);
+}
+
+// Returns false when the whole job must stop.
+bool Job::copy_item(GFile *src, GFile *dst) {
+    if (cancelled()) return false;
+
+    GError *err = nullptr;
+    GFileInfo *info = g_file_query_info(src, "standard::type,standard::size", kNoFollow, cancel, &err);
+    if (!info) return handle_error(src, err);
+    GFileType type = g_file_info_get_file_type(info);
+    guint64 size = g_file_info_get_size(info);
+    g_object_unref(info);
+
+    set_current(src);
+    ++items_done;
+
+    if (type == G_FILE_TYPE_DIRECTORY) {
+        if (!g_file_make_directory(dst, cancel, &err)) {
+            if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS) &&
+                g_file_query_file_type(dst, kNoFollow, nullptr) == G_FILE_TYPE_DIRECTORY) {
+                g_clear_error(&err);                 // merge into existing directory
+            } else {
+                return handle_error(dst, err);
+            }
+        }
+        GFileEnumerator *en = g_file_enumerate_children(src, "standard::name", kNoFollow, cancel, &err);
+        if (!en) return handle_error(src, err);
+
+        bool ok = true;
+        unsigned skipped_before = skipped;
+        while (ok) {
+            GFileInfo *ci = g_file_enumerator_next_file(en, cancel, &err);
+            if (!ci) break;
+            GFile *cs = g_file_get_child(src, g_file_info_get_name(ci));
+            GFile *cd = g_file_get_child(dst, g_file_info_get_name(ci));
+            ok = copy_item(cs, cd);
+            g_object_unref(cs);
+            g_object_unref(cd);
+            g_object_unref(ci);
+        }
+        if (err) ok = handle_error(src, err) && ok;
+        g_file_enumerator_close(en, nullptr, nullptr);
+        g_object_unref(en);
+
+        if (ok && skipped == skipped_before) {
+            GError *e2 = nullptr;                    // best effort: mode, times
+            g_file_copy_attributes(src, dst,
+                static_cast<GFileCopyFlags>(G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NOFOLLOW_SYMLINKS),
+                cancel, &e2);
+            g_clear_error(&e2);
+        }
+        return ok;
+    }
+
+    // regular file, symlink, special file
+    int flags = G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NOFOLLOW_SYMLINKS;
+    guint64 base = done;
+    if (g_file_query_file_type(dst, kNoFollow, nullptr) != G_FILE_TYPE_UNKNOWN) {
+        int r = resolve_conflict(dst);
+        if (r == 2) return false;
+        if (r == 1) { ++skipped; done = base + size; return true; }
+        flags |= G_FILE_COPY_OVERWRITE;
+    }
+
+    file_total = size;
+    ProgressCtx ctx{this, base};
+    if (!g_file_copy(src, dst, static_cast<GFileCopyFlags>(flags), cancel, progress_cb, &ctx, &err))
+        return handle_error(src, err);
+    done = base + size;
+    return true;
+}
+
+// ---------- worker: delete --------------------------------------------------
+
+bool Job::delete_item(GFile *f, bool tick_items) {
+    if (cancelled()) return false;
+    set_current(f);
+
+    GError *err = nullptr;
+    GFileType type = g_file_query_file_type(f, kNoFollow, cancel);
+    if (type == G_FILE_TYPE_DIRECTORY) {
+        GFileEnumerator *en = g_file_enumerate_children(f, "standard::name", kNoFollow, cancel, &err);
+        if (!en) return handle_error(f, err);
+
+        bool ok = true;
+        unsigned skipped_before = skipped;
+        while (ok) {
+            GFileInfo *ci = g_file_enumerator_next_file(en, cancel, &err);
+            if (!ci) break;
+            GFile *child = g_file_get_child(f, g_file_info_get_name(ci));
+            ok = delete_item(child, tick_items);
+            g_object_unref(child);
+            g_object_unref(ci);
+        }
+        if (err) ok = handle_error(f, err) && ok;
+        g_file_enumerator_close(en, nullptr, nullptr);
+        g_object_unref(en);
+        if (!ok) return false;
+        if (skipped != skipped_before) return true;   // something stayed inside: keep the dir
+    }
+    if (!g_file_delete(f, cancel, &err)) return handle_error(f, err);
+    if (tick_items) ++done;
+    return true;
+}
+
+void Job::run_delete() {
+    for (GFile *f : sources) {
+        if (cancelled()) break;
+        if (kind == Kind::Trash) {
+            set_current(f);
+            GError *err = nullptr;
+            if (!g_file_trash(f, cancel, &err) && !handle_error(f, err)) break;
+            ++done;
+        } else if (!delete_item(f, true)) {
+            break;
+        }
+    }
+}
+
+// ---------- worker: copy / move --------------------------------------------
+
+void Job::process_one(GFile *src, GFile *dst) {
+    GFileType st = g_file_query_file_type(src, kNoFollow, nullptr);
+    if (st == G_FILE_TYPE_DIRECTORY &&
+        (g_file_equal(src, dest) || g_file_has_prefix(dest, src))) {
+        fail(src, "Cannot copy or move a directory into itself");
+        return;
+    }
+    if (g_file_equal(src, dst)) {
+        fail(src, "Source and destination are the same");
+        return;
+    }
+    if (kind == Kind::Copy) {
+        copy_item(src, dst);
+        return;
+    }
+
+    // ---- move ----
+    GFileType dt = g_file_query_file_type(dst, kNoFollow, nullptr);
+    set_current(src);
+
+    auto copy_then_delete = [&] {
+        unsigned skipped_before = skipped;
+        if (copy_item(src, dst) && skipped == skipped_before) delete_item(src, false);
+    };
+
+    if (st == G_FILE_TYPE_DIRECTORY && dt == G_FILE_TYPE_DIRECTORY) {   // merge
+        copy_then_delete();
+        return;
+    }
+
+    int flags = G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NOFOLLOW_SYMLINKS;
+    if (dt != G_FILE_TYPE_UNKNOWN) {
+        int r = resolve_conflict(dst);
+        if (r == 2) return;
+        if (r == 1) { ++skipped; return; }
+        flags |= G_FILE_COPY_OVERWRITE;
+    }
+
+    GError *err = nullptr;
+    ProgressCtx ctx{this, done};
+    if (g_file_move(src, dst, static_cast<GFileCopyFlags>(flags), cancel, progress_cb, &ctx, &err))
+        return;
+
+    // Directories across file systems can't be renamed: copy + delete instead.
+    if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_WOULD_RECURSE) ||
+        g_error_matches(err, G_IO_ERROR, G_IO_ERROR_WOULD_MERGE)) {
+        g_clear_error(&err);
+        copy_then_delete();
+        return;
+    }
+    handle_error(src, err);
+}
+
+void Job::run_copy_move() {
+    guint64 acc = 0, acc_items = 0;
+    for (size_t i = 0; i < sources.size() && !cancelled(); ++i) {
+        char *bn = g_file_get_basename(sources[i]);
+        set_current(sources[i]);
+        GFile *dst = g_file_get_child(dest, (!target_name.empty() && sources.size() == 1) ? target_name.c_str() : bn);
+        g_free(bn);
+        process_one(sources[i], dst);
+        g_object_unref(dst);
+        acc += item_size[i];
+        acc_items += item_cnt[i];
+        done = acc;                 // re-sync after each top-level item
+        items_done = acc_items;
+    }
+}
+
+void Job::run() {
+    scanning = true;
+    scan_all();
+    scanning = false;
+    if (!cancelled()) {
+        if (bytes_mode()) run_copy_move();
+        else              run_delete();
+    }
+    finished = true;
+}
+
+// ---------- UI --------------------------------------------------------------
+
+namespace {
+Job *g_copy_running = nullptr;         // the Copy / Move that runs now
+std::deque<Job *> g_copy_queue;        // the ones that wait for it (in order)
+}
+
+void Job::start_work() {
+    queued = false;
+    if (bytes_mode()) g_copy_running = this;
+    gtk_label_set_text(GTK_LABEL(label), "Scanning…");
+    thread = std::thread([this] { run(); });
+    timer = g_timeout_add(80, tick, this);
+}
+
+void Job::show_places() {
+    int place = 1;
+    for (Job *j : g_copy_queue) {
+        std::string s = "Waiting: " + std::to_string(place++) + ". in the queue – starts when the copy before it is done";
+        gtk_label_set_text(GTK_LABEL(j->label), s.c_str());
+        gtk_progress_bar_set_text(GTK_PROGRESS_BAR(j->bar), "Queued");
+    }
+}
+
+void Job::cancel_clicked() {
+    if (!queued) { request_cancel(); return; }
+    g_copy_queue.erase(std::remove(g_copy_queue.begin(), g_copy_queue.end(), this), g_copy_queue.end());
+    show_places();
+    gtk_window_destroy(GTK_WINDOW(win));
+    after_dialog();
+    delete this;                       // nothing was done: no thread, no timer
+}
+
+void Job::launch() {
+    const char *title = kind == Kind::Copy ? "Copying…" : kind == Kind::Move ? "Moving…"
+                      : kind == Kind::Trash ? "Moving to trash…" : "Deleting…";
+    static bool css_done = false;
+    if (!css_done) {
+        css_done = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".job-title { font-weight: 700; font-size: 125%; }"
+            ".job-bar text { font-weight: 700; }"
+            ".job-bar trough, .job-bar progress { min-height: 26px; border-radius: 6px; }"
+            ".job-small { opacity: 0.75; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    win = gtk_window_new();
+    dlgframe::header(GTK_WINDOW(win), title);
+    gtk_window_set_transient_for(GTK_WINDOW(win), parent);
+    // not modal: OpusFM can be used while files are copied, and more copies wait in the queue
+    gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(win), 640, -1);
+    // ✕ (or the window manager) = Cancel; the window itself goes away when the job has stopped.
+    g_signal_connect(win, "close-request", G_CALLBACK(+[](GtkWindow *, gpointer p) -> gboolean {
+        static_cast<Job *>(p)->cancel_clicked();
+        return TRUE;
+    }), this);
+
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_margin_start(box, 14);
+    gtk_widget_set_margin_end(box, 14);
+
+    label = gtk_label_new("Scanning…");
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_box_append(GTK_BOX(box), label);
+
+    auto bar_row = [&](GtkWidget **bar_out, GtkWidget **pct_out) {
+        *bar_out = gtk_progress_bar_new();            // the percentage is the text in the middle of the bar
+        gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(*bar_out), TRUE);
+        gtk_widget_add_css_class(*bar_out, "job-bar");
+        gtk_widget_set_hexpand(*bar_out, TRUE);
+        *pct_out = nullptr;
+        return *bar_out;
+    };
+    GtkWidget *file_row = nullptr;
+    if (bytes_mode()) {                          // Opus style: the current file and the whole job
+        file_row = bar_row(&bar_file, &pct_file);
+        gtk_box_append(GTK_BOX(box), file_row);
+    }
+    gtk_box_append(GTK_BOX(box), bar_row(&bar, &pct_all));
+
+    label_files = gtk_label_new("");
+    gtk_widget_add_css_class(label_files, "job-small");
+    gtk_label_set_xalign(GTK_LABEL(label_files), 0.0f);
+    label2 = gtk_label_new("");
+    gtk_widget_add_css_class(label2, "job-small");
+    gtk_label_set_xalign(GTK_LABEL(label2), 0.0f);
+    gtk_box_append(GTK_BOX(box), label_files);
+    gtk_box_append(GTK_BOX(box), label2);
+
+    GtkWidget *brow = dlgframe::button_row();
+    GtkWidget *cancel_btn = gtk_button_new_with_label("Cancel");
+    g_signal_connect_swapped(cancel_btn, "clicked", G_CALLBACK(+[](Job *j) { j->cancel_clicked(); }), this);
+    gtk_box_append(GTK_BOX(brow), cancel_btn);
+    gtk_box_append(GTK_BOX(outer), box);
+    gtk_box_append(GTK_BOX(outer), brow);
+    gtk_window_set_child(GTK_WINDOW(win), outer);
+    gtk_window_present(GTK_WINDOW(win));
+
+    if (bytes_mode() && g_copy_running) {      // another copy runs: this one waits (Delete / Trash never wait)
+        queued = true;
+        g_copy_queue.push_back(this);
+        show_places();
+        return;
+    }
+    start_work();
+}
+
+gboolean Job::tick(gpointer self) {
+    auto *j = static_cast<Job *>(self);
+
+    if (j->scanning) {
+        gtk_progress_bar_set_text(GTK_PROGRESS_BAR(j->bar), "Scanning…");
+        gtk_progress_bar_pulse(GTK_PROGRESS_BAR(j->bar));
+    } else {
+        if (!j->t0) j->t0 = g_get_monotonic_time();
+        guint64 d = j->done, t = j->total;
+        double frac = t ? std::min(1.0, static_cast<double>(d) / static_cast<double>(t)) : 1.0;
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(j->bar), frac);
+        char *pa = g_strdup_printf("%.0f %%", frac * 100.0);
+        gtk_progress_bar_set_text(GTK_PROGRESS_BAR(j->bar), pa);
+        g_free(pa);
+        std::string cur;
+        { std::lock_guard<std::mutex> lk(j->mu); cur = j->current; }
+        gtk_label_set_text(GTK_LABEL(j->label), cur.c_str());
+
+        if (j->bar_file) {
+            guint64 fd = j->file_done, ft = j->file_total;
+            double ff = ft ? std::min(1.0, static_cast<double>(fd) / static_cast<double>(ft)) : 0.0;
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(j->bar_file), ff);
+            char *pf = g_strdup_printf("%.0f %%", ff * 100.0);
+            gtk_progress_bar_set_text(GTK_PROGRESS_BAR(j->bar_file), pf);
+            g_free(pf);
+        }
+
+        double secs = static_cast<double>(g_get_monotonic_time() - j->t0) / 1e6;
+        std::string line;
+        if (j->bytes_mode()) {
+            char *a = fmt_size(d), *b = fmt_size(t);
+            line = std::string(a) + " of " + b;
+            g_free(a);
+            g_free(b);
+            if (secs > 1.0 && d > 0) {
+                double speed = static_cast<double>(d) / secs;
+                char *sp = fmt_size(static_cast<guint64>(speed));
+                int left = t > d ? static_cast<int>(static_cast<double>(t - d) / speed + 0.5) : 0;
+                char *tl = g_strdup_printf("   %s/s   %d:%02d left", sp, left / 60, left % 60);
+                line += tl;
+                g_free(sp);
+                g_free(tl);
+            }
+        } else {
+            char *tl = g_strdup_printf("%" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT " items", d, t);
+            line = tl;
+            g_free(tl);
+        }
+        gtk_label_set_text(GTK_LABEL(j->label2), line.c_str());
+        if (j->bytes_mode()) {
+            char *fl = g_strdup_printf("Item %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT,
+                                       std::min<guint64>(j->items_done, j->items_total), static_cast<guint64>(j->items_total));
+            gtk_label_set_text(GTK_LABEL(j->label_files), fl);
+            g_free(fl);
+        }
+    }
+
+    bool want_prompt;
+    bool showing;
+    {
+        std::lock_guard<std::mutex> lk(j->mu);
+        want_prompt = j->prompt_pending && !j->prompt_showing;
+        showing = j->prompt_showing;
+    }
+    if (want_prompt) j->show_prompt();
+
+    if (j->finished && !showing && !want_prompt) {
+        j->finish();
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+void Job::show_prompt() {
+    std::string title, msg;
+    std::vector<std::string> choices;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        prompt_showing = true;
+        title = p_title;
+        msg = p_msg;
+        choices = p_choices;
+    }
+    int last = static_cast<int>(choices.size()) - 1;
+    choose(GTK_WINDOW(win), title, msg, choices, last, choices.size() > 1 ? 1 : 0, [this, last](int idx) {
+        std::lock_guard<std::mutex> lk(mu);
+        p_answer = idx >= 0 ? idx : last;      // closing the dialog = Cancel
+        prompt_showing = false;
+        cv.notify_all();
+    });
+}
+
+void Job::finish() {
+    if (thread.joinable()) thread.join();
+    gtk_window_destroy(GTK_WINDOW(win));
+    after_dialog();
+    if (g_copy_running == this) {              // the next one in the queue starts
+        g_copy_running = nullptr;
+        if (!g_copy_queue.empty()) {
+            Job *next = g_copy_queue.front();
+            g_copy_queue.pop_front();
+            next->start_work();
+            show_places();
+        }
+    }
+
+    GtkWindow *p = parent;
+    std::function<void()> fin = on_finished;
+    std::string detail;
+    size_t n = errors.size();
+    for (size_t i = 0; i < n && i < 10; ++i) detail += errors[i] + "\n";
+    if (n > 10) detail += "… and " + std::to_string(n - 10) + " more";
+    delete this;
+
+    if (n > 0)
+        show_message(p, std::to_string(n) + (n == 1 ? " item was skipped" : " items were skipped"), detail);
+    if (fin) fin();
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
+                 std::function<void(const std::string &)> cb, bool allow_empty) {
+    ask_text(parent, title, prompt, initial, std::move(cb), allow_empty);
+}
+
+void set_dialog_closed_hook(std::function<void()> hook) { g_dialog_closed = std::move(hook); }
+
+void show_message(GtkWindow *parent, const std::string &title, const std::string &detail) {
+    choose(parent, title, detail, {"OK"}, 0, 0, [](int) {});
+}
+
+void ask(GtkWindow *parent, const std::string &wtitle, const std::string &question,
+         const std::vector<std::string> &buttons, int cancel_idx, int default_idx, std::function<void(int)> cb) {
+    choose(parent, question, "", buttons, cancel_idx, default_idx, std::move(cb), wtitle, false);
+}
+
+void start(Kind kind, std::vector<GFile *> sources, GFile *dest_dir, GtkWindow *parent,
+           std::function<void()> on_finished) {
+    auto *job = new Job(kind, std::move(sources), dest_dir, parent, std::move(on_finished));
+
+    if (job->sources.empty()) { delete job; return; }
+
+    if (job->bytes_mode()) {
+        if (!dest_dir) { show_message(parent, "No destination", "There is no target directory."); delete job; return; }
+        for (GFile *f : job->sources) {
+            GFile *par = g_file_get_parent(f);
+            bool same = par && g_file_equal(par, dest_dir);
+            g_clear_object(&par);
+            if (same) {
+                show_message(parent, "Same directory",
+                             "Source and destination are the same directory.\nChoose a different target panel.");
+                delete job;
+                return;
+            }
+        }
+    }
+
+    size_t n = job->sources.size();
+    std::string title, detail, action;
+    switch (kind) {
+    case Kind::Copy:   title = "Copy " + items_word(n) + "?";            action = "Copy";   break;
+    case Kind::Move:   title = "Move " + items_word(n) + "?";            action = "Move";   break;
+    case Kind::Delete: title = "Delete " + items_word(n) + " permanently?"; action = "Delete"; break;
+    case Kind::Trash:  title = "Move " + items_word(n) + " to trash?";   action = "Trash";  break;
+    }
+    // the content: where to (Copy / Move) and a table of the entries with their sizes (folders measured meanwhile)
+    GtkWidget *body = confirm_body(kind, job->sources, dest_dir);
+
+    bool dangerous = kind == Kind::Delete;
+    const char *wt = kind == Kind::Copy ? "Copy" : kind == Kind::Move ? "Move" : kind == Kind::Delete ? "Delete" : "Move to trash";
+    choose(parent, title, detail, {"Cancel", action}, 0, dangerous ? 0 : 1, [job](int idx) {
+        if (idx == 1) job->launch();
+        else delete job;
+    }, wt, true, body, kind == Kind::Delete || kind == Kind::Trash);
+}
+
+void copy_as(GFile *src, const std::string &new_name, GFile *dest_dir, GtkWindow *parent,
+             std::function<void()> on_finished, Kind kind) {
+    if (new_name.empty() || new_name.find('/') != std::string::npos || new_name == "." || new_name == "..") {
+        show_message(parent, "Invalid name", "A name cannot contain '/' or be '.' or '..'.");
+        return;
+    }
+    GFile *target = g_file_get_child(dest_dir, new_name.c_str());
+    bool same = g_file_equal(src, target);
+    g_object_unref(target);
+    if (same) {
+        show_message(parent, "Same file", "Choose a name that differs from the original, or another target folder.");
+        return;
+    }
+    std::vector<GFile *> v{G_FILE(g_object_ref(src))};
+    auto *job = new Job(kind, std::move(v), dest_dir, parent, std::move(on_finished));
+    job->target_name = new_name;
+    job->launch();
+}
+
+void make_directory(GFile *parent_dir, GtkWindow *parent, std::function<void()> on_done) {
+    std::shared_ptr<GFile> hold(G_FILE(g_object_ref(parent_dir)), g_object_unref);
+    ask_text(parent, "New directory", "Name of the new directory:", "",
+             [hold, parent, on_done](const std::string &name) {
+        if (name.find('/') != std::string::npos || name == "." || name == "..") {
+            show_message(parent, "Invalid name", "A name cannot contain '/' or be '.' or '..'.");
+            return;
+        }
+        GFile *child = g_file_get_child_for_display_name(hold.get(), name.c_str(), nullptr);
+        GError *err = nullptr;
+        if (!child || !g_file_make_directory(child, nullptr, &err))
+            show_message(parent, "Cannot create directory", err ? err->message : "Invalid name");
+        g_clear_error(&err);
+        g_clear_object(&child);
+        if (on_done) on_done();
+    });
+}
+
+void rename_file(GFile *file, GtkWindow *parent, std::function<void()> on_done) {
+    std::shared_ptr<GFile> hold(G_FILE(g_object_ref(file)), g_object_unref);
+    char *base = g_file_get_basename(file);
+    ask_text(parent, "Rename", "New name:", base ? base : "",
+             [hold, parent, on_done](const std::string &name) {
+        if (name.find('/') != std::string::npos || name == "." || name == "..") {
+            show_message(parent, "Invalid name", "A name cannot contain '/' or be '.' or '..'.");
+            return;
+        }
+        GError *err = nullptr;
+        GFile *res = g_file_set_display_name(hold.get(), name.c_str(), nullptr, &err);
+        if (!res) show_message(parent, "Cannot rename", err ? err->message : "Unknown error");
+        g_clear_error(&err);
+        g_clear_object(&res);
+        if (on_done) on_done();
+    });
+    g_free(base);
+}
+
+} // namespace fileops

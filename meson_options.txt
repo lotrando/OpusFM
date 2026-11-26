@@ -1,0 +1,6 @@
+option('sourceview', type : 'feature', value : 'auto', description : 'Syntax highlighting (GtkSourceView 5) in the built-in viewer and editor')
+option('mpv', type : 'feature', value : 'auto', description : 'Embedded mpv player (libmpv) in the built-in player window')
+option('libsecret', type : 'feature', value : 'auto', description : 'Saving passwords of server connections in the system keyring (libsecret)')
+option('tox', type : 'feature', value : 'auto', description : 'Tox chat in lister tabs: messages, files (Copy into the chat), voice calls (toxcore, PipeWire)')
+option('torrent', type : 'feature', value : 'auto', description : 'Torrents of a Transmission daemon (or transmission-qt with remote access) in a lister tab (libsoup, json-glib)')
+option('github', type : 'feature', value : 'auto', description : 'Your GitHub repositories in a lister tab: list, filter, clone (libsoup, json-glib)')

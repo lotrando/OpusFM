@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- One Dark (the colours of Atom's One Dark) for GtkSourceView 5, shipped with OpusFM. -->
+<style-scheme id="opusfm-one-dark" name="One Dark" version="1.0">
+  <author>OpusFM</author>
+  <description>Atom One Dark colours</description>
+  <color name="bg" value="#282c34"/>
+  <color name="bg-line" value="#2c313c"/>
+  <color name="fg" value="#abb2bf"/>
+  <color name="gutter" value="#4b5263"/>
+  <color name="comment" value="#5c6370"/>
+  <color name="red" value="#e06c75"/>
+  <color name="green" value="#98c379"/>
+  <color name="yellow" value="#e5c07b"/>
+  <color name="orange" value="#d19a66"/>
+  <color name="blue" value="#61afef"/>
+  <color name="purple" value="#c678dd"/>
+  <color name="cyan" value="#56b6c2"/>
+  <color name="sel" value="#3e4451"/>
+  <style name="text" foreground="fg" background="bg"/>
+  <style name="cursor" foreground="#528bff"/>
+  <style name="selection" background="sel"/>
+  <style name="current-line" background="bg-line"/>
+  <style name="line-numbers" foreground="gutter" background="bg"/>
+  <style name="current-line-number" foreground="fg" background="bg-line"/>
+  <style name="bracket-match" foreground="blue" background="sel" bold="true"/>
+  <style name="search-match" foreground="bg" background="yellow"/>
+  <style name="draw-spaces" foreground="gutter"/>
+  <style name="def:comment" foreground="comment" italic="true"/>
+  <style name="def:shebang" foreground="comment" bold="true"/>
+  <style name="def:doc-comment-element" foreground="comment" bold="true"/>
+  <style name="def:constant" foreground="orange"/>
+  <style name="def:special-char" foreground="cyan"/>
+  <style name="def:string" foreground="green"/>
+  <style name="def:character" foreground="green"/>
+  <style name="def:number" foreground="orange"/>
+  <style name="def:boolean" foreground="orange"/>
+  <style name="def:floating-point" foreground="orange"/>
+  <style name="def:keyword" foreground="purple"/>
+  <style name="def:statement" foreground="purple"/>
+  <style name="def:builtin" foreground="cyan"/>
+  <style name="def:type" foreground="yellow"/>
+  <style name="def:identifier" foreground="red"/>
+  <style name="def:function" foreground="blue"/>
+  <style name="def:preprocessor" foreground="purple"/>
+  <style name="def:error" foreground="red" underline="error"/>
+  <style name="def:warning" foreground="yellow"/>
+  <style name="def:note" foreground="bg" background="yellow" bold="true"/>
+  <style name="def:emphasis" italic="true"/>
+  <style name="def:strong-emphasis" bold="true"/>
+  <style name="def:heading" foreground="red" bold="true"/>
+  <style name="def:link-text" foreground="blue"/>
+  <style name="def:net-address" foreground="cyan" underline="single"/>
+  <style name="def:inline-code" foreground="green"/>
+  <style name="diff:added-line" foreground="green"/>
+  <style name="diff:removed-line" foreground="red"/>
+  <style name="diff:location" foreground="blue" bold="true"/>
+</style-scheme>

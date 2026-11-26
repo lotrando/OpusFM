@@ -1,0 +1,19 @@
+// mdview – Markdown viewer: headings, bold / italic, code, lists, quotes, rules and links
+// are drawn as formatted text. Tables are shown as monospaced text, images as their alt text.
+#pragma once
+
+#include <gtk/gtk.h>
+
+#include <string>
+
+namespace mdview {
+
+void open(GtkWindow *parent, const std::string &path);
+void set_code_font(const std::string &desc);   // the font of code (Settings → Fonts → Editor and viewer; "" = monospace)
+
+bool is_markdown(const std::string &path);      // by the file name (.md, .markdown)
+
+// The formatted document as a widget (a scrolled text view), e.g. for the preview. nullptr: the file cannot be read.
+GtkWidget *widget(const std::string &path);
+
+}  // namespace mdview

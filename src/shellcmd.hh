@@ -1,0 +1,35 @@
+// shellcmd – the commands of the buttons and file types: a shell command template with placeholders
+// ({f} {F} {a} {A} {p} {op} {Rs{question}{default}} …), run quietly, in a terminal or with a progress window.
+#pragma once
+
+#include "filepanel.hh"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace shellcmd {
+
+// What the commands may do. Filled in by the application.
+struct Env {
+    std::function<FilePanel &()> active, other;
+    std::function<FilePanel &(int)> side;                 // 0 = left, 1 = right
+    std::function<void()> file_copy, file_move, file_delete, file_trash, make_dir, rename;
+    std::function<void()> quit, switch_lister;
+    std::function<void()> perms, find, dirsize, copy_as, move_as;                    // permissions / owner dialog, file search (optional)
+    std::function<void()> new_tab, close_tab, next_tab, prev_tab, fit_columns, reset_columns;
+    std::function<void(const std::string &, const std::string &)> info;   // title, text
+    std::function<void(const std::string &path)> open_file;               // rule-aware "open" (optional)
+    std::function<void(const std::string &name, bool started)> command_state;   // a started command runs / has ended (optional)
+};
+
+// An action that runs a shell command template with the {F} {f} {a} {A} ... placeholders. Returns an empty function and sets *why for unsupported placeholders.
+std::function<void()> shell_action(const Env &env, const std::string &command,
+                                   const std::string &terminal, std::string *why);
+
+// Like shell_action, but the command always works on this one file ({f} {F} {a} {A} = `file`),
+// whatever is selected in the lister. Used to open a file with its file type rule.
+std::function<void()> shell_action_on(const Env &env, const std::string &command, const std::string &terminal,
+                                      const std::string &file, std::string *why);
+
+} // namespace shellcmd

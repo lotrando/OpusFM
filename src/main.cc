@@ -1,0 +1,4972 @@
+// OpusFM – a modern GTK dual-panel file manager inspired by Directory Opus: tabs, a button bank with
+// banks, keyboard control, edge strips, AVFS.
+
+#include "avfs.hh"
+#include "sizefmt.hh"
+#include "version.hh"
+#include "checksum.hh"
+#include "toxpane.hh"
+#include "torrentpane.hh"
+#include "githubpane.hh"
+#include "gitops.hh"
+#include "appspane.hh"
+#include "syntaxtheme.hh"
+#include "dircompare.hh"
+#include "diffview.hh"
+#include "tray.hh"
+#include <sys/xattr.h>
+#include <cerrno>
+#include "mpris.hh"
+#include "settingsui.hh"
+#include "dlgframe.hh"
+#include <glib/gstdio.h>
+
+#include "buttonbar.hh"
+#include "buttoncfg.hh"
+#include "debuglog.hh"
+#include "buttoned.hh"
+#include "filetypes.hh"
+#include "ftedit.hh"
+#include "fileops.hh"
+#include "filepanel.hh"
+#include "lister.hh"
+#include "state.hh"
+#include "imageview.hh"
+#include "mpvview.hh"
+#include "batchrename.hh"
+#include "perms.hh"
+#include "findfiles.hh"
+#include "ytview.hh"
+#include "connections.hh"
+#include "mdview.hh"
+#include "preview.hh"
+#include "termwin.hh"
+#include "textedit.hh"
+#include "winsize.hh"
+#include "shellcmd.hh"
+
+#include <array>
+#include <initializer_list>
+#include <map>
+#include <cstdio>
+#include <sys/utsname.h>
+#include <unistd.h>
+#include <clocale>
+#include <cstring>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+
+namespace {
+
+struct State {
+    std::array<std::unique_ptr<Lister>, 2> lister;
+    std::array<std::string, 2> start;
+    std::array<bool, 2> start_given{false, false};   // directory passed on the command line
+    std::unique_ptr<ButtonBar> bar, path_bar, media_bar;
+    GtkWidget *media_scroll = nullptr;     // the column of mounted media (hidden when nothing is mounted)
+    int active = 0;
+
+    GtkWidget *win = nullptr, *paned = nullptr, *settings = nullptr;
+    GtkWidget *status_label = nullptr;     // bottom bar: clock, disk, RAM, bank
+    GtkEventController *button_keys = nullptr;   // shortcuts of the buttons (rebuilt with the bar)
+    std::set<std::string> user_keys;             // their accelerators: built-in keys step aside
+    // button bar: `base_banks` is what the built-in set provides,
+    // `buttons` the user's own changes on top of it (buttons.conf)
+    std::vector<std::vector<ButtonSpec>> base_banks;
+    std::vector<ButtonSpec> base_path;     // the column of path buttons (first column)
+    std::vector<std::string> running;      // names of the commands started from buttons that are still running
+    int bar_rows = 2, bar_cols = 6;        // size of the imported / built-in bar
+    std::string terminal;
+    bcfg::Config buttons;
+    std::vector<ftypes::Rule> rules;       // file types: row colours and openers (filetypes.conf)
+    ostate::Data saved;          // what state.conf held at startup (+ the "remember" switch)
+    bool restored = false;
+};
+State g_state;
+bool g_quitting = false;                 // Quit (not Close to tray): the window really closes
+void quit_opusfm();
+void update_tray_icon();
+
+FilePanel &active_panel() { return g_state.lister[g_state.active]->current(); }
+FilePanel &other_panel()  { return g_state.lister[1 - g_state.active]->current(); }
+
+// Each lister sits in a stack: the page "lister", and the page "preview" while the preview is shown in its place.
+GtkWidget *g_side_stack[2] = {nullptr, nullptr};
+int g_preview_side = -1;
+
+void mark_active(Lister *which) {
+    // The lister under the preview becomes active (Tab): the preview goes away, the lister is back.
+    for (int i = 0; i < 2; ++i)
+        if (g_state.lister[i].get() == which && i == g_preview_side && preview::is_in_lister()) preview::close();
+    for (int i = 0; i < 2; ++i) {
+        bool on = g_state.lister[i].get() == which;
+        g_state.lister[i]->set_active(on);
+        if (on) g_state.active = i;
+    }
+}
+
+void goto_path(FilePanel &p, const char *path) {
+    if (!path) path = g_get_home_dir();
+    GFile *f = g_file_new_for_path(path);
+    p.set_directory(f);
+    g_object_unref(f);
+}
+
+void refocus() { g_state.lister[g_state.active]->grab_list_focus(); }
+
+// ---- file operations: `src` is where the selection is, `dst` the target panel
+bool archive_blocks(FilePanel &p, const char *what) {
+    if (!p.in_archive()) return false;
+    fileops::show_message(p.window(), "Archive is read-only",
+                          std::string("You can copy files out of an archive, but ") + what + " inside it is not supported.");
+    return true;
+}
+
+// After an operation: a panel whose folder did not change is not touched at all; a changed local folder is updated
+// by its file monitor (rows disappear / appear in place, the list does not jump); a folder without a working monitor
+// (network, archive) is read again.
+void touched(FilePanel *p) {
+    GFile *d = p ? p->current_dir() : nullptr;
+    if (d && !g_file_is_native(d)) p->reload();
+}
+
+void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
+    using fileops::Kind;
+    // Tox chat tabs: Copy into a chat sends the files to the contact; nothing else goes in or out of a chat.
+    // F8 / Delete in a GitHub or Torrents tab: deletes the repository / removes the torrent (each asks first)
+    if (src.is_chat() && (kind == Kind::Delete || kind == Kind::Trash)) {
+        if (githubpane::is_github(src.chat_pk())) {
+            githubpane::delete_selected(&src);
+            return;
+        }
+        if (torrentpane::is_torrents(src.chat_pk())) {
+            torrentpane::remove_selected(&src);
+            return;
+        }
+    }
+    if (dst.is_chat() && githubpane::is_github(dst.chat_pk()) && (kind == Kind::Copy || kind == Kind::Move)) {
+        fileops::show_message(src.window(), "GitHub", "Nothing can be copied into the GitHub tab: Enter clones a repository "
+                                                      "into the folder of the other lister.");
+        return;
+    }
+    if (dst.is_chat() && kind == Kind::Copy && !src.is_chat()) {
+        std::vector<std::string> paths;
+        for (GFile *f : src.selected_files()) {
+            if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+            g_object_unref(f);
+        }
+        if (paths.empty() && (appspane::is_apps(dst.chat_pk()) || torrentpane::is_torrents(dst.chat_pk())))
+            // the file under the cursor will do too
+            if (GFile *f = src.cursor_file()) {
+                if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+                g_object_unref(f);
+            }
+        if (paths.empty()) fileops::show_message(src.window(), "Nothing selected", "Select the files first.");
+        else if (appspane::is_apps(dst.chat_pk())) appspane::open_files(&dst, paths, src.window());   // "open with"
+        else if (torrentpane::is_torrents(dst.chat_pk())) torrentpane::add_files(&dst, paths, src.window());
+        else toxpane::send_files(&dst, paths, src.window());
+        refocus();
+        return;
+    }
+    if (src.is_chat() || (dst.is_chat() && kind != Kind::Delete && kind != Kind::Trash)) {
+        fileops::show_message(src.window(), "This tab",
+                              "Only Copy (F5) works with this tab: it sends the selected files of the other lister\n"
+                              "(to the contact of a chat, into the application under the cursor of the Apps tab,\n"
+                              "or .torrent files into the Torrents tab).");
+        return;
+    }
+    if (kind != Kind::Copy && archive_blocks(src, kind == Kind::Move ? "moving" : "deleting")) return;
+    if (kind != Kind::Delete && kind != Kind::Trash && archive_blocks(dst, "copying files into it")) return;
+    auto files = src.selected_files();
+    if (files.empty()) {
+        fileops::show_message(src.window(), "Nothing selected", "Select one or more entries first.");
+        return;
+    }
+    FilePanel *sp = &src, *dp = &dst;
+    fileops::start(kind, std::move(files), dst.current_dir(), src.window(), [kind, sp, dp] {
+        // Copy: only the target changed. Move: both. Delete / Trash: only the source (no target).
+        if (kind == Kind::Copy || kind == Kind::Move) {
+            if (dp != sp) dp->reload();
+        }
+        // Move / Delete / Trash: the source is read again (the folder monitor does not always tell, and the Git
+        // letters change too); a panel of the other lister showing the same folder as well.
+        if (kind != Kind::Copy) {
+            sp->reload();
+            GFile *sd = sp->current_dir();
+            for (int i = 0; i < 2; ++i) {
+                if (!g_state.lister[i]) continue;
+                FilePanel &p = g_state.lister[i]->current();
+                if (&p != sp && &p != dp && sd && p.current_dir() && g_file_equal(sd, p.current_dir())) p.reload();
+            }
+        }
+        refocus();
+    });
+}
+
+// Make symbolic link: for every selected entry a link with the same name in the directory of the other panel,
+// pointing to the entry (absolute path). Asks first; existing names are not overwritten (listed afterwards).
+// Compare: the folders of the two listers (by name, this level only). Selected afterwards: what is only on one side,
+// and of the files on both sides the newer one; when only the size differs (the same time), both.
+void update_status_bar();
+
+void compare_dirs() {
+    FilePanel &L = g_state.lister[0]->current(), &R = g_state.lister[1]->current();
+    if (L.is_chat() || R.is_chat()) {
+        fileops::show_message(L.window(), "Compare", "Open a folder in both listers (not a chat).");
+        return;
+    }
+    if (L.is_loading() || R.is_loading()) {
+        fileops::show_message(L.window(), "Compare", "A folder is still being read. Try again in a moment.");
+        return;
+    }
+    char *lp = L.current_dir() ? g_file_get_path(L.current_dir()) : nullptr;
+    char *rp = R.current_dir() ? g_file_get_path(R.current_dir()) : nullptr;
+    std::string left = lp ? lp : "", right = rp ? rp : "";
+    g_free(lp);
+    g_free(rp);
+    if (left.empty() || right.empty() || left == right) {
+        fileops::show_message(L.window(), "Compare", left == right && !left.empty() ? "Both listers show the same folder."
+                                                                                    : "These folders cannot be compared.");
+        return;
+    }
+    auto names = [](FilePanel &p) {                        // the entries shown at the top (hidden ones as the lister shows)
+        std::vector<std::string> v;
+        for (GFileInfo *i : p.entries()) {
+            if (const char *n = g_file_info_get_name(i)) v.push_back(n);
+            g_object_unref(i);
+        }
+        return v;
+    };
+    g_state.running.push_back("compare");             // the bottom bar shows "Running: compare" meanwhile
+    update_status_bar();
+    dircompare::run(left, right, names(L), names(R), [left, right](const dircompare::Result &r) {
+        FilePanel &L2 = g_state.lister[0]->current(), &R2 = g_state.lister[1]->current();
+        auto path_of = [](FilePanel &p) {
+            char *c = p.current_dir() && !p.is_chat() ? g_file_get_path(p.current_dir()) : nullptr;
+            std::string s = c ? c : "";
+            g_free(c);
+            return s;
+        };
+        auto &run = g_state.running;
+        auto it = std::find(run.begin(), run.end(), std::string("compare"));
+        if (it != run.end()) run.erase(it);
+        update_status_bar();
+        if (path_of(L2) != left || path_of(R2) != right) return;   // the user went elsewhere meanwhile
+        L2.select_names(r.left);
+        R2.select_names(r.right);
+        if (r.left.empty() && r.right.empty()) {
+            fileops::show_message(L2.window(), "Compare", "Both folders have the same files, the subfolders too (by name, time and size).\n"
+                                  + std::to_string(r.folders) + " subfolder(s) compared.");
+            return;
+        }
+        auto line = [](const char *side, int only, int newer) {
+            return std::string(side) + ": " + std::to_string(only) + " only here, " + std::to_string(newer) + " newer";
+        };
+        std::string msg = line("Left", r.only_l, r.newer_l) + "\n" + line("Right", r.only_r, r.newer_r);
+        if (r.size_only) msg += "\n" + std::to_string(r.size_only) + " with the same time but another size (selected on both sides)";
+        msg += "\n(counted in all " + std::to_string(r.folders) + " subfolder(s) too)";
+        msg += "\n\nSelected: what is new or newer on that side; a folder when something inside it is.\n"
+               "Copy (F5) takes it over to the other side.";
+        fileops::show_message(L2.window(), "Compare", msg);
+    });
+}
+
+void op_symlink(FilePanel &src, FilePanel &dst) {
+    if (archive_blocks(dst, "creating links")) return;
+    auto files = src.selected_files();
+    if (files.empty()) {
+        fileops::show_message(src.window(), "Nothing selected", "Select one or more entries first.");
+        return;
+    }
+    auto items = std::make_shared<std::vector<GFile *>>(std::move(files));
+    GFile *dir = G_FILE(g_object_ref(dst.current_dir()));
+    char *dpath = g_file_get_path(dir);
+    std::string q = "Create " + std::to_string(items->size()) + (items->size() == 1 ? " link" : " links") +
+                    " in " + (dpath ? dpath : "the other panel") + "?";
+    g_free(dpath);
+    FilePanel *sp = &src, *dp = &dst;
+    fileops::ask(src.window(), "Make symbolic link", q, {"Cancel", "Create"}, 0, 1, [items, dir, sp, dp](int r) {
+        std::string errors;
+        if (r == 1) {
+            for (GFile *f : *items) {
+                char *target = g_file_get_path(f);
+                char *name = g_file_get_basename(f);
+                GFile *link = g_file_get_child(dir, name ? name : "link");
+                GError *err = nullptr;
+                if (!target) {
+                    errors += std::string(name ? name : "?") + ": not a local file\n";
+                } else if (g_file_query_file_type(link, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr) != G_FILE_TYPE_UNKNOWN) {
+                    errors += std::string(name ? name : "?") + ": already exists\n";
+                } else if (!g_file_make_symbolic_link(link, target, nullptr, &err)) {
+                    errors += std::string(name ? name : "?") + ": " + (err ? err->message : "failed") + "\n";
+                }
+                if (err) g_error_free(err);
+                g_object_unref(link);
+                g_free(name);
+                g_free(target);
+            }
+            dp->reload();                    // the links are in the target only
+        }
+        for (GFile *f : *items) g_object_unref(f);
+        g_object_unref(dir);
+        if (!errors.empty()) fileops::show_message(sp->window(), "Some links were not created", errors);
+        else refocus();
+    });
+}
+
+// Copy As: every selected entry is copied to the other panel under a name asked for (one question after another).
+void copy_as_next(std::shared_ptr<std::vector<GFile *>> items, size_t idx, FilePanel *sp, FilePanel *dp, fileops::Kind kind) {
+    if (idx >= items->size()) {
+        for (GFile *f : *items) g_object_unref(f);
+        return;
+    }
+    char *base = g_file_get_basename((*items)[idx]);
+    std::string initial = base ? base : "";
+    g_free(base);
+    std::string prompt = std::string(kind == fileops::Kind::Move ? "Move as (" : "Copy as (") + std::to_string(idx + 1) + " of " + std::to_string(items->size()) + "):";
+    fileops::prompt_text(sp->window(), kind == fileops::Kind::Move ? "Move as" : "Copy as", prompt.c_str(), initial.c_str(),
+        [items, idx, sp, dp, kind](const std::string &name) {
+            fileops::copy_as((*items)[idx], name, dp->current_dir(), sp->window(), [items, idx, sp, dp, kind] {
+                if (dp != sp) dp->reload();
+                else touched(dp);                    // the same folder (a duplicate): the monitor shows it
+                if (kind == fileops::Kind::Move && dp != sp) touched(sp);
+                refocus();
+                copy_as_next(items, idx + 1, sp, dp, kind);
+            }, kind);
+        });
+}
+
+void op_copy_as(FilePanel &src, FilePanel &dst, fileops::Kind kind = fileops::Kind::Copy) {
+    if (archive_blocks(dst, "copying files into it")) return;
+    if (kind == fileops::Kind::Move && archive_blocks(src, "moving")) return;
+    auto files = src.selected_files();
+    if (files.empty()) {
+        fileops::show_message(src.window(), "Nothing selected", "Select one or more entries first.");
+        return;
+    }
+    copy_as_next(std::make_shared<std::vector<GFile *>>(std::move(files)), 0, &src, &dst, kind);
+}
+
+// New file: asks for the name, creates it empty in the folder of the lister, puts the cursor on it; edit = then F4.
+void op_new_file(FilePanel &p, bool edit) {
+    if (p.is_chat() || !p.current_dir()) return;
+    if (archive_blocks(p, "creating files")) return;
+    GFile *dir = G_FILE(g_object_ref(p.current_dir()));
+    FilePanel *pp = &p;
+    fileops::prompt_text(p.window(), "New file", "Name of the new file:", "", [dir, pp, edit](const std::string &name) {
+        if (!name.empty()) {
+            GFile *f = g_file_get_child(dir, name.c_str());
+            GError *err = nullptr;
+            GFileOutputStream *os = g_file_create(f, G_FILE_CREATE_NONE, nullptr, &err);
+            if (!os) {
+                fileops::show_message(pp->window(), "New file", std::string("Cannot create ") + name + ": " +
+                                                                 (err ? err->message : "?"));
+            } else {
+                g_output_stream_close(G_OUTPUT_STREAM(os), nullptr, nullptr);
+                g_object_unref(os);
+                pp->reveal(f);                       // the cursor on the new file
+                char *path = g_file_get_path(f);
+                if (edit && path) textedit::open(pp->window(), path, true);
+                g_free(path);
+            }
+            if (err) g_error_free(err);
+            g_object_unref(f);
+        }
+        g_object_unref(dir);
+    });
+}
+
+void op_mkdir(FilePanel &p) {
+    if (archive_blocks(p, "creating directories")) return;
+    fileops::make_directory(p.current_dir(), p.window(), refocus); }
+
+void op_rename(FilePanel &p) {
+    if (p.is_chat() && githubpane::is_github(p.chat_pk())) {     // F2 in the GitHub tab: the description
+        githubpane::describe_selected(&p);
+        return;
+    }
+    if (archive_blocks(p, "renaming")) return;
+    auto files = p.selected_files();
+    if (files.size() == 1)
+        fileops::rename_file(files[0], p.window(), refocus);
+    else
+        fileops::show_message(p.window(), "Rename", "Select exactly one entry to rename.");
+    for (GFile *f : files) g_object_unref(f);
+}
+
+void swap_directories() {
+    GFile *a = G_FILE(g_object_ref(active_panel().current_dir()));
+    GFile *b = G_FILE(g_object_ref(other_panel().current_dir()));
+    active_panel().set_directory(b);
+    other_panel().set_directory(a);
+    g_object_unref(a);
+    g_object_unref(b);
+}
+
+// A button whose left click acts on the active panel and right click on the
+// other one.
+ButtonSpec both(const char *label, const char *fg, const char *bg,
+                std::function<void(FilePanel &)> fn) {
+    ButtonSpec b;
+    b.label = label;
+    b.fg = fg;
+    b.bg = bg;
+    b.tooltip = "Left click: active panel   Right click: other panel";
+    b.on_left  = [fn] { fn(active_panel()); };
+    b.on_right = [fn] { fn(other_panel()); };
+    return b;
+}
+
+// Like both(), but the function also gets the target panel:
+// left click = active -> other, right click = other -> active.
+ButtonSpec ops_btn(const char *label, const char *fg, const char *bg, const char *tip,
+                   std::function<void(FilePanel &, FilePanel &)> fn) {
+    ButtonSpec b;
+    b.label = label;
+    b.fg = fg;
+    b.bg = bg;
+    b.tooltip = std::string(tip) + "\nRight click: the other way round (other panel -> active)";
+    b.on_left  = [fn] { fn(active_panel(), other_panel()); };
+    b.on_right = [fn] { fn(other_panel(), active_panel()); };
+    return b;
+}
+
+// First column of the built-in set: go to a place (left click: active panel, right click: the other one).
+std::vector<ButtonSpec> default_path_buttons(int rows) {
+    std::vector<ButtonSpec> v(rows);
+    auto add = [&](int i, const char *label, std::function<std::string()> dir) {
+        if (i >= rows) return;
+        ButtonSpec b;
+        b.label = label;
+        b.tooltip = std::string(label) + "\nRight click: in the other panel";
+        b.on_left = [dir] { goto_path(active_panel(), dir().c_str()); };
+        b.on_right = [dir] { goto_path(other_panel(), dir().c_str()); };
+        v[i] = b;
+    };
+    int i = 0;
+    add(i++, "/", [] { return std::string("/"); });
+    add(i++, "$HOME", [] { return std::string(g_get_home_dir()); });
+    add(i++, "/tmp", [] { return std::string("/tmp"); });
+    add(i++, "/media", [] { return std::string("/media"); });
+    add(i++, "Docs", [] { const char *d = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS); return std::string(d ? d : g_get_home_dir()); });
+    add(i++, "Downl.", [] { const char *d = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD); return std::string(d ? d : g_get_home_dir()); });
+    return v;
+}
+
+std::vector<std::vector<ButtonSpec>> build_buttons() {
+    auto bank_switch = [](const char *label) {
+        ButtonSpec b;
+        b.label = label;
+        b.fg = "#ffffff";
+        b.bg = "#6a4c93";
+        b.tooltip = "Switch button bank";
+        b.on_left = b.on_right = [] { if (g_state.bar) g_state.bar->next_bank(); };
+        return b;
+    };
+
+    using fileops::Kind;
+
+    // Bank 1: file operations + basic navigation
+    std::vector<ButtonSpec> b1(12);
+    b1[0] = ops_btn("Copy F5",   "#ffffff", "#1c71d8", "Copy selection to the other panel",
+                    [](FilePanel &s, FilePanel &d) { op_run(Kind::Copy, s, d); });
+    b1[1] = ops_btn("Move F6",   "#ffffff", "#1a5fb4", "Move selection to the other panel",
+                    [](FilePanel &s, FilePanel &d) { op_run(Kind::Move, s, d); });
+    b1[2] = ops_btn("MkDir F7",  "#000000", "#f5c211", "Create a directory",
+                    [](FilePanel &s, FilePanel &) { op_mkdir(s); });
+    b1[3] = ops_btn("Rename F2", "#000000", "#f5c211", "Rename the selected entry",
+                    [](FilePanel &s, FilePanel &) { op_rename(s); });
+    b1[4] = ops_btn("Delete F8", "#ffffff", "#c01c28", "Delete permanently (asks first)",
+                    [](FilePanel &s, FilePanel &d) { op_run(Kind::Delete, s, d); });
+    b1[5] = ops_btn("Trash Del", "#ffffff", "#a51d2d", "Move to trash (asks first)",
+                    [](FilePanel &s, FilePanel &d) { op_run(Kind::Trash, s, d); });
+
+    b1[6]  = both("Up",     "#ffffff", "#26a269", [](FilePanel &p) { p.go_up(); });
+    b1[7]  = both("Hidden", "",        "",        [](FilePanel &p) { p.toggle_hidden(); });
+    b1[8]  = both("Reload", "",        "",        [](FilePanel &p) { p.reload(); });
+
+    ButtonSpec mirror;
+    mirror.label = "Mirror";
+    mirror.tooltip = "Left: other panel shows this directory   Right: the opposite";
+    mirror.fg = "#ffffff"; mirror.bg = "#c64600";
+    mirror.on_left  = [] { other_panel().set_directory(active_panel().current_dir()); };
+    mirror.on_right = [] { active_panel().set_directory(other_panel().current_dir()); };
+    mirror.right_title = "Show the other panel's folder here";
+    b1[9] = mirror;
+
+    ButtonSpec swap;
+    swap.label = "Swap";
+    swap.tooltip = "Swap the directories of both panels";
+    swap.fg = "#ffffff"; swap.bg = "#c64600";
+    swap.on_left = swap.on_right = swap_directories;
+    b1[10] = swap;
+    b1[11] = bank_switch("Bank 2 ▸");
+
+    // Bank 2: places
+    std::vector<ButtonSpec> b2(12);
+    b2[0] = both("Home", "#ffffff", "#26a269", [](FilePanel &p) { goto_path(p, g_get_home_dir()); });
+    b2[1] = both("/",    "",        "",        [](FilePanel &p) { goto_path(p, "/"); });
+    b2[2] = both("/tmp", "",        "",        [](FilePanel &p) { goto_path(p, "/tmp"); });
+    struct { const char *label; GUserDirectory dir; const char *bg; } dirs[] = {
+        {"Documents", G_USER_DIRECTORY_DOCUMENTS, "#1c71d8"},
+        {"Downloads", G_USER_DIRECTORY_DOWNLOAD,  "#1a5fb4"},
+        {"Desktop",   G_USER_DIRECTORY_DESKTOP,   "#26a269"},
+        {"Pictures",  G_USER_DIRECTORY_PICTURES,  "#e5a50a"},
+        {"Music",     G_USER_DIRECTORY_MUSIC,     "#9141ac"},
+        {"Videos",    G_USER_DIRECTORY_VIDEOS,    "#c01c28"},
+    };
+    int i = 3;
+    for (const auto &d : dirs) {
+        GUserDirectory ud = d.dir;
+        b2[i++] = both(d.label, "#ffffff", d.bg,
+                       [ud](FilePanel &p) { goto_path(p, g_get_user_special_dir(ud)); });
+    }
+    b2[11] = bank_switch("◂ Bank 1");
+
+    return {b1, b2};
+}
+
+// Config files used to end in .ini; they are .conf now. Rename the old ones once.
+void migrate_ini_to_conf() {
+    gchar *dir = g_build_filename(g_get_user_config_dir(), "opusfm", nullptr);
+    for (const char *base : {"state", "buttons", "filetypes", "connections"}) {
+        gchar *from_name = g_strconcat(base, ".ini", nullptr);
+        gchar *to_name = g_strconcat(base, ".conf", nullptr);
+        gchar *from = g_build_filename(dir, from_name, nullptr);
+        gchar *to = g_build_filename(dir, to_name, nullptr);
+        if (g_file_test(from, G_FILE_TEST_EXISTS) && !g_file_test(to, G_FILE_TEST_EXISTS)) g_rename(from, to);
+        g_free(from_name);
+        g_free(to_name);
+        g_free(from);
+        g_free(to);
+    }
+    g_free(dir);
+}
+
+// A root instance started from the user's OpusFM (OPUSFM_SEED_DIR) copies the user's settings
+// on its very first start; afterwards it keeps its own copy in root's config directory.
+void seed_config_from_user() {
+    const char *seed = g_getenv("OPUSFM_SEED_DIR");
+    if (!seed || !*seed) return;
+    gchar *new_dir = g_build_filename(g_get_user_config_dir(), "opusfm", nullptr);
+    gchar *mark = g_build_filename(new_dir, ".seeded", nullptr);
+    // Same directory (HOME kept by sudo) or already taken over once: nothing to do.
+    if (g_strcmp0(seed, new_dir) != 0 && !g_file_test(mark, G_FILE_TEST_EXISTS)) {
+        g_mkdir_with_parents(new_dir, 0700);
+        for (const char *base : {"state", "buttons", "filetypes"}) {
+            gchar *name = g_strconcat(base, ".conf", nullptr);
+            gchar *oldname = g_strconcat(base, ".ini", nullptr);
+            gchar *from = g_build_filename(seed, name, nullptr);
+            gchar *from_old = g_build_filename(seed, oldname, nullptr);
+            gchar *to = g_build_filename(new_dir, name, nullptr);
+            gchar *data = nullptr;
+            gsize len = 0;
+            if (g_file_get_contents(from, &data, &len, nullptr) || g_file_get_contents(from_old, &data, &len, nullptr))
+                g_file_set_contents(to, data, static_cast<gssize>(len), nullptr);
+            g_free(name);
+            g_free(oldname);
+            g_free(from_old);
+            g_free(data);
+            g_free(from);
+            g_free(to);
+        }
+        g_file_set_contents(mark, "", 0, nullptr);
+    }
+    g_free(mark);
+    g_free(new_dir);
+}
+
+// ---- remembered state (~/.config/opusfm/state.conf) ------------------------
+
+ostate::Data collect_state() {
+    ostate::Data d = g_state.saved;               // keeps the "remember" switch and fallbacks
+    if (!d.remember || !g_state.win) return d;
+
+    int w = 0, h = 0;
+    gtk_window_get_default_size(GTK_WINDOW(g_state.win), &w, &h);   // size of the unmaximized window
+    if (w > 0 && h > 0) { d.width = w; d.height = h; }
+    d.maximized = gtk_window_is_maximized(GTK_WINDOW(g_state.win));
+
+    int pw = gtk_widget_get_width(g_state.paned);
+    if (pw > 0)
+        d.ratio = std::clamp(static_cast<double>(gtk_paned_get_position(GTK_PANED(g_state.paned))) / pw, 0.1, 0.9);
+
+    d.active = g_state.active;
+    d.bank = g_state.bar ? g_state.bar->current_bank() : 0;
+    for (int i = 0; i < 2; ++i) {
+        ostate::Side &s = d.side[i];
+        s = ostate::Side{};
+        for (const auto &t : g_state.lister[i]->tab_infos()) {
+            s.tabs.push_back(t.path);
+            s.hidden.push_back(t.hidden ? 1 : 0);
+        }
+        s.current = g_state.lister[i]->current_index();
+        s.columns = g_state.lister[i]->column_widths();
+    }
+    return d;
+}
+
+bool save_state(std::string *error = nullptr) {
+    ostate::Data d = collect_state();
+    g_state.saved = d;
+    return ostate::save(d, error);
+}
+
+// GtkPaned only knows its width after the first allocation (and the window may
+// still get maximized), so the saved ratio is re-applied for a short moment.
+struct RatioFix { double ratio; gint64 start = 0; int last_w = 0; };
+
+gboolean ratio_tick(GtkWidget *paned, GdkFrameClock *clock, gpointer p) {
+    auto *r = static_cast<RatioFix *>(p);
+    gint64 now = gdk_frame_clock_get_frame_time(clock);
+    if (!r->start) r->start = now;
+    int w = gtk_widget_get_width(paned);
+    if (w > 0 && w != r->last_w) {
+        r->last_w = w;
+        gtk_paned_set_position(GTK_PANED(paned), static_cast<int>(r->ratio * w));
+    }
+    return now - r->start < 800000 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+[[maybe_unused]] GtkWidget *info_label(const std::string &caption, const std::string &text) {
+    GtkWidget *l = gtk_label_new(nullptr);
+    char *c = g_markup_escape_text(caption.c_str(), -1);
+    char *t = g_markup_escape_text(text.c_str(), -1);
+    char *m = g_strdup_printf("<b>%s</b>\n%s", c, t);
+    gtk_label_set_markup(GTK_LABEL(l), m);
+    g_free(c); g_free(t); g_free(m);
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+    return l;
+}
+
+GtkWidget *build_buttons_page();
+GtkWidget *build_filetypes_page();
+void make_owned();
+int path_rows();
+void update_status_bar();
+void rebuild_bar();
+void open_perms();
+void open_dirsize();
+void open_find();
+void open_youtube();
+int bar_banks();
+
+GtkWidget *page_box() {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);     // rows are 34 px tall (see load_css)
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
+                     gtk_widget_set_margin_start, gtk_widget_set_margin_end})
+        set(box, 16);
+    return box;
+}
+
+GtkWidget *check(const char *text, bool on, std::function<void(bool)> cb) {
+    GtkWidget *c = gtk_check_button_new_with_label(text);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(c), on);
+    auto *fn = new std::function<void(bool)>(std::move(cb));
+    g_signal_connect_data(c, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer p) {
+        (*static_cast<std::function<void(bool)> *>(p))(gtk_check_button_get_active(b));
+    }), fn, +[](gpointer p, GClosure *) { delete static_cast<std::function<void(bool)> *>(p); }, GConnectFlags(0));
+    return c;
+}
+
+void apply_ui_css();
+
+// A Pango font description ("Noto Sans Bold 11") as CSS declarations; "" = nothing to set.
+std::string font_css(const std::string &desc) {
+    if (desc.empty()) return "";
+    PangoFontDescription *fd = pango_font_description_from_string(desc.c_str());
+    if (!fd) return "";
+    PangoFontMask m = pango_font_description_get_set_fields(fd);
+    std::string css;
+    if ((m & PANGO_FONT_MASK_FAMILY) && pango_font_description_get_family(fd)) {
+        std::string fam = pango_font_description_get_family(fd);
+        size_t comma = fam.find(',');                      // a list of families: the first is enough for CSS quoting
+        if (comma != std::string::npos) fam = fam.substr(0, comma);
+        css += "font-family: \"" + fam + "\"; ";
+    }
+    if ((m & PANGO_FONT_MASK_SIZE) && pango_font_description_get_size(fd) > 0) {
+        char buf[48];
+        std::snprintf(buf, sizeof buf, "font-size: %gpt; ", pango_font_description_get_size(fd) / static_cast<double>(PANGO_SCALE));
+        css += buf;
+    }
+    if (m & PANGO_FONT_MASK_WEIGHT) css += "font-weight: " + std::to_string(static_cast<int>(pango_font_description_get_weight(fd))) + "; ";
+    if (m & PANGO_FONT_MASK_STYLE) {
+        PangoStyle st = pango_font_description_get_style(fd);
+        css += st == PANGO_STYLE_ITALIC ? "font-style: italic; " : st == PANGO_STYLE_OBLIQUE ? "font-style: oblique; " : "font-style: normal; ";
+    }
+    pango_font_description_free(fd);
+    return css;
+}
+
+// One line of the General page: a font (lists, buttons, tabs, bottom bar).
+struct UiFont { std::string *field; GtkWidget *button; bool updating; };
+
+GtkWidget *ui_font_row(const char *text, std::string *field) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    GtkWidget *btn = gtk_font_dialog_button_new(gtk_font_dialog_new());
+    GtkWidget *reset = gtk_button_new_with_label("Default");
+    auto *u = new UiFont{field, btn, true};
+    PangoFontDescription *fd = field->empty() ? nullptr : pango_font_description_from_string(field->c_str());
+    if (!fd) fd = pango_font_description_copy(pango_context_get_font_description(gtk_widget_get_pango_context(btn)));
+    gtk_font_dialog_button_set_font_desc(GTK_FONT_DIALOG_BUTTON(btn), fd);
+    pango_font_description_free(fd);
+    u->updating = false;
+    g_signal_connect_data(btn, "notify::font-desc", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
+        auto *uf = static_cast<UiFont *>(p);
+        if (uf->updating) return;
+        PangoFontDescription *d = gtk_font_dialog_button_get_font_desc(GTK_FONT_DIALOG_BUTTON(o));
+        if (!d) return;
+        char *t = pango_font_description_to_string(d);
+        *uf->field = t;
+        g_free(t);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();
+    }), u, +[](gpointer, GClosure *) { /* freed with the reset button */ }, GConnectFlags(0));
+    g_signal_connect_data(reset, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *uf = static_cast<UiFont *>(p);
+        uf->field->clear();
+        PangoFontDescription *d = pango_font_description_copy(pango_context_get_font_description(gtk_widget_get_pango_context(uf->button)));
+        uf->updating = true;
+        gtk_font_dialog_button_set_font_desc(GTK_FONT_DIALOG_BUTTON(uf->button), d);
+        uf->updating = false;
+        pango_font_description_free(d);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();
+    }), u, +[](gpointer p, GClosure *) { delete static_cast<UiFont *>(p); }, GConnectFlags(0));
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), btn);
+    gtk_box_append(GTK_BOX(row), reset);
+    return row;
+}
+
+// One line of the General page: a colour of the lists (selection, cursor, frame of the active panel).
+struct UiColour { std::string *field; const char *def; GtkWidget *button; bool updating; };
+
+GtkWidget *ui_colour_row(const char *text, std::string *field, const char *def) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    GtkWidget *btn = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    GtkWidget *reset = gtk_button_new_with_label("Default");
+    auto *u = new UiColour{field, def, btn, false};
+    GdkRGBA c;
+    if (field->empty() || !gdk_rgba_parse(&c, field->c_str())) gdk_rgba_parse(&c, def);
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(btn), &c);
+    g_signal_connect_data(btn, "notify::rgba", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
+        auto *uc = static_cast<UiColour *>(p);
+        if (uc->updating) return;
+        char *t = gdk_rgba_to_string(gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(o)));
+        *uc->field = t;
+        g_free(t);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();
+    }), u, +[](gpointer, GClosure *) { /* freed with the reset button */ }, GConnectFlags(0));
+    g_signal_connect_data(reset, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *uc = static_cast<UiColour *>(p);
+        uc->field->clear();
+        GdkRGBA d;
+        gdk_rgba_parse(&d, uc->def);
+        uc->updating = true;
+        gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(uc->button), &d);
+        uc->updating = false;
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();
+    }), u, +[](gpointer p, GClosure *) { delete static_cast<UiColour *>(p); }, GConnectFlags(0));
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), btn);
+    gtk_box_append(GTK_BOX(row), reset);
+    return row;
+}
+
+// The ".." button of the lists: "rows" (a segment on every row), "strip" (one strip) or "off".
+int up_mode_from(const std::string &s) { return s == "strip" ? 1 : (s == "off" ? 2 : 0); }
+
+GtkWidget *up_mode_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Parent button (..)");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"A segment on every row", "One strip along the list", "Off", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), up_mode_from(g_state.buttons.up_mode));
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.up_mode = sel == 1 ? "strip" : (sel == 2 ? "off" : "rows");
+        FilePanel::set_up_mode(static_cast<int>(sel));
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
+// Width of the path / disks column at the bottom left (Settings → General → Window).
+GtkWidget *g_path_col = nullptr;
+int path_col_width() {
+    int w = g_state.buttons.path_width.empty() ? 210 : std::atoi(g_state.buttons.path_width.c_str());
+    return w < 80 ? 80 : w > 600 ? 600 : w;
+}
+
+// Left or right of the buttons (Settings → General → Window).
+GtkWidget *g_bottom_box = nullptr, *g_media_col = nullptr;
+void apply_path_side() {
+    if (!g_bottom_box || !g_path_col || !g_state.bar) return;
+    if (g_state.buttons.path_side == "right")
+        gtk_box_reorder_child_after(GTK_BOX(g_bottom_box), g_path_col, g_state.bar->widget());
+    else
+        gtk_box_reorder_child_after(GTK_BOX(g_bottom_box), g_path_col, g_media_col);   // first (after the hidden media column)
+}
+
+GtkWidget *path_side_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new("Path column"));
+    const char *items[] = {"Left of the buttons", "Right of the buttons", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.path_side == "right" ? 1 : 0);
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        g_state.buttons.path_side = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1 ? "right" : "left";
+        apply_path_side();
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
+GtkWidget *path_width_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Path column width (px)");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    GtkWidget *sp = gtk_spin_button_new_with_range(80, 600, 5);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), path_col_width());
+    g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
+        int v = gtk_spin_button_get_value_as_int(s);
+        g_state.buttons.path_width = std::to_string(v);
+        if (g_path_col) gtk_widget_set_size_request(g_path_col, path_col_width(), -1);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), sp);
+    return row;
+}
+
+// Settings → Window → Window sizes: one row "Editor  [W] × [H]" (px, 0 = the window's own default).
+struct SizeRowData {
+    std::string bcfg::Config::*member;
+    winsize::Kind kind;
+    GtkWidget *w;
+    GtkWidget *h;
+};
+
+void size_row_changed(GtkSpinButton *, gpointer p) {
+    auto *d = static_cast<SizeRowData *>(p);
+    int w = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->w));
+    int h = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(d->h));
+    std::string v = std::to_string(w) + "x" + std::to_string(h);
+    g_state.buttons.*(d->member) = v;
+    winsize::set(d->kind, v);
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+}
+
+GtkWidget *size_row(const char *label, std::string bcfg::Config::*member, winsize::Kind kind) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *lbl = gtk_label_new(label);
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 150, -1);
+    int cw = 0;
+    int ch = 0;
+    std::sscanf((g_state.buttons.*member).c_str(), "%dx%d", &cw, &ch);
+    auto *d = new SizeRowData{member, kind, gtk_spin_button_new_with_range(0, 7680, 10),
+                              gtk_spin_button_new_with_range(0, 4320, 10)};
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->w), cw);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(d->h), ch);
+    gtk_widget_set_tooltip_text(d->w, "Width in px (0 = default)");
+    gtk_widget_set_tooltip_text(d->h, "Height in px (0 = default)");
+    g_signal_connect(d->w, "value-changed", G_CALLBACK(size_row_changed), d);
+    g_signal_connect(d->h, "value-changed", G_CALLBACK(size_row_changed), d);
+    // The settings table takes the row apart (label + one more part) and drops the row box itself, so the two
+    // spin buttons live in a box of their own, which also owns the data.
+    GtkWidget *both = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    g_object_set_data_full(G_OBJECT(both), "size-row", d, [](gpointer q) { delete static_cast<SizeRowData *>(q); });
+    gtk_box_append(GTK_BOX(both), d->w);
+    gtk_box_append(GTK_BOX(both), gtk_label_new("×"));
+    gtk_box_append(GTK_BOX(both), d->h);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), both);
+    return row;
+}
+
+GtkWidget *up_width_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Parent button width (px)");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    int cur = g_state.buttons.up_width.empty() ? 36 : std::atoi(g_state.buttons.up_width.c_str());
+    GtkWidget *sp = gtk_spin_button_new_with_range(16, 160, 2);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), cur);
+    g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
+        int v = gtk_spin_button_get_value_as_int(s);
+        g_state.buttons.up_width = std::to_string(v);
+        FilePanel::set_up_width(v);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), sp);
+    return row;
+}
+
+GtkWidget *path_pos_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Address line");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"Below the list", "Above the list", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.path_pos == "top" ? 1 : 0);
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.path_pos = sel == 1 ? "top" : "bottom";
+        FilePanel::set_path_bottom(sel != 1);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
+// Settings → Fonts: the colours of code (editor, viewer, preview): the schemes of GtkSourceView, One Dark of OpusFM,
+// and "terminal colours" made from a palette file (Import …). A change shows in the next opened editor / preview.
+void fill_syntax_dropdown(GtkWidget *dd) {
+    auto *ids = new std::vector<std::string>{"auto"};
+    GtkStringList *names = gtk_string_list_new(nullptr);
+    gtk_string_list_append(names, "Automatic (Adwaita, light / dark)");
+    guint sel = 0;
+    for (const auto &[id, name] : syntaxtheme::schemes()) {
+        if (id == g_state.buttons.syntax_scheme) sel = static_cast<guint>(ids->size());
+        ids->push_back(id);
+        gtk_string_list_append(names, name.c_str());
+    }
+    g_object_set_data_full(G_OBJECT(dd), "ids", ids, [](gpointer p) { delete static_cast<std::vector<std::string> *>(p); });
+    g_object_set_data(G_OBJECT(dd), "filling", GINT_TO_POINTER(1));
+    gtk_drop_down_set_model(GTK_DROP_DOWN(dd), G_LIST_MODEL(names));
+    g_object_unref(names);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), sel);
+    g_object_set_data(G_OBJECT(dd), "filling", nullptr);
+}
+
+GtkWidget *syntax_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new("Syntax colours"));
+    GtkWidget *dd = gtk_drop_down_new(nullptr, nullptr);
+    fill_syntax_dropdown(dd);
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        if (g_object_get_data(o, "filling")) return;
+        auto *ids = static_cast<std::vector<std::string> *>(g_object_get_data(o, "ids"));
+        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        if (!ids || i >= ids->size()) return;
+        g_state.buttons.syntax_scheme = (*ids)[i];
+        syntaxtheme::set_choice((*ids)[i] == "auto" ? "" : (*ids)[i]);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), dd);
+    GtkWidget *imp = gtk_button_new_with_label("Import terminal colours…");
+    gtk_widget_set_tooltip_text(imp, "A file with lines like  export color1=\"#f38ba8\"  (zsh / bash), or kitty / Xresources colours:\n"
+                                     "foreground, background, cursor, color0 … color15 become the scheme \"OpusFM: terminal colours\"");
+    g_signal_connect(imp, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer ddp) {
+        GtkFileDialog *fd = gtk_file_dialog_new();
+        gtk_file_dialog_set_title(fd, "Terminal colours");
+        GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(b));
+        gtk_file_dialog_open(fd, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr, nullptr,
+            +[](GObject *src, GAsyncResult *res, gpointer p) {
+                auto *dd = static_cast<GtkWidget *>(p);
+                GFile *f = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(src), res, nullptr);
+                if (f) {
+                    char *path = g_file_get_path(f);
+                    std::string err;
+                    GtkRoot *r = gtk_widget_get_root(dd);
+                    GtkWindow *w = GTK_IS_WINDOW(r) ? GTK_WINDOW(r) : nullptr;
+                    if (path && syntaxtheme::import_palette(path, err)) {
+                        g_state.buttons.syntax_scheme = syntaxtheme::kTerminalId;
+                        syntaxtheme::set_choice(syntaxtheme::kTerminalId);
+                        std::string e2;
+                        bcfg::save(g_state.buttons, &e2);
+                        fill_syntax_dropdown(dd);
+                        fileops::show_message(w, "Syntax colours", "The terminal colours are the scheme \"OpusFM: terminal colours\" now.\n"
+                                              "The next opened editor or preview shows them.");
+                    } else {
+                        fileops::show_message(w, "Syntax colours", "Not imported: " + err);
+                    }
+                    g_free(path);
+                    g_object_unref(f);
+                }
+                g_object_unref(dd);
+            }, g_object_ref(ddp));
+        g_object_unref(fd);
+    }), dd);
+    gtk_box_append(GTK_BOX(row), imp);
+    return row;
+}
+
+// Start folder of the first tab of one lister: empty = the last saved one (the tabs as they were at the end).
+GtkWidget *start_dir_row(int side) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new(side == 0 ? "Left lister starts in" : "Right lister starts in"));
+    GtkWidget *e = gtk_entry_new();
+    std::string &val = side == 0 ? g_state.buttons.start_left : g_state.buttons.start_right;
+    gtk_editable_set_text(GTK_EDITABLE(e), val.c_str());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(e), "the last saved folder");
+    gtk_widget_set_hexpand(e, TRUE);
+    g_object_set_data(G_OBJECT(e), "side", GINT_TO_POINTER(side));
+    g_signal_connect(e, "changed", G_CALLBACK(+[](GtkEditable *ed, gpointer) {
+        int sd = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(ed), "side"));
+        (sd == 0 ? g_state.buttons.start_left : g_state.buttons.start_right) = gtk_editable_get_text(ed);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), e);
+    GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *choose = gtk_button_new_with_label("Choose…");
+    GtkWidget *last = gtk_button_new_with_label("Last saved");
+    gtk_widget_set_tooltip_text(last, "The first tab opens where it was when OpusFM ended");
+    g_signal_connect(last, "clicked", G_CALLBACK(+[](GtkButton *, gpointer ed) {
+        gtk_editable_set_text(GTK_EDITABLE(ed), "");
+    }), e);
+    g_signal_connect(choose, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer ed) {
+        GtkFileDialog *dlg = gtk_file_dialog_new();
+        gtk_file_dialog_set_title(dlg, "Start folder");
+        GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(b));
+        gtk_file_dialog_select_folder(dlg, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr, nullptr,
+            +[](GObject *src, GAsyncResult *res, gpointer p) {
+                GFile *f = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(src), res, nullptr);
+                auto *entry = static_cast<GtkWidget *>(p);
+                if (f) {
+                    if (char *path = g_file_get_path(f)) { gtk_editable_set_text(GTK_EDITABLE(entry), path); g_free(path); }
+                    g_object_unref(f);
+                }
+                g_object_unref(entry);
+            }, g_object_ref(ed));
+        g_object_unref(dlg);
+    }), e);
+    gtk_box_append(GTK_BOX(btns), choose);
+    gtk_box_append(GTK_BOX(btns), last);
+    gtk_box_append(GTK_BOX(row), btns);
+    return row;
+}
+
+GtkWidget *status_pos_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Status line");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"Below the list", "Above the list", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.status_pos == "top" ? 1 : 0);
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.status_pos = sel == 1 ? "top" : "bottom";
+        FilePanel::set_status_bottom(sel != 1);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
+GtkWidget *hwdec_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Video decoding");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"GPU (hardware)", "Processor (software)", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.mpv_hwdec == "no" ? 1 : 0);
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.mpv_hwdec = sel == 1 ? "no" : "auto-safe";
+        mpvview::set_hwdec(g_state.buttons.mpv_hwdec);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
+GtkWidget *tabs_rows() {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    auto label = [](const char *t) {
+        GtkWidget *l = gtk_label_new(t);
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_widget_set_size_request(l, 190, -1);
+        return l;
+    };
+    // height
+    GtkWidget *r1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    const char *hs[] = {"Compact", "Normal", "Large", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(hs);
+    const std::string &th = g_state.buttons.tab_height;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), th == "large" ? 2 : (th == "normal" ? 1 : 0));
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint s = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.tab_height = s == 2 ? "large" : (s == 1 ? "normal" : "compact");
+        std::string err; bcfg::save(g_state.buttons, &err); apply_ui_css();
+    }), nullptr);
+    gtk_box_append(GTK_BOX(r1), label("Height of the tabs"));
+    gtk_box_append(GTK_BOX(r1), dd);
+    gtk_box_append(GTK_BOX(box), r1);
+    // gap and radius
+    struct Spin { const char *text; std::string *field; int def, hi; };
+    static const Spin spins[2] = {{"Gap between tabs (px)", nullptr, 4, 16}, {"Rounded top corners (px)", nullptr, 8, 16}};
+    for (int i = 0; i < 2; ++i) {
+        GtkWidget *r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        std::string *field = i == 0 ? &g_state.buttons.tab_gap : &g_state.buttons.tab_radius;
+        int cur = field->empty() ? spins[i].def : std::atoi(field->c_str());
+        GtkWidget *sp = gtk_spin_button_new_with_range(0, spins[i].hi, 1);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), cur);
+        g_object_set_data(G_OBJECT(sp), "field", field);
+        g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
+            auto *f = static_cast<std::string *>(g_object_get_data(G_OBJECT(s), "field"));
+            *f = std::to_string(gtk_spin_button_get_value_as_int(s));
+            std::string err; bcfg::save(g_state.buttons, &err); apply_ui_css();
+        }), nullptr);
+        gtk_box_append(GTK_BOX(r), label(spins[i].text));
+        gtk_box_append(GTK_BOX(r), sp);
+        gtk_box_append(GTK_BOX(box), r);
+    }
+    gtk_box_append(GTK_BOX(box), check("Tabs fill the whole width", g_state.buttons.tab_expand != "0", [](bool on) {
+        g_state.buttons.tab_expand = on ? "1" : "0";
+        std::string err; bcfg::save(g_state.buttons, &err); apply_ui_css();
+    }));
+    return box;
+}
+
+// General page layout: sections in framed cards. Inside a card every row is one line of a table with three
+// columns: the label (right-aligned), the control (all controls of a card equally wide, exactly below each other)
+// and an optional "Default" button. Check boxes and notes take the whole width below.
+struct GenCard { GtkWidget *grid; int row; };
+
+void gen_add(GenCard &c, GtkWidget *w) {
+    bool is_row = GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_HORIZONTAL &&
+                  gtk_widget_get_first_child(w) && GTK_IS_LABEL(gtk_widget_get_first_child(w));
+    if (!is_row) {
+        gtk_grid_attach(GTK_GRID(c.grid), w, 0, c.row++, 3, 1);
+        return;
+    }
+    g_object_ref_sink(w);                               // the row box itself is not used: its parts go into the table
+    std::vector<GtkWidget *> parts;
+    for (GtkWidget *ch = gtk_widget_get_first_child(w); ch; ch = gtk_widget_get_next_sibling(ch)) parts.push_back(ch);
+    for (GtkWidget *ch : parts) { g_object_ref(ch); gtk_box_remove(GTK_BOX(w), ch); }
+    for (size_t i = 0; i < parts.size() && i < 3; ++i) {
+        GtkWidget *ch = parts[i];
+        if (i == 0) {
+            gtk_widget_set_size_request(ch, -1, -1);
+            gtk_label_set_xalign(GTK_LABEL(ch), 1.0f);
+            gtk_widget_set_halign(ch, GTK_ALIGN_FILL);
+        } else {
+            gtk_widget_set_size_request(ch, -1, -1);
+            gtk_widget_set_hexpand(ch, FALSE);
+            gtk_widget_set_halign(ch, i == 1 ? GTK_ALIGN_FILL : GTK_ALIGN_START);
+        }
+        gtk_widget_set_valign(ch, GTK_ALIGN_CENTER);
+        gtk_grid_attach(GTK_GRID(c.grid), ch, static_cast<int>(i), c.row, 1, 1);
+    }
+    for (GtkWidget *ch : parts) g_object_unref(ch);
+    g_object_unref(w);
+    ++c.row;
+}
+
+GtkWidget *general_checks(std::initializer_list<GtkWidget *> items) {
+    GtkWidget *g = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(g), 16);
+    gtk_grid_set_row_spacing(GTK_GRID(g), 2);
+    gtk_grid_set_column_homogeneous(GTK_GRID(g), TRUE);
+    int i = 0;
+    for (GtkWidget *w : items) { gtk_grid_attach(GTK_GRID(g), w, i % 2, i / 2, 1, 1); ++i; }
+    return g;
+}
+
+// The columns of one lister from buttons.conf: "columns_left/right" or, in an older file, Size/Modified/Mode
+// plus the old Owner / Group / Comment switches (they were the same for both listers).
+void columns_of(int side, bool on[FilePanel::kColumns]) {
+    const std::string &s = side == 0 ? g_state.buttons.columns_left : g_state.buttons.columns_right;
+    if (s.empty()) {
+        for (int i = 0; i < FilePanel::kColumns; ++i) on[i] = i < 3;
+        on[3] = g_state.buttons.col_owner == "1";
+        on[4] = g_state.buttons.col_group == "1";
+        on[5] = g_state.buttons.col_comment == "1";
+        return;
+    }
+    std::string list = "," + s + ",";
+    for (int i = 0; i < FilePanel::kColumns; ++i)
+        on[i] = list.find("," + std::string(FilePanel::column_key(i)) + ",") != std::string::npos;
+}
+
+void save_columns(int side, const bool on[FilePanel::kColumns]) {
+    std::string s = "name";                                // never empty: "" would mean "an old file"
+    for (int i = 0; i < FilePanel::kColumns; ++i)
+        if (on[i]) s += std::string(",") + FilePanel::column_key(i);
+    (side == 0 ? g_state.buttons.columns_left : g_state.buttons.columns_right) = s;
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+}
+
+// The order of the columns after Name (buttons.conf column_order); unknown or missing keys keep their default place.
+void column_order(int order[FilePanel::kColumns]) {
+    std::vector<int> o;
+    const std::string &s = g_state.buttons.column_order;
+    size_t at = 0;
+    while (at <= s.size() && !s.empty()) {
+        size_t e = s.find(',', at);
+        std::string k = s.substr(at, e == std::string::npos ? std::string::npos : e - at);
+        for (int i = 0; i < FilePanel::kColumns; ++i)
+            if (k == FilePanel::column_key(i) && std::find(o.begin(), o.end(), i) == o.end()) o.push_back(i);
+        if (e == std::string::npos) break;
+        at = e + 1;
+    }
+    for (int i = 0; i < FilePanel::kColumns; ++i)          // a column the file does not name (e.g. a new one) goes last
+        if (std::find(o.begin(), o.end(), i) == o.end()) o.push_back(i);
+    for (int k = 0; k < FilePanel::kColumns; ++k) order[k] = o[k];
+}
+
+void save_order(const int order[FilePanel::kColumns]) {
+    std::string s;
+    for (int k = 0; k < FilePanel::kColumns; ++k) s += std::string(k ? "," : "") + FilePanel::column_key(order[k]);
+    g_state.buttons.column_order = s;
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+}
+
+// Settings → General → Columns: a row per column in the order of the lists, a tick for the left and for the right
+// lister, ▲ ▼ move the column (in both listers). The rows are built again after a move.
+void fill_columns_table(GtkWidget *g) {
+    while (GtkWidget *ch = gtk_widget_get_first_child(g)) gtk_grid_remove(GTK_GRID(g), ch);
+    const char *heads[] = {"", "Left lister", "Right lister", "Order"};
+    for (int c = 0; c < 4; ++c) {
+        GtkWidget *h = gtk_label_new(heads[c]);
+        gtk_widget_add_css_class(h, "dim-label");
+        gtk_grid_attach(GTK_GRID(g), h, c, 0, c == 3 ? 2 : 1, 1);
+    }
+    GtkWidget *nm = gtk_label_new("Name (always first)");
+    gtk_label_set_xalign(GTK_LABEL(nm), 1.0f);
+    gtk_widget_add_css_class(nm, "dim-label");
+    gtk_grid_attach(GTK_GRID(g), nm, 0, 1, 1, 1);
+    bool now[2][FilePanel::kColumns];
+    columns_of(0, now[0]);
+    columns_of(1, now[1]);
+    int order[FilePanel::kColumns];
+    column_order(order);
+    for (int k = 0; k < FilePanel::kColumns; ++k) {
+        int i = order[k];
+        GtkWidget *l = gtk_label_new(FilePanel::column_title(i));
+        gtk_label_set_xalign(GTK_LABEL(l), 1.0f);
+        gtk_grid_attach(GTK_GRID(g), l, 0, k + 2, 1, 1);
+        for (int side = 0; side < 2; ++side) {
+            GtkWidget *cb = gtk_check_button_new();
+            gtk_widget_set_halign(cb, GTK_ALIGN_CENTER);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(cb), now[side][i]);
+            g_object_set_data(G_OBJECT(cb), "col", GINT_TO_POINTER(i));
+            g_signal_connect(cb, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer side_p) {
+                int side = GPOINTER_TO_INT(side_p);           // (one per line: a comma here would split the macro)
+                int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "col"));
+                bool on[FilePanel::kColumns];
+                columns_of(side, on);
+                on[i] = gtk_check_button_get_active(b);
+                FilePanel::set_columns(side, on);
+                save_columns(side, on);
+            }), GINT_TO_POINTER(side));
+            gtk_grid_attach(GTK_GRID(g), cb, side + 1, k + 2, 1, 1);
+        }
+        for (int dir = -1; dir <= 1; dir += 2) {
+            GtkWidget *mv = gtk_button_new_with_label(dir < 0 ? "▲" : "▼");
+            gtk_widget_add_css_class(mv, "flat");
+            gtk_widget_set_tooltip_text(mv, dir < 0 ? "Move the column to the left" : "Move the column to the right");
+            gtk_widget_set_sensitive(mv, dir < 0 ? k > 0 : k < FilePanel::kColumns - 1);
+            g_object_set_data(G_OBJECT(mv), "pos", GINT_TO_POINTER(k));
+            g_object_set_data(G_OBJECT(mv), "grid", g);
+            g_signal_connect(mv, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer dir_p) {
+                int k = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "pos"));
+                int to = k + GPOINTER_TO_INT(dir_p);
+                int o[FilePanel::kColumns];
+                column_order(o);
+                if (to < 0 || to >= FilePanel::kColumns) return;
+                std::swap(o[k], o[to]);
+                FilePanel::set_order(o);
+                save_order(o);
+                GtkWidget *grid = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(b), "grid"));
+                g_idle_add(+[](gpointer gp) -> gboolean {      // not inside the click of a button that goes away
+                    fill_columns_table(static_cast<GtkWidget *>(gp));
+                    g_object_unref(gp);
+                    return G_SOURCE_REMOVE;
+                }, g_object_ref(grid));
+            }), GINT_TO_POINTER(dir));
+            gtk_grid_attach(GTK_GRID(g), mv, dir < 0 ? 3 : 4, k + 2, 1, 1);
+        }
+    }
+    GtkWidget *note = gtk_label_new("A click on the header of Extension or Type sorts by the type of the files.");
+    gtk_label_set_xalign(GTK_LABEL(note), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(note), TRUE);
+    gtk_widget_add_css_class(note, "gen-note");
+    gtk_widget_set_margin_top(note, 6);
+    gtk_grid_attach(GTK_GRID(g), note, 0, FilePanel::kColumns + 2, 5, 1);
+}
+
+GtkWidget *columns_table() {
+    GtkWidget *g = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(g), 24);
+    gtk_grid_set_row_spacing(GTK_GRID(g), 2);
+    fill_columns_table(g);
+    return g;
+}
+
+GtkWidget *card_page(int n, GtkWidget **cols);
+
+// The Transmission address and password for the torrents tab; the password comes from the keyring (read once,
+// `reload` = again after Settings → Services saved it).
+void torrent_server(bool reload) {
+    static bool loaded = false;
+    static std::string pass;
+    if (!loaded || reload) {
+        loaded = true;
+        pass = connections::has_keyring() ? connections::secret_lookup("torrent") : g_state.buttons.torrent_pass;
+    }
+    torrentpane::set_server(g_state.buttons.torrent_url, g_state.buttons.torrent_user, pass);
+}
+
+// The local folder of the active lister and its selected files (Git functions); false = not a local folder.
+bool git_target(std::string *dir, std::vector<std::string> *files) {
+    FilePanel &p = active_panel();
+    GFile *d = p.current_dir();
+    char *path = d ? g_file_get_path(d) : nullptr;
+    if (!path || p.is_chat()) {
+        g_free(path);
+        fileops::show_message(p.window(), "Git", "Git works in a local folder of a repository.");
+        return false;
+    }
+    *dir = path;
+    g_free(path);
+    for (GFile *f : p.selected_files()) {
+        if (char *fp = g_file_get_path(f)) {
+            files->push_back(fp);
+            g_free(fp);
+        }
+        g_object_unref(f);
+    }
+    return true;
+}
+
+void github_account(bool reload);
+
+// git_publish: the folder of the active lister becomes a repository on GitHub of the same name: git init (when it is
+// none yet), everything added, the first commit, the repository created (private / public asked), origin, push.
+void git_publish() {
+    std::string dir;
+    std::vector<std::string> files;
+    if (!git_target(&dir, &files)) return;
+    if (!githubpane::available()) {
+        fileops::show_message(active_panel().window(), "Publish", "This OpusFM was built without GitHub (USE flag \"github\").");
+        return;
+    }
+    github_account(false);
+    std::string name = dir.substr(dir.find_last_of('/') + 1);
+    GtkWindow *w = active_panel().window();
+    fileops::ask(w, "Publish on GitHub", "Put the folder \"" + name + "\" on GitHub as the repository \"" + name +
+                 "\"?\nEverything in it is committed (a .gitignore keeps things out) and pushed.",
+                 {"Cancel", "Private", "Public"}, 1, 0, [dir, name, w](int answer) {
+        if (answer != 1 && answer != 2) return;
+        bool priv = answer == 1;
+        fileops::prompt_text(w, "Publish on GitHub", ("Description of " + name + " (may stay empty):").c_str(), "",
+                             [dir, name, w, priv](const std::string &desc) {
+        auto fail = [w](const std::string &step, const std::string &out) {
+            fileops::show_message(w, "Publish: " + step + " failed", out.empty() ? "git ended with an error." : out);
+        };
+        auto again = [] {
+            for (int i = 0; i < 2; ++i)
+                if (g_state.lister[i]) g_state.lister[i]->current().reload();
+        };
+        bool has_git = g_file_test((dir + "/.git").c_str(), G_FILE_TEST_EXISTS);
+        auto after_init = [dir, name, priv, desc, w, fail, again](int st0, const std::string &o0) {
+            if (st0 != 0) { fail("git init", o0); return; }
+            gitops::run(dir, {"add", "-A"}, [dir, name, priv, desc, w, fail, again](int st1, const std::string &o1) {
+                if (st1 != 0) { fail("git add", o1); return; }
+                gitops::run(dir, {"commit", "-m", "Initial commit"}, [dir, name, priv, desc, w, fail, again](int st2, const std::string &o2) {
+                    if (st2 != 0 && o2.find("nothing to commit") == std::string::npos) {
+                        fail("git commit", o2.find("tell me who you are") != std::string::npos
+                                               ? o2 + "\nSet your name once: git config --global user.name \"…\" and "
+                                                      "git config --global user.email \"…\""
+                                               : o2);
+                        return;
+                    }
+                    githubpane::create_repo(name, priv, desc, [dir, name, w, fail, again](bool ok, const std::string &ssh,
+                                                                                       const std::string &https, const std::string &m) {
+                        if (!ok) { fail("creating the repository on GitHub", m); return; }
+                        std::string url = g_state.buttons.github_https == "1" ? https : ssh;
+                        gitops::run(dir, {"remote", "add", "origin", url}, [dir, url, name, w, fail, again](int st3, const std::string &) {
+                            auto push = [dir, name, w, fail, again](int st4, const std::string &o4) {
+                                if (st4 != 0) { fail("git remote", o4); return; }
+                                gitops::run(dir, {"push", "-u", "origin", "HEAD"}, [name, w, fail, again](int st5, const std::string &o5) {
+                                    again();
+                                    if (st5 != 0) { fail("git push", o5); return; }
+                                    githubpane::refresh_all();          // the new repository in the GitHub tab
+                                    fileops::show_message(w, "Publish", name + " is on GitHub now.");
+                                });
+                            };
+                            if (st3 == 0) push(0, "");
+                            else gitops::run(dir, {"remote", "set-url", "origin", url}, push);   // origin was there
+                        });
+                    });
+                });
+            });
+        };
+        if (has_git) after_init(0, "");
+        else gitops::run(dir, {"init", "-b", "main"}, after_init);
+        }, true);
+    });
+}
+
+// The GitHub account for the GitHub tab; the token comes from the keyring (read once, `reload` after Settings).
+void github_account(bool reload) {
+    static bool loaded = false;
+    static std::string token;
+    if (!loaded || reload) {
+        loaded = true;
+        token = connections::has_keyring() ? connections::secret_lookup("github") : g_state.buttons.github_token;
+    }
+    githubpane::set_account(g_state.buttons.github_user, token, g_state.buttons.github_https != "1");
+}
+
+// A card of the settings pages: a title and a table of rows (see gen_add).
+GenCard gen_card(GtkWidget *col, const char *title) {
+    GtkWidget *c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(c, "gen-card");
+    GtkWidget *h = gtk_label_new(title);
+    gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
+    gtk_widget_add_css_class(h, "gen-card-title");
+    gtk_box_append(GTK_BOX(c), h);
+    GtkWidget *g = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(g), 10);
+    gtk_grid_set_row_spacing(GTK_GRID(g), 6);
+    gtk_box_append(GTK_BOX(c), g);
+    gtk_box_append(GTK_BOX(col), c);
+    return GenCard{g, 0};
+}
+
+struct TorrentUi { GtkWidget *url = nullptr, *user = nullptr, *pass = nullptr, *status = nullptr; };
+TorrentUi g_tui;
+
+GtkWidget *entry_row(const char *label, GtkWidget *entry) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new(label));
+    gtk_widget_set_hexpand(entry, TRUE);
+    gtk_widget_set_size_request(entry, 320, -1);
+    gtk_box_append(GTK_BOX(row), entry);
+    return row;
+}
+
+void torrent_save(GtkButton *, gpointer forget) {
+    g_state.buttons.torrent_url = gtk_editable_get_text(GTK_EDITABLE(g_tui.url));
+    g_state.buttons.torrent_user = gtk_editable_get_text(GTK_EDITABLE(g_tui.user));
+    std::string pw = gtk_editable_get_text(GTK_EDITABLE(g_tui.pass));
+    std::string said = "Saved.";
+    if (forget || !pw.empty()) {                      // empty field = the saved password stays
+        if (forget) pw.clear();
+        if (connections::has_keyring()) {
+            if (!connections::secret_store("torrent", pw)) said = "Saved, but the keyring did not take the password.";
+        } else {
+            g_state.buttons.torrent_pass = pw;        // no keyring: in buttons.conf
+        }
+        if (forget) said = "The password is forgotten.";
+    }
+    std::string err;
+    if (!bcfg::save(g_state.buttons, &err)) said = "Cannot save: " + err;
+    torrent_server(true);
+    gtk_editable_set_text(GTK_EDITABLE(g_tui.pass), "");
+    gtk_label_set_text(GTK_LABEL(g_tui.status), said.c_str());
+}
+
+struct GithubUi { GtkWidget *user = nullptr, *token = nullptr, *status = nullptr; };
+GithubUi g_ghui;
+
+void github_save(GtkButton *, gpointer forget) {
+    g_state.buttons.github_user = gtk_editable_get_text(GTK_EDITABLE(g_ghui.user));
+    std::string tok = gtk_editable_get_text(GTK_EDITABLE(g_ghui.token));
+    std::string said = "Saved.";
+    if (forget || !tok.empty()) {
+        if (forget) tok.clear();
+        if (connections::has_keyring()) {
+            if (!connections::secret_store("github", tok)) said = "Saved, but the keyring did not take the token.";
+        } else {
+            g_state.buttons.github_token = tok;
+        }
+        if (forget) said = "The token is forgotten.";
+    }
+    std::string err;
+    if (!bcfg::save(g_state.buttons, &err)) said = "Cannot save: " + err;
+    github_account(true);
+    gtk_editable_set_text(GTK_EDITABLE(g_ghui.token), "");
+    gtk_label_set_text(GTK_LABEL(g_ghui.status), said.c_str());
+}
+
+GtkWidget *build_services_page() {
+    GtkWidget *P[1];
+    GtkWidget *sw = card_page(1, P);
+    gtk_widget_set_hexpand(P[0], FALSE);
+    gtk_widget_set_size_request(P[0], 620, -1);
+    gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
+
+    GenCard t = gen_card(P[0], "Torrents (Transmission)");
+    g_tui.url = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_tui.url), "http://localhost:9091");
+    gtk_editable_set_text(GTK_EDITABLE(g_tui.url), g_state.buttons.torrent_url.empty() ? "http://localhost:9091"
+                                                                                    : g_state.buttons.torrent_url.c_str());
+    g_tui.user = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_tui.user), "empty = no login");
+    gtk_editable_set_text(GTK_EDITABLE(g_tui.user), g_state.buttons.torrent_user.c_str());
+    g_tui.pass = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(g_tui.pass), TRUE);
+    g_object_set(g_tui.pass, "placeholder-text", "empty = keep the saved one", nullptr);
+    gen_add(t, entry_row("Address", g_tui.url));
+    gen_add(t, entry_row("User", g_tui.user));
+    gen_add(t, entry_row("Password", g_tui.pass));
+
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new(""));
+    GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *save = gtk_button_new_with_label("Save");
+    g_signal_connect(save, "clicked", G_CALLBACK(torrent_save), nullptr);
+    GtkWidget *forget = gtk_button_new_with_label("Forget the password");
+    g_signal_connect(forget, "clicked", G_CALLBACK(torrent_save), GINT_TO_POINTER(1));
+    gtk_box_append(GTK_BOX(btns), save);
+    gtk_box_append(GTK_BOX(btns), forget);
+    gtk_box_append(GTK_BOX(row), btns);
+    gen_add(t, row);
+
+    gen_add(t, check("Enter on a torrent opens its folder (off: shows it selected in the download folder)",
+                     g_state.buttons.torrent_open != "0", [](bool on) {
+        g_state.buttons.torrent_open = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }));
+    g_tui.status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_tui.status), 0.0f);
+    gen_add(t, g_tui.status);
+    std::string note = std::string("The Transmission daemon, or transmission-qt / -gtk with remote access on "
+                                   "(Preferences → Remote). The password goes ") +
+                       (connections::has_keyring() ? "into the system keyring." : "into buttons.conf (no keyring).") +
+                       (torrentpane::available() ? "" : "\nThis OpusFM was built without torrents (USE flag \"torrent\").");
+    GtkWidget *tn = gtk_label_new(note.c_str());
+    gtk_label_set_xalign(GTK_LABEL(tn), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(tn), TRUE);
+    gtk_widget_add_css_class(tn, "gen-note");
+    gen_add(t, tn);
+
+    GenCard gh = gen_card(P[0], "GitHub");
+    g_ghui.user = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_ghui.user), "your GitHub user name");
+    gtk_editable_set_text(GTK_EDITABLE(g_ghui.user), g_state.buttons.github_user.c_str());
+    g_ghui.token = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(g_ghui.token), TRUE);
+    g_object_set(g_ghui.token, "placeholder-text", "empty = keep the saved one", nullptr);
+    gen_add(gh, entry_row("User", g_ghui.user));
+    gen_add(gh, entry_row("Token", g_ghui.token));
+    gen_add(gh, check("Clone with SSH (your key; off: HTTPS)", g_state.buttons.github_https != "1", [](bool on) {
+        g_state.buttons.github_https = on ? "0" : "1";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        github_account(false);
+    }));
+    GtkWidget *grow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(grow), gtk_label_new(""));
+    GtkWidget *gbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *gsave = gtk_button_new_with_label("Save");
+    g_signal_connect(gsave, "clicked", G_CALLBACK(github_save), nullptr);
+    GtkWidget *gforget = gtk_button_new_with_label("Forget the token");
+    g_signal_connect(gforget, "clicked", G_CALLBACK(github_save), GINT_TO_POINTER(1));
+    gtk_box_append(GTK_BOX(gbtns), gsave);
+    gtk_box_append(GTK_BOX(gbtns), gforget);
+    gtk_box_append(GTK_BOX(grow), gbtns);
+    gen_add(gh, grow);
+    g_ghui.status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_ghui.status), 0.0f);
+    gen_add(gh, g_ghui.status);
+    std::string gnote = std::string("Without a token the tab shows the public repositories of the user. A token "
+                                    "(github.com → Settings → Developer settings → Personal access tokens, read access "
+                                    "to the repositories) shows the private ones too; it goes ") +
+                        (connections::has_keyring() ? "into the system keyring." : "into buttons.conf (no keyring).") +
+                        (githubpane::available() ? "" : "\nThis OpusFM was built without GitHub (USE flag \"github\").");
+    GtkWidget *gn = gtk_label_new(gnote.c_str());
+    gtk_label_set_xalign(GTK_LABEL(gn), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(gn), TRUE);
+    gtk_widget_add_css_class(gn, "gen-note");
+    gen_add(gh, gn);
+    return sw;
+}
+
+// A page of the settings: `n` columns of cards side by side (the whole page scrolls if the window is small).
+GtkWidget *card_page(int n, GtkWidget **cols) {
+    GtkWidget *page = page_box();
+    gtk_orientable_set_orientation(GTK_ORIENTABLE(page), GTK_ORIENTATION_HORIZONTAL);
+    gtk_box_set_spacing(GTK_BOX(page), 12);
+    for (int i = 0; i < n; ++i) {
+        cols[i] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        gtk_widget_set_valign(cols[i], GTK_ALIGN_START);
+        gtk_widget_set_hexpand(cols[i], TRUE);
+        gtk_box_append(GTK_BOX(page), cols[i]);
+    }
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), page);
+    return sw;
+}
+
+// Three pages of the settings built together (they share the helpers):
+//   General: Lists, Start folders | Tabs, Bottom bar | Window
+//   Look:    Columns, Thumbnails | Fonts and code colours | Colours
+//   Player:  Player
+GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
+    settingsui::ensure_css();
+    GtkWidget *G[3];
+    GtkWidget *K[3];
+    GtkWidget *P[1];
+    GtkWidget *general_sw = card_page(3, G);
+    *look_page = card_page(3, K);
+    *player_page = card_page(1, P);
+    gtk_widget_set_hexpand(P[0], FALSE);
+    gtk_widget_set_size_request(P[0], 520, -1);
+    gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
+    GtkWidget *L = G[0], *R = G[2], *row_columns = K[0], *row_looks = K[1];
+    auto card = [](GtkWidget *col, const char *title) {
+        GtkWidget *c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+        gtk_widget_add_css_class(c, "gen-card");
+        GtkWidget *h = gtk_label_new(title);
+        gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
+        gtk_widget_add_css_class(h, "gen-card-title");
+        gtk_box_append(GTK_BOX(c), h);
+        GtkWidget *g = gtk_grid_new();
+        gtk_grid_set_column_spacing(GTK_GRID(g), 10);
+        gtk_grid_set_row_spacing(GTK_GRID(g), 6);
+        gtk_box_append(GTK_BOX(c), g);
+        gtk_box_append(GTK_BOX(col), c);
+        return GenCard{g, 0};
+    };
+
+    // ---- left column ----
+    GenCard lists = card(L, "Lists");
+    gen_add(lists, up_mode_row());
+    gen_add(lists, up_width_row());
+    gen_add(lists, path_pos_row());
+    gen_add(lists, status_pos_row());
+    gen_add(lists, general_checks({
+        check("Icons of folders", g_state.buttons.icons_dirs != "0", [](bool on) {
+            g_state.buttons.icons_dirs = on ? "1" : "0";
+            FilePanel::set_icons(on, g_state.buttons.icons_files != "0");
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }),
+        check("Icons of files", g_state.buttons.icons_files != "0", [](bool on) {
+            g_state.buttons.icons_files = on ? "1" : "0";
+            FilePanel::set_icons(g_state.buttons.icons_dirs != "0", on);
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        })}));
+
+    GenCard starts = card(L, "Start folders");
+    gen_add(starts, start_dir_row(0));
+    gen_add(starts, start_dir_row(1));
+    GtkWidget *snote = gtk_label_new("The first tab of the lister opens here; the other tabs are saved and restored as before. "
+                                     "Empty = the last saved folder.");
+    gtk_label_set_xalign(GTK_LABEL(snote), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(snote), TRUE);
+    gtk_widget_add_css_class(snote, "gen-note");
+    gen_add(starts, snote);
+
+    GenCard columns = card(row_columns, "Columns");
+    gen_add(columns, columns_table());
+    gen_add(columns, check("Name without the extension where the Extension column is on", g_state.buttons.name_noext == "1", [](bool on) {
+        g_state.buttons.name_noext = on ? "1" : "0";
+        FilePanel::set_name_noext(on);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }));
+    GenCard thumbs = card(row_columns, "Thumbnails");
+    gen_add(thumbs, check("Mini thumbnails of pictures in the list (icon size, in place of their icons)", g_state.buttons.thumbs_rows == "1", [](bool on) {
+        g_state.buttons.thumbs_rows = on ? "1" : "0";
+        FilePanel::set_row_thumbs(on);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }));
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Size of the grid"));
+        static const char *const sizes[] = {"Small", "Medium", "Large", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(sizes);
+        const std::string &gs = g_state.buttons.grid_size;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), gs == "small" ? 0 : gs == "large" ? 2 : 1);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.grid_size = i == 0 ? "small" : i == 2 ? "large" : "medium";
+            FilePanel::set_grid_size(static_cast<int>(i));
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(thumbs, row);
+    }
+    {
+        GtkWidget *tn = gtk_label_new("The grid itself is switched per lister by the button Grid / List (view_grid); "
+                                      "each lister remembers it.");
+        gtk_label_set_xalign(GTK_LABEL(tn), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(tn), TRUE);
+        gtk_widget_add_css_class(tn, "gen-note");
+        gen_add(thumbs, tn);
+    }
+
+    GenCard fonts = card(row_looks, "Fonts and code colours");
+    gen_add(fonts, ui_font_row("File lists and paths", &g_state.buttons.font_list));
+    gen_add(fonts, ui_font_row("Buttons", &g_state.buttons.font_buttons));
+    gen_add(fonts, ui_font_row("Tabs", &g_state.buttons.font_tabs));
+    gen_add(fonts, ui_font_row("Bottom bar", &g_state.buttons.font_status));
+    gen_add(fonts, ui_font_row("Editor and viewer", &g_state.buttons.font_code));
+    gen_add(fonts, syntax_row());
+    GtkWidget *fnote = gtk_label_new("A new font of the lists is best seen after a restart.");
+    gtk_label_set_xalign(GTK_LABEL(fnote), 0.0f);
+    gtk_widget_add_css_class(fnote, "gen-note");
+    gen_add(fonts, fnote);
+
+    // ---- right column ----
+    GenCard window = card(R, "Window");
+    GtkWidget *tray_cover_row = nullptr;
+    gen_add(window, check("Remember window, tabs and columns on exit", g_state.saved.remember,
+                                          [](bool on) { g_state.saved.remember = on; }));
+    gen_add(window, check("Closing the window hides it to the tray (Quit ends OpusFM)", g_state.buttons.close_to_tray == "1", [](bool on) {
+        g_state.buttons.close_to_tray = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }));
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Album cover in the tray"));
+        const char *items[] = {"While OpusFM is hidden", "Always", "Never", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        const std::string &tc = g_state.buttons.tray_cover;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), tc == "always" ? 1 : tc == "never" ? 2 : 0);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.tray_cover = sel == 1 ? "always" : sel == 2 ? "never" : "hidden";
+            update_tray_icon();
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        tray_cover_row = row;                              // goes to the Player page (below)
+    }
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Preview"));
+        const char *items[] = {"In place of the other lister", "In a window", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.preview_mode == "window" ? 1 : 0);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            g_state.buttons.preview_mode = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1 ? "window" : "lister";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(window, row);
+    }
+    gen_add(window, path_side_row());
+    gen_add(window, path_width_row());
+    gen_add(window, check("Path buttons with lister icons (open in the left / right lister)", g_state.buttons.path_arrows != "0", [](bool on) {
+        g_state.buttons.path_arrows = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }));
+    {
+        GtkWidget *tn = gtk_label_new("Window sizes in px (0 × 0 = default):");
+        gtk_label_set_xalign(GTK_LABEL(tn), 0.0f);
+        gtk_widget_set_margin_top(tn, 6);
+        gen_add(window, tn);
+    }
+    gen_add(window, size_row("Editor (F4)", &bcfg::Config::size_editor, winsize::Editor));
+    gen_add(window, size_row("Text viewer (F3)", &bcfg::Config::size_viewer, winsize::Viewer));
+    gen_add(window, size_row("Image viewer", &bcfg::Config::size_image, winsize::Image));
+    gen_add(window, size_row("Markdown", &bcfg::Config::size_markdown, winsize::Markdown));
+
+    GenCard bottom = card(G[1], "Bottom bar");
+    gen_add(bottom, general_checks({
+        check("Date and time", g_state.saved.show_clock,
+              [](bool on) { g_state.saved.show_clock = on; update_status_bar(); }),
+        check("Free disk space", g_state.saved.show_disk,
+              [](bool on) { g_state.saved.show_disk = on; update_status_bar(); }),
+        check("Memory (RAM)", g_state.saved.show_ram,
+              [](bool on) { g_state.saved.show_ram = on; update_status_bar(); }),
+        check("CPU usage and load", g_state.saved.show_cpu,
+              [](bool on) { g_state.saved.show_cpu = on; update_status_bar(); }),
+        check("Kernel version", g_state.saved.show_kernel,
+              [](bool on) { g_state.saved.show_kernel = on; update_status_bar(); })}));
+
+    GenCard tabs = card(G[1], "Tabs");
+    GtkWidget *trows = tabs_rows();
+    g_object_ref_sink(trows);
+    std::vector<GtkWidget *> tparts;
+    for (GtkWidget *ch = gtk_widget_get_first_child(trows); ch; ch = gtk_widget_get_next_sibling(ch)) tparts.push_back(ch);
+    for (GtkWidget *ch : tparts) { g_object_ref(ch); gtk_box_remove(GTK_BOX(trows), ch); }
+    for (GtkWidget *ch : tparts) { gen_add(tabs, ch); g_object_unref(ch); }
+    g_object_unref(trows);
+
+    GenCard pc = card(P[0], "Player");
+    gen_add(pc, hwdec_row());
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Docked player: title width (characters)"));
+        GtkWidget *sp = gtk_spin_button_new_with_range(10, 120, 1);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), g_state.buttons.player_title.empty() ? 40 : std::atoi(g_state.buttons.player_title.c_str()));
+        g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
+            int v = gtk_spin_button_get_value_as_int(s);
+            g_state.buttons.player_title = std::to_string(v);
+            mpvview::set_title_width(v);
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), sp);
+        gen_add(pc, row);
+    }
+    if (tray_cover_row) gen_add(pc, tray_cover_row);
+    GenCard pc_player = pc;
+    pc = card(K[2], "Colours");
+    gen_add(pc, ui_colour_row("Selected files", &g_state.buttons.ui_selected, "rgba(53,132,228,0.35)"));
+    gen_add(pc, ui_colour_row("Selected text", &g_state.buttons.ui_selected_text, "#f6d32d"));
+    gen_add(pc, ui_colour_row("Active panel frame", &g_state.buttons.ui_active, "#3584e4"));
+    // As root OpusFM takes these two instead (one buttons.conf can serve both; the red tells "careful, root").
+    gen_add(pc, ui_colour_row("Root: selected files", &g_state.buttons.ui_root_selected, "rgba(165,29,45,0.35)"));
+    gen_add(pc, ui_colour_row("Root: active panel frame", &g_state.buttons.ui_root_active, "rgb(165,29,45)"));
+    {
+        // "Vlastní" (custom) colours of the GTK colour picker: GTK keeps them in its own GSettings; this empties the list.
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Custom colours in the picker"));
+        GtkWidget *hold = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        GtkWidget *clr = gtk_button_new_with_label("Clear");
+        gtk_widget_set_halign(clr, GTK_ALIGN_START);
+        g_signal_connect(clr, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
+            const char *id = "org.gtk.gtk4.Settings.ColorChooser";
+            GSettingsSchemaSource *src = g_settings_schema_source_get_default();
+            GSettingsSchema *sch = src ? g_settings_schema_source_lookup(src, id, TRUE) : nullptr;
+            if (!sch || !g_settings_schema_has_key(sch, "custom-colors")) {
+                if (sch) g_settings_schema_unref(sch);
+                gtk_button_set_label(b, "Not available");
+                return;
+            }
+            g_settings_schema_unref(sch);
+            GSettings *gs = g_settings_new(id);
+            g_settings_reset(gs, "custom-colors");
+            g_settings_sync();
+            g_object_unref(gs);
+            gtk_button_set_label(b, "Cleared");
+        }), nullptr);
+        gtk_box_append(GTK_BOX(hold), clr);
+        gtk_box_append(GTK_BOX(row), hold);
+        gen_add(pc, row);
+    }
+    (void)pc_player;
+    return general_sw;
+}
+
+ButtonSpec effective_spec(int bank, int slot);
+
+// ---- Disks and media: what is mounted (Add) and what the path column holds now (move / remove) ----
+
+// The system directories offered in Settings → Disks; their buttons share one look (sysdir_fg / sysdir_bg).
+const char *const kSysdirs[] = {"/", "/boot", "/dev", "/etc", "/home", "/media", "/mnt", "/opt", "/proc",
+                                "/root", "/run", "/srv", "/sys", "/tmp", "/usr", "/var", nullptr};
+const char *const kSysdirFg = "#ffffff";
+const char *const kSysdirBg = "#1c71d8";
+
+bool is_sysdir(const std::string &dir) {
+    for (int i = 0; kSysdirs[i]; ++i)
+        if (dir == kSysdirs[i]) return true;
+    return false;
+}
+
+struct DisksUi {
+    GtkWidget *mounted = nullptr, *column = nullptr, *status = nullptr, *e_label = nullptr, *e_path = nullptr;
+    GtkWidget *cb_fg = nullptr, *cb_bg = nullptr, *bt_fg = nullptr, *bt_bg = nullptr, *editing = nullptr;
+    int sel = -1;                                        // the path button being edited (-1 = none)
+    std::vector<GtkWidget *> sysdirs;                    // the check boxes of the system directories
+    bool syncing = false;                                // refresh_disks() is setting them (no add / remove)
+};
+DisksUi *g_disks = nullptr;
+
+void refresh_disks();
+
+bool path_slot_used(int s) {
+    ButtonSpec e = effective_spec(bcfg::kPathBank, s);
+    return !e.label.empty() || e.on_left || e.on_right;
+}
+
+std::vector<int> used_path_slots() {
+    std::vector<int> v;
+    for (int s = 0; s < path_rows(); ++s)
+        if (path_slot_used(s)) v.push_back(s);
+    return v;
+}
+
+// Rewrites the column so that the given slots (in this order) follow each other from the top.
+void rewrite_path_column(const std::vector<int> &order) {
+    bcfg::Config &cfg = g_state.buttons;
+    std::vector<bcfg::Override> list;
+    for (int s : order) {
+        const bcfg::Override *o = cfg.find(bcfg::kPathBank, s);
+        list.push_back(o ? *o : bcfg::Override{});
+    }
+    for (auto it = cfg.slots.begin(); it != cfg.slots.end();)
+        it = it->first.first == bcfg::kPathBank ? cfg.slots.erase(it) : std::next(it);
+    for (size_t i = 0; i < list.size(); ++i) cfg.slots[{bcfg::kPathBank, static_cast<int>(i)}] = list[i];
+    int n = static_cast<int>(list.size());
+    cfg.path_rows = n > cfg.rows ? n : 0;
+}
+
+void disks_commit(const std::string &ok_text) {
+    std::string err;
+    bool ok = bcfg::save(g_state.buttons, &err);
+    rebuild_bar();
+    refresh_disks();
+    buttoned::refresh();                       // the Buttons page shows the same column
+    if (g_disks) gtk_label_set_text(GTK_LABEL(g_disks->status), (ok ? ok_text : "Cannot save: " + err).c_str());
+}
+
+struct DiskAct { int kind; int slot; std::string label, path; };   // 0 add mounted, 1 remove, 2 up, 3 down, 4 add typed, 5 edit, 6 save edited
+
+std::string disk_colour(GtkWidget *check, GtkWidget *button) {
+    if (!gtk_check_button_get_active(GTK_CHECK_BUTTON(check))) return "";
+    char *t = gdk_rgba_to_string(gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(button)));
+    std::string r = t;
+    g_free(t);
+    return r;
+}
+
+void disk_set_colour(GtkWidget *check, GtkWidget *button, const std::string &css) {
+    GdkRGBA c;
+    bool on = !css.empty() && gdk_rgba_parse(&c, css.c_str());
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), on);
+    if (on) gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(button), &c);
+}
+
+void disk_act(GtkButton *, gpointer p) {
+    DiskAct act = *static_cast<DiskAct *>(p);     // the button (and with it *p) goes away when the lists are rebuilt
+    DiskAct *a = &act;
+    make_owned();
+    bcfg::Config &cfg = g_state.buttons;
+    std::vector<int> used = used_path_slots();
+
+    if (a->kind == 5) {                                  // load a path button into the form
+        if (!g_disks) return;
+        ButtonSpec e = effective_spec(bcfg::kPathBank, a->slot);
+        const bcfg::Override *o = cfg.find(bcfg::kPathBank, a->slot);
+        std::string path = o && o->side[0].has_func && o->side[0].func.id == "goto" ? o->side[0].func.arg : "";
+        gtk_editable_set_text(GTK_EDITABLE(g_disks->e_label), e.label.c_str());
+        gtk_editable_set_text(GTK_EDITABLE(g_disks->e_path), path.c_str());
+        disk_set_colour(g_disks->cb_fg, g_disks->bt_fg, e.fg);
+        disk_set_colour(g_disks->cb_bg, g_disks->bt_bg, e.bg);
+        g_disks->sel = a->slot;
+        gtk_label_set_text(GTK_LABEL(g_disks->editing), ("Editing the button in row " + std::to_string(a->slot + 1) +
+                           (path.empty() ? " (its function is not a directory: only label and colours are changed)" : "")).c_str());
+        return;
+    }
+    if (a->kind == 6) {                                  // save the form into the selected button
+        if (!g_disks) return;
+        if (g_disks->sel < 0 || !path_slot_used(g_disks->sel)) {
+            gtk_label_set_text(GTK_LABEL(g_disks->status), "Choose a button with Edit first.");
+            return;
+        }
+        std::string label = gtk_editable_get_text(GTK_EDITABLE(g_disks->e_label));
+        std::string path = gtk_editable_get_text(GTK_EDITABLE(g_disks->e_path));
+        bcfg::Override &o = cfg.get(bcfg::kPathBank, g_disks->sel);
+        if (!label.empty()) { o.side[0].has_label = true; o.side[0].label = label.substr(0, 10); }
+        if (!path.empty()) {
+            o.side[0].has_func = true;
+            o.side[0].func = bcfg::Func{"goto", path};
+            o.side[1].has_func = true;
+            o.side[1].func = bcfg::Func{"goto_other", path};
+        }
+        std::string fg = disk_colour(g_disks->cb_fg, g_disks->bt_fg), bg = disk_colour(g_disks->cb_bg, g_disks->bt_bg);
+        o.side[0].has_fg = !fg.empty(); o.side[0].fg = fg;
+        o.side[0].has_bg = !bg.empty(); o.side[0].bg = bg;
+        disks_commit("Saved.");
+        return;
+    }
+
+    if (a->kind == 0 || a->kind == 4) {
+        std::string shown = a->kind == 0 ? a->label : "";
+        if (a->kind == 4) {                              // typed in by hand
+            if (!g_disks) return;
+            a->path = gtk_editable_get_text(GTK_EDITABLE(g_disks->e_path));
+            a->label = gtk_editable_get_text(GTK_EDITABLE(g_disks->e_label));
+            if (a->path.empty()) { gtk_label_set_text(GTK_LABEL(g_disks->status), "Enter a directory."); return; }
+            shown = a->label;
+        }
+        if (shown.empty()) {
+            gchar *base = g_path_get_basename(a->path.c_str());
+            shown = (a->path == "/" || !*base) ? "/" : base;
+            g_free(base);
+        }
+        if (shown.size() > 10) shown = shown.substr(0, 10);
+
+        bcfg::Override o;
+        o.side[0].has_label = true;
+        o.side[0].label = shown;
+        o.side[0].has_func = true;
+        o.side[0].func = bcfg::Func{"goto", a->path};
+        o.side[1].has_func = true;
+        o.side[1].func = bcfg::Func{"goto_other", a->path};
+        if (a->kind == 4 && g_disks) {
+            std::string fg = disk_colour(g_disks->cb_fg, g_disks->bt_fg), bg = disk_colour(g_disks->cb_bg, g_disks->bt_bg);
+            if (!fg.empty()) { o.side[0].has_fg = true; o.side[0].fg = fg; }
+            if (!bg.empty()) { o.side[0].has_bg = true; o.side[0].bg = bg; }
+        }
+        int slot = path_rows();                          // after the last used place
+        if (!used.empty()) slot = std::max(slot, used.back() + 1);
+        cfg.slots[{bcfg::kPathBank, slot}] = o;
+        used.push_back(slot);
+        rewrite_path_column(used);
+        disks_commit("Added: " + shown);
+        return;
+    }
+
+    auto it = std::find(used.begin(), used.end(), a->slot);
+    if (it == used.end()) return;
+    if (a->kind == 1) {
+        used.erase(it);
+        rewrite_path_column(used);
+        disks_commit("Removed.");
+    } else {
+        auto other = a->kind == 2 ? (it == used.begin() ? it : it - 1) : (it + 1 == used.end() ? it : it + 1);
+        std::iter_swap(it, other);
+        rewrite_path_column(used);
+        disks_commit("Moved.");
+    }
+}
+
+void disk_act_free(gpointer p, GClosure *) { delete static_cast<DiskAct *>(p); }
+
+GtkWidget *disk_button(const char *text, DiskAct act) {
+    GtkWidget *b = gtk_button_new_with_label(text);
+    g_signal_connect_data(b, "clicked", G_CALLBACK(disk_act), new DiskAct(std::move(act)), disk_act_free, GConnectFlags(0));
+    return b;
+}
+
+GtkWidget *disk_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom})
+        set(row, 4);
+    gtk_widget_set_margin_start(row, 6);
+    gtk_widget_set_margin_end(row, 6);
+    return row;
+}
+
+void clear_list(GtkWidget *list) {
+    while (GtkWidget *c = gtk_widget_get_first_child(list)) gtk_list_box_remove(GTK_LIST_BOX(list), c);
+}
+
+void refresh_disks() {
+    if (!g_disks) return;
+    clear_list(g_disks->mounted);
+    clear_list(g_disks->column);
+
+    std::set<std::string> have;
+    std::vector<int> used = used_path_slots();
+    for (size_t i = 0; i < used.size(); ++i) {
+        ButtonSpec e = effective_spec(bcfg::kPathBank, used[i]);
+        std::string target = e.left_title.empty() ? e.tooltip : e.left_title;
+        const bcfg::Override *o = g_state.buttons.find(bcfg::kPathBank, used[i]);
+        if (o && o->side[0].has_func && o->side[0].func.id == "goto") have.insert(o->side[0].func.arg);
+
+        GtkWidget *row = disk_row();
+        GtkWidget *lbl = gtk_label_new((e.label + "   —   " + target).c_str());
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(lbl, TRUE);
+        gtk_box_append(GTK_BOX(row), lbl);
+        GtkWidget *up = disk_button("▲", {2, used[i], "", ""});
+        GtkWidget *down = disk_button("▼", {3, used[i], "", ""});
+        gtk_widget_set_sensitive(up, i > 0);
+        gtk_widget_set_sensitive(down, i + 1 < used.size());
+        gtk_box_append(GTK_BOX(row), disk_button("Edit", {5, used[i], "", ""}));
+        gtk_box_append(GTK_BOX(row), up);
+        gtk_box_append(GTK_BOX(row), down);
+        gtk_box_append(GTK_BOX(row), disk_button("Remove", {1, used[i], "", ""}));
+        gtk_list_box_append(GTK_LIST_BOX(g_disks->column), row);
+    }
+    g_disks->syncing = true;                             // ticked = the path column has a button for it
+    for (GtkWidget *cb : g_disks->sysdirs) {
+        const char *dir = static_cast<const char *>(g_object_get_data(G_OBJECT(cb), "dir"));
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(cb), dir && have.count(dir) > 0);
+    }
+    g_disks->syncing = false;
+
+    GVolumeMonitor *vm = g_volume_monitor_get();
+    GList *mounts = g_volume_monitor_get_mounts(vm);
+    for (GList *l = mounts; l; l = l->next) {
+        GMount *mnt = G_MOUNT(l->data);
+        GFile *root = g_mount_get_root(mnt);
+        char *path = g_file_get_path(root);
+        char *name = g_mount_get_name(mnt);
+        if (path) {
+            GtkWidget *row = disk_row();
+            GtkWidget *lbl = gtk_label_new((std::string(name ? name : "?") + "   —   " + path).c_str());
+            gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+            gtk_widget_set_hexpand(lbl, TRUE);
+            gtk_box_append(GTK_BOX(row), lbl);
+            gtk_list_box_append(GTK_LIST_BOX(g_disks->mounted), row);
+        }
+        g_free(path);
+        g_free(name);
+        g_object_unref(root);
+    }
+    g_list_free_full(mounts, g_object_unref);
+    g_object_unref(vm);
+}
+
+GtkWidget *scrolled_list(GtkWidget **list_out) {
+    GtkWidget *list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), list);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL);   // mouse wheel, no bar
+    gtk_widget_set_vexpand(sw, TRUE);
+    GtkWidget *frame = gtk_frame_new(nullptr);
+    gtk_frame_set_child(GTK_FRAME(frame), sw);
+    gtk_widget_set_vexpand(frame, TRUE);
+    *list_out = list;
+    return frame;
+}
+
+// A colour of the automatic look of some path buttons (mounted media, system directories): `field` in buttons.conf.
+GtkWidget *look_colour_button(std::string *field, const char *def) {
+    GtkWidget *b = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    GdkRGBA c;
+    if (field->empty() || !gdk_rgba_parse(&c, field->c_str())) gdk_rgba_parse(&c, def);
+    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(b), &c);
+    g_signal_connect(b, "notify::rgba", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer f) {
+        const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(o));
+        char *text = gdk_rgba_to_string(rgba);
+        *static_cast<std::string *>(f) = text;
+        g_free(text);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }), field);
+    return b;
+}
+
+GtkWidget *media_colour_button(bool foreground) {
+    return foreground ? look_colour_button(&g_state.buttons.media_fg, "#ffffff")
+                      : look_colour_button(&g_state.buttons.media_bg, "#1a7f5a");
+}
+
+GtkWidget *disks_column(const char *title, GtkWidget **list_out) {
+    GtkWidget *col = settingsui::card(title, scrolled_list(list_out));
+    gtk_widget_set_hexpand(col, TRUE);
+    return col;
+}
+
+// A system directory ticked / unticked: adds a button "/boot" to the path column, or removes its button.
+void sysdir_toggled(GtkCheckButton *cb, gpointer) {
+    if (!g_disks || g_disks->syncing) return;
+    std::string dir = static_cast<const char *>(g_object_get_data(G_OBJECT(cb), "dir"));
+    if (gtk_check_button_get_active(cb)) {
+        std::string label = dir == "/" ? "/" : dir.substr(1);      // "/boot" -> "BOOT"
+        for (char &ch : label) ch = static_cast<char>(g_ascii_toupper(ch));
+        DiskAct act{0, -1, label, dir};
+        disk_act(nullptr, &act);
+        return;
+    }
+    for (int s : used_path_slots()) {
+        const bcfg::Override *o = g_state.buttons.find(bcfg::kPathBank, s);
+        if (o && o->side[0].has_func && o->side[0].func.id == "goto" && o->side[0].func.arg == dir) {
+            DiskAct act{1, s, "", ""};
+            disk_act(nullptr, &act);
+            return;
+        }
+    }
+}
+
+GtkWidget *build_disks_page() {
+    GtkWidget *box = page_box();
+    delete g_disks;
+    g_disks = new DisksUi;
+
+    GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_set_homogeneous(GTK_BOX(cols), TRUE);
+    gtk_widget_set_vexpand(cols, TRUE);
+
+    // left: mounted media (first in the path column, own colours)
+    GtkWidget *left = disks_column("Mounted media (shown at the top of the path column)", &g_disks->mounted);
+    GtkWidget *colours = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(colours), gtk_label_new("Text"));
+    gtk_box_append(GTK_BOX(colours), media_colour_button(true));
+    gtk_box_append(GTK_BOX(colours), gtk_label_new("Background"));
+    gtk_box_append(GTK_BOX(colours), media_colour_button(false));
+    gtk_box_append(GTK_BOX(left), colours);
+    gtk_box_append(GTK_BOX(cols), left);
+
+    // right: the path buttons
+    GtkWidget *right = disks_column("Path column", &g_disks->column);
+    g_disks->editing = gtk_label_new("Add a path below, or press Edit on a button to change it.");
+    gtk_label_set_xalign(GTK_LABEL(g_disks->editing), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(g_disks->editing), TRUE);
+    settingsui::note(g_disks->editing);
+    gtk_box_append(GTK_BOX(right), g_disks->editing);
+
+    GtkWidget *own = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    g_disks->e_label = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_disks->e_label), "Label");
+    gtk_entry_set_max_length(GTK_ENTRY(g_disks->e_label), 10);
+    gtk_widget_set_size_request(g_disks->e_label, 90, -1);
+    g_disks->e_path = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_disks->e_path), "Directory, e.g. ~/Music");
+    gtk_widget_set_hexpand(g_disks->e_path, TRUE);
+    gtk_box_append(GTK_BOX(own), g_disks->e_label);
+    gtk_box_append(GTK_BOX(own), g_disks->e_path);
+    gtk_box_append(GTK_BOX(right), own);
+
+    GtkWidget *cl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    g_disks->cb_fg = gtk_check_button_new_with_label("Text colour");
+    g_disks->bt_fg = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    g_disks->cb_bg = gtk_check_button_new_with_label("Background");
+    g_disks->bt_bg = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    for (GtkWidget *w : {g_disks->cb_fg, g_disks->bt_fg, g_disks->cb_bg, g_disks->bt_bg}) gtk_box_append(GTK_BOX(cl), w);
+    gtk_box_append(GTK_BOX(right), cl);
+
+    GtkWidget *acts = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_halign(acts, GTK_ALIGN_END);
+    gtk_box_append(GTK_BOX(acts), disk_button("Save changes", {6, -1, "", ""}));
+    gtk_box_append(GTK_BOX(acts), disk_button("Add as new", {4, -1, "", ""}));
+    gtk_box_append(GTK_BOX(right), acts);
+    gtk_box_append(GTK_BOX(cols), right);
+    gtk_box_append(GTK_BOX(box), cols);
+
+    {   // system directories: tick the ones that should have a button in the path column
+        GtkWidget *flow = gtk_flow_box_new();
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(flow), GTK_SELECTION_NONE);
+        gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(flow), TRUE);
+        gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(flow), 16);
+        const char *const *dirs = kSysdirs;
+        for (int i = 0; dirs[i]; ++i) {
+            GtkWidget *cb = gtk_check_button_new_with_label(dirs[i]);
+            g_object_set_data(G_OBJECT(cb), "dir", const_cast<char *>(dirs[i]));
+            g_signal_connect(cb, "toggled", G_CALLBACK(sysdir_toggled), nullptr);
+            gtk_widget_set_sensitive(cb, g_file_test(dirs[i], G_FILE_TEST_IS_DIR));
+            g_disks->sysdirs.push_back(cb);
+            gtk_flow_box_append(GTK_FLOW_BOX(flow), cb);
+        }
+        GtkWidget *card = settingsui::card("System directories (ticked = a button in the path column)", flow);
+        GtkWidget *colours = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(colours), gtk_label_new("Text"));
+        gtk_box_append(GTK_BOX(colours), look_colour_button(&g_state.buttons.sysdir_fg, kSysdirFg));
+        gtk_box_append(GTK_BOX(colours), gtk_label_new("Background"));
+        gtk_box_append(GTK_BOX(colours), look_colour_button(&g_state.buttons.sysdir_bg, kSysdirBg));
+        gtk_box_append(GTK_BOX(card), colours);
+        gtk_box_append(GTK_BOX(box), card);
+    }
+
+    g_disks->status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_disks->status), 0.0f);
+    gtk_box_append(GTK_BOX(box), g_disks->status);
+
+    g_signal_connect(box, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
+        delete g_disks;
+        g_disks = nullptr;
+    }), nullptr);
+    refresh_disks();
+    return box;
+}
+
+GtkWidget *build_about_page() {
+    GtkWidget *page = page_box();
+    gtk_box_set_spacing(GTK_BOX(page), 12);
+    GtkWidget *box = settingsui::card("OpusFM");
+    gtk_box_append(GTK_BOX(page), box);
+    auto line = [&](const std::string &text, const char *css) {
+        GtkWidget *l = gtk_label_new(text.c_str());
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+        if (css) gtk_widget_add_css_class(l, css);
+        gtk_box_append(GTK_BOX(box), l);
+    };
+    line(std::string("Version ") + OPUSFM_VERSION, nullptr);
+    line("Modern GTK dual-panel file manager inspired by Directory Opus.", nullptr);
+    line("Author: Klika Miroslav", nullptr);
+    line("Copyright (C) 2026 Klika Designs", nullptr);
+    box = settingsui::card("License");
+    gtk_box_append(GTK_BOX(page), box);
+    line("License: GNU General Public License, version 2 or (at your option) any later version (GPL-2.0-or-later).", nullptr);
+    {
+        // one sentence; the address in it is a clickable link (opens in the web browser)
+        GtkWidget *l = gtk_label_new(nullptr);
+        gtk_label_set_markup(GTK_LABEL(l),
+            "This program comes with ABSOLUTELY NO WARRANTY. It is free software, and you may redistribute it "
+            "under the terms of the GNU GPL. See "
+            "<a href=\"https://www.gnu.org/licenses/old-licenses/gpl-2.0.html\">"
+            "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html</a>");
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_box_append(GTK_BOX(box), l);
+    }
+    // ---- libraries (the versions that run now; the optional ones: the version OpusFM was built with)
+    auto table = [](GtkWidget *card) {
+        GtkWidget *g = gtk_grid_new();
+        gtk_grid_set_column_spacing(GTK_GRID(g), 16);
+        gtk_grid_set_row_spacing(GTK_GRID(g), 4);
+        gtk_box_append(GTK_BOX(card), g);
+        return g;
+    };
+    auto put = [](GtkWidget *grid, int r, const std::string &name, const std::string &value, const std::string &what) {
+        GtkWidget *n = gtk_label_new(name.c_str());
+        gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
+        gtk_widget_set_valign(n, GTK_ALIGN_BASELINE_FILL);   // the name and the (monospace) version on one baseline
+        gtk_grid_attach(GTK_GRID(grid), n, 0, r, 1, 1);
+        GtkWidget *v = gtk_label_new(value.c_str());
+        gtk_label_set_xalign(GTK_LABEL(v), 0.0f);
+        gtk_widget_set_valign(v, GTK_ALIGN_BASELINE_FILL);
+        gtk_label_set_selectable(GTK_LABEL(v), TRUE);
+        gtk_widget_add_css_class(v, "monospace");
+        gtk_grid_attach(GTK_GRID(grid), v, 1, r, 1, 1);
+        (void)what;                                       // what each one is for: in the README, not here
+        return v;
+    };
+    box = settingsui::card("Libraries");
+    gtk_box_append(GTK_BOX(page), box);
+    {
+        GtkWidget *g = table(box);
+        int r = 0;
+        auto v3 = [](unsigned a, unsigned b, unsigned c) { return std::to_string(a) + "." + std::to_string(b) + "." + std::to_string(c); };
+        put(g, r++, "GTK", v3(gtk_get_major_version(), gtk_get_minor_version(), gtk_get_micro_version()), "windows, lists, buttons");
+        put(g, r++, "GLib / GIO", v3(glib_major_version, glib_minor_version, glib_micro_version), "files, network (gvfs), D-Bus");
+        put(g, r++, "Pango", pango_version_string(), "text");
+        put(g, r++, "Cairo", cairo_version_string(), "drawing");
+        put(g, r++, "gdk-pixbuf", gdk_pixbuf_version, "pictures, covers");
+#ifdef OPUSFM_LIBMPV_VERSION
+        put(g, r++, "libmpv", OPUSFM_LIBMPV_VERSION, "built-in player");
+#else
+        put(g, r++, "libmpv", "not built in", "built-in player (the external mpv is used)");
+#endif
+#ifdef OPUSFM_SOURCEVIEW_VERSION
+        put(g, r++, "GtkSourceView", OPUSFM_SOURCEVIEW_VERSION, "syntax colours in the editor");
+#else
+        put(g, r++, "GtkSourceView", "not built in", "syntax colours in the editor");
+#endif
+#ifdef OPUSFM_LIBSECRET_VERSION
+        put(g, r++, "libsecret", OPUSFM_LIBSECRET_VERSION, "passwords in the keyring");
+#else
+        put(g, r++, "libsecret", "not built in", "passwords in the keyring");
+#endif
+#ifdef OPUSFM_TOXCORE_VERSION
+        put(g, r++, "toxcore", OPUSFM_TOXCORE_VERSION, "Tox chat: messages, files, calls");
+        put(g, r++, "PipeWire", OPUSFM_PIPEWIRE_VERSION, "Tox chat: sound of the calls");
+        put(g, r++, "qrencode", OPUSFM_QRENCODE_VERSION, "Tox chat: the QR code of the own Tox ID");
+#else
+        put(g, r++, "toxcore, PipeWire, qrencode", "not built in", "Tox chat");
+#endif
+#ifdef OPUSFM_LIBSOUP_VERSION
+        put(g, r++, "libsoup", OPUSFM_LIBSOUP_VERSION, "Torrents tab: the RPC of Transmission (HTTP)");
+        put(g, r++, "json-glib", OPUSFM_JSONGLIB_VERSION, "Torrents tab: the answers of Transmission (JSON)");
+#else
+        put(g, r++, "libsoup, json-glib", "not built in", "Torrents tab (Transmission)");
+#endif
+    }
+
+    // ---- programs: found in PATH and their versions (asked in the background, the page opens at once)
+    box = settingsui::card("External programs");
+    gtk_box_append(GTK_BOX(page), box);
+    {
+        GtkWidget *g = table(box);
+        struct Prog { const char *name; std::vector<const char *> args; const char *what; };
+        const std::vector<Prog> progs = {
+            {"mpv", {"mpv", "--version"}, "player (outside OpusFM)"},
+            {"yt-dlp", {"yt-dlp", "--version"}, "YouTube"},
+            {"avfsd", {"avfsd", "-V"}, "archives as folders (AVFS)"},
+            {"kitty", {"kitty", "--version"}, "terminal"},
+            {"ssh", {"ssh", "-V"}, "SSH, SFTP"},
+            {"sudo", {"sudo", "--version"}, "OpusFM as root, CIFS"},
+            {"mount.cifs", {"mount.cifs", "-V"}, "SMB with CIFS (kernel)"},
+            {"udisksctl", {"udisksctl", "help"}, "disks and USB sticks"},
+            {"transmission-daemon", {"transmission-daemon", "--version"}, "Torrents tab (or a Transmission app with remote access)"},
+            {"transmission-qt", {"transmission-qt", "--version"}, "Torrents tab (Preferences → Remote)"},
+            {"transmission-gtk", {"transmission-gtk", "--version"}, "Torrents tab (Preferences → Remote)"},
+            {"xdg-open", {"xdg-open", "--version"}, "the system's default programs"},
+            {"qfile", {"qfile", "--version"}, "Version: the Gentoo package of a file"},
+            {"7z", {"7z"}, "buttons: 7Z, ZIP, unpacking"},
+            {"zip", {"zip", "-v"}, "buttons: ZIP"},
+            {"rar", {"rar"}, "buttons: RAR"},
+            {"tar", {"tar", "--version"}, "buttons: TAR"},
+            {"xz", {"xz", "--version"}, "buttons: TAR.XZ"},
+            {"zstd", {"zstd", "--version"}, "buttons: TAR.ZST"},
+            {"lha", {"lha"}, "buttons: LHA"},
+        };
+        int r = 0;
+        for (const Prog &pr : progs) {
+            gchar *where = g_find_program_in_path(pr.name);
+            GtkWidget *v = put(g, r++, pr.name, where ? "…" : "not installed", pr.what);
+            if (!where) { gtk_widget_add_css_class(v, "dim-label"); continue; }
+            g_free(where);
+            // run it with stdin closed, read stdout and stderr, take the first version number (1.2, 9.6p1, 2024.08.06 …)
+            std::vector<const char *> av = pr.args;
+            av.push_back(nullptr);
+            GSubprocess *sp = g_subprocess_newv(av.data(), static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE |
+                                                G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE), nullptr);
+            if (!sp) { gtk_label_set_text(GTK_LABEL(v), "?"); continue; }
+            GWeakRef *weak = g_new0(GWeakRef, 1);                       // the page may be closed before the answer
+            g_weak_ref_init(weak, v);
+            GSubprocess *kill = G_SUBPROCESS(g_object_ref(sp));        // a program that does not end in 3 s is stopped
+            g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 3, [](gpointer p) -> gboolean {
+                g_subprocess_force_exit(G_SUBPROCESS(p));
+                return G_SOURCE_REMOVE;
+            }, kill, g_object_unref);
+            g_subprocess_communicate_utf8_async(sp, "", nullptr, [](GObject *src, GAsyncResult *res, gpointer p) {
+                auto *wr = static_cast<GWeakRef *>(p);
+                char *out = nullptr;
+                g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, nullptr, nullptr);
+                std::string ver = "installed";
+                if (out) {
+                    GRegex *re = g_regex_new("[0-9]+(\\.[0-9]+)+[0-9a-z.+-]*", G_REGEX_DEFAULT, G_REGEX_MATCH_DEFAULT, nullptr);
+                    GMatchInfo *mi = nullptr;
+                    if (re && g_regex_match(re, out, G_REGEX_MATCH_DEFAULT, &mi)) {
+                        gchar *m = g_match_info_fetch(mi, 0);
+                        if (m) ver = m;
+                        g_free(m);
+                    }
+                    if (mi) g_match_info_free(mi);
+                    if (re) g_regex_unref(re);
+                    g_free(out);
+                }
+                if (GtkWidget *lbl = static_cast<GtkWidget *>(g_weak_ref_get(wr))) {
+                    gtk_label_set_text(GTK_LABEL(lbl), ver.c_str());
+                    g_object_unref(lbl);
+                }
+                g_weak_ref_clear(wr);
+                g_free(wr);
+                g_object_unref(src);
+            }, weak);
+        }
+    }
+
+    GtkWidget *sw = gtk_scrolled_window_new();                       // the page is taller than the window now
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), page);
+    return sw;
+}
+
+void show_settings() {
+    if (g_state.settings) { gtk_window_present(GTK_WINDOW(g_state.settings)); return; }
+
+    GtkWidget *w = gtk_window_new();
+    g_state.settings = w;
+    dlgframe::header(GTK_WINDOW(w), "OpusFM settings");
+    gtk_widget_add_css_class(w, "settings-win");
+    gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(g_state.win));
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
+    // Almost as wide as the OpusFM window is now (80 px less) and as tall as it fits: the height of the OpusFM window
+    // (the free part of the screen next to the bar), never more than 95 % of the monitor.
+    int mw = gtk_widget_get_width(GTK_WIDGET(g_state.win)), mh = gtk_widget_get_height(GTK_WIDGET(g_state.win));
+    int sw = mw > 400 ? mw - 80 : 1993, sh = mh > 300 ? mh - 20 : 1151;
+    if (GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(g_state.win))) {
+        if (GdkMonitor *mon = gdk_display_get_monitor_at_surface(gdk_display_get_default(), surf)) {
+            GdkRectangle geo;
+            gdk_monitor_get_geometry(mon, &geo);
+            if (geo.height > 0 && sh < geo.height * 80 / 100) sh = geo.height * 90 / 100;   // a small window: tall anyway
+            if (geo.width > 0 && sw > geo.width * 95 / 100) sw = geo.width * 95 / 100;
+            if (geo.height > 0 && sh > geo.height * 95 / 100) sh = geo.height * 95 / 100;
+        }
+    }
+    gtk_window_set_default_size(GTK_WINDOW(w), sw, sh);
+
+    GtkWidget *stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
+    gtk_widget_set_hexpand(stack, TRUE);
+    gtk_widget_set_vexpand(stack, TRUE);
+    GtkWidget *look_page = nullptr;
+    GtkWidget *player_page = nullptr;
+    gtk_stack_add_titled(GTK_STACK(stack), build_general_pages(&look_page, &player_page), "general", "General");
+    gtk_stack_add_titled(GTK_STACK(stack), look_page, "look", "Look");
+    gtk_stack_add_titled(GTK_STACK(stack), player_page, "player", "Player");
+    gtk_stack_add_titled(GTK_STACK(stack), build_buttons_page(), "buttons", "Buttons");
+    gtk_stack_add_titled(GTK_STACK(stack), build_filetypes_page(), "types", "File types");
+    gtk_stack_add_titled(GTK_STACK(stack), build_disks_page(), "disks", "Disks and media");
+    gtk_stack_add_titled(GTK_STACK(stack), build_services_page(), "services", "Services");
+    gtk_stack_add_titled(GTK_STACK(stack), build_about_page(), "about", "About");
+    g_object_set_data(G_OBJECT(w), "stack", stack);             // tray menu → About opens this page
+
+    // The pages as tabs along the top (General, Buttons, File types, Disks and media, About).
+    static bool tabs_css = false;
+    if (!tabs_css) {
+        tabs_css = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".settings-tabs { padding: 8px 10px 0 10px; border-bottom: 1px solid alpha(currentColor, 0.18); }"
+            ".settings-tabs button { margin: 0 4px 0 0; padding: 6px 18px; border-radius: 6px 6px 0 0; border: 1px solid alpha(currentColor, 0.18);"
+            "  border-bottom-width: 0; background: none; box-shadow: none; min-height: 0; }"
+            ".settings-tabs button:hover { background: alpha(#3584e4, 0.12); }"
+            ".settings-tabs button:checked { background: alpha(#3584e4, 0.28); }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    GtkWidget *tabs = gtk_stack_switcher_new();
+    gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs), GTK_STACK(stack));
+    gtk_widget_remove_css_class(tabs, "linked");                // separate tabs, not one joined button
+    gtk_widget_set_halign(tabs, GTK_ALIGN_START);
+    GtkWidget *tabrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   // the line under the tabs goes across the window
+    gtk_widget_add_css_class(tabrow, "settings-tabs");
+    gtk_box_append(GTK_BOX(tabrow), tabs);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(box), tabrow);
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
+                     gtk_widget_set_margin_start, gtk_widget_set_margin_end})
+        set(content, 10);
+    gtk_box_append(GTK_BOX(content), stack);
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    gtk_widget_set_halign(close, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(close, 8);
+    gtk_widget_set_size_request(close, 88, -1);
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_close), w);
+    gtk_box_append(GTK_BOX(content), close);
+    // Buttons / File types pages carry their own "Apply … Close" row.
+    auto sync_close = +[](GObject *st, GParamSpec *, gpointer cb) {
+        const char *n = gtk_stack_get_visible_child_name(GTK_STACK(st));
+        bool own = n && (!strcmp(n, "buttons") || !strcmp(n, "types"));
+        gtk_widget_set_visible(GTK_WIDGET(cb), !own);
+    };
+    g_signal_connect(stack, "notify::visible-child-name", G_CALLBACK(sync_close), close);
+    sync_close(G_OBJECT(stack), nullptr, close);
+    gtk_widget_set_hexpand(content, TRUE);
+    gtk_box_append(GTK_BOX(box), content);
+    gtk_window_set_child(GTK_WINDOW(w), box);
+
+    GtkEventController *sc = gtk_shortcut_controller_new();
+    gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(sc),
+        gtk_shortcut_new(gtk_shortcut_trigger_parse_string("Escape"),
+                         gtk_callback_action_new([](GtkWidget *win, GVariant *, gpointer) -> gboolean {
+                             gtk_window_close(GTK_WINDOW(win)); return TRUE; }, nullptr, nullptr)));
+    gtk_widget_add_controller(w, sc);
+
+    // The window is the only way to change the "remember" switch and the bottom bar: save with the rest.
+    g_signal_connect(w, "close-request", G_CALLBACK(+[](GtkWindow *, gpointer) -> gboolean {
+        save_state();
+        return FALSE;
+    }), nullptr);
+    g_signal_connect(w, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
+        g_state.settings = nullptr;
+        g_idle_add_once([](gpointer) { if (g_state.lister[0]) refocus(); }, nullptr);
+    }), nullptr);
+    gtk_window_present(GTK_WINDOW(w));
+}
+
+// Tab switches between the two listers. Captured at window
+// level so the column view does not swallow it for focus traversal.
+gboolean on_key(GtkEventControllerKey *, guint keyval, guint, GdkModifierType state, gpointer) {
+    if (keyval != GDK_KEY_Tab && keyval != GDK_KEY_ISO_Left_Tab) return FALSE;
+    if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return FALSE;
+    for (int i = 0; i < 2; ++i) {
+        if (g_state.lister[i]->list_has_focus()) {
+            mark_active(g_state.lister[1 - i].get());
+            g_state.lister[1 - i]->grab_list_focus();
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+GtkCssProvider *g_ui_css = nullptr;
+GtkCssProvider *g_tab_css = nullptr;      // the tabs (see apply_ui_css)
+
+// Colours of the selected rows, the cursor row and the frame of the active panel (Settings → General).
+void apply_ui_css() {
+    if (!g_ui_css) return;
+    const bcfg::Config &c = g_state.buttons;
+    std::string sel = c.ui_selected.empty() ? "rgba(53,132,228,0.35)" : c.ui_selected;
+    std::string act = c.ui_active.empty() ? "#3584e4" : c.ui_active;
+    if (geteuid() == 0) {                            // as root: its own colours (red), so it is clear at a glance
+        sel = c.ui_root_selected.empty() ? "rgba(165,29,45,0.35)" : c.ui_root_selected;
+        act = c.ui_root_active.empty() ? "rgb(165,29,45)" : c.ui_root_active;
+    }
+    std::string seltext = c.ui_selected_text.empty() ? "#f6d32d" : c.ui_selected_text;
+    std::string css =
+        ".pane row:selected label { color: " + seltext + "; }\n"   /* selected rows: one text colour over the file types */
+        ".pane.active { border-color: " + act + "; }\n"
+        ".pane row:selected { background-color: " + sel + "; }\n"
+        /* no "cursor row" colour: only the selected rows are coloured */
+        ".pane row:focus { background-color: transparent; }\n"
+        ".pane row:selected, .pane row:selected:focus { background-color: " + sel + "; }\n"
+        ".pane gridview > child:selected { background-color: " + sel + "; }\n"   /* the grid of thumbnails too */
+        ".pane gridview > child:selected label { color: " + seltext + "; }\n";
+    // Fonts (Settings → General → Fonts; stored in buttons.conf [ui]); empty = the theme's font.
+    if (std::string f = font_css(c.font_list); !f.empty())
+        css += ".pane columnview, .pane columnview label, .pane columnview header label, .pane entry { " + f + " }\n"
+               // the GitHub tab: the font of the lists too (the names stay bold)
+               ".gh-head label, .gh-head entry, .gh-row label, .gh-state, .gh-state label { " + f + " }\n"
+               ".gh-row label.gh-name { font-weight: 700; }\n"
+               ".gh-row label.gh-badge { font-size: smaller; }\n"
+               ".gh-row label.gh-nodesc { font-style: italic; }\n"
+               // the Torrents, Apps and Tox tabs too (the titles stay bold, the round initials keep their size)
+               ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
+               ".tox-head label, .tox-row label:not(.tox-initial), .tox-bubble label, .tox-input, .tox-input text { " + f + " }\n"
+               ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
+    if (std::string f = font_css(c.font_buttons); !f.empty())
+        css += ".button-bar button, .button-bar button label { " + f + " }\n";
+    if (std::string f = font_css(c.font_tabs); !f.empty())
+        css += "notebook > header > tabs > tab label { " + f + " }\n";
+    if (std::string f = font_css(c.font_status); !f.empty())
+        css += ".statusbar, .statusbar label, .pane-status { " + f + " }\n";
+    if (std::string f = font_css(c.font_code); !f.empty())       // the editor (F4), the viewer (F3), the preview
+        css += "textview.opusfm-code, textview.opusfm-code text { " + f + " }\n";
+    {   // tabs (Settings → General → Tabs). Own provider with USER priority: the rules hold against a gtk.css of the
+        // user or the theme (which give the selected tab other margins) and every state gets the same margins.
+        auto num = [](const std::string &s, int def, int lo, int hi) {
+            int v = s.empty() ? def : std::atoi(s.c_str());
+            return std::clamp(v, lo, hi);
+        };
+        int gap = num(c.tab_gap, 4, 0, 16), rad = num(c.tab_radius, 8, 0, 16);
+        const char *pad = c.tab_height == "large" ? "10px 18px" : (c.tab_height == "normal" ? "6px 14px" : "2px 10px");
+        std::string g = std::to_string(gap) + "px", r = std::to_string(rad) + "px";
+        // The selectors carry the classes "opusfm-tabs" (notebook) and "opusfm-tab" (every tab incl. the "+"): they are
+        // more specific than any rule of a theme or of the user's gtk.css, so all states get the same margins.
+        const std::string N = "notebook.opusfm-tabs > header.top > tabs > tab.opusfm-tab";
+        std::string all;
+        for (const char *st : {"", ":checked", ":hover", ":first-child", ":last-child", ":only-child", ":checked:hover",
+                               ":checked:first-child", ":checked:last-child", ":first-child:last-child"})
+            all += std::string(all.empty() ? "" : ", ") + N + st;
+        std::string tcss =
+            "notebook.opusfm-tabs > header.top { padding: " + g + " " + g + " 0 " + g + "; margin: 0; border-bottom: none; border-top: none; }\n"
+            "notebook.opusfm-tabs > header.top > tabs { margin: 0; padding: 0; }\n" +
+            all + " { padding: " + pad + "; min-height: 0; min-width: 0; margin: 0 " + g + " 0 0; border-radius: " + r + " " + r +
+            " 0 0; border: 1px solid alpha(currentColor, 0.18); border-bottom-width: 0; box-shadow: none; outline: none; }\n" +
+            N + ":last-child, " + N + ":only-child { margin-right: 0; }\n" +
+            N + ":hover { background: alpha(#3584e4, 0.12); }\n" +
+            N + ":checked { background: alpha(#3584e4, 0.28); }\n";
+        if (!g_tab_css) {
+            g_tab_css = gtk_css_provider_new();
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(g_tab_css),
+                                                       GTK_STYLE_PROVIDER_PRIORITY_USER);
+        }
+        gtk_css_provider_load_from_string(g_tab_css, tcss.c_str());
+    }
+    gtk_css_provider_load_from_string(g_ui_css, css.c_str());
+    for (auto &l : g_state.lister)
+        if (l) { Lister::tabs_expand_ = c.tab_expand != "0"; l->apply_tabs_expand(); }
+    FilePanel::set_up_mode(up_mode_from(c.up_mode));
+    mpvview::set_hwdec(c.mpv_hwdec);
+    mpvview::set_prefer_docked(c.player_docked == "1");
+    mpvview::set_title_width(c.player_title.empty() ? 40 : std::atoi(c.player_title.c_str()));
+    static bool dock_hook = false;                         // saved when the player is docked / undocked
+    if (!dock_hook) {
+        dock_hook = true;
+        mpvview::on_dock_change([](bool docked) {
+            g_state.buttons.player_docked = docked ? "1" : "0";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
+    }
+    textedit::set_wrap(c.text_wrap == "1");
+    textedit::on_saved([](const std::string &path) {    // a saved file: new size, date and Git letter in its list
+        gchar *dir = g_path_get_dirname(path.c_str());
+        for (int i = 0; i < 2; ++i) {
+            if (!g_state.lister[i]) continue;
+            FilePanel &p = g_state.lister[i]->current();
+            GFile *cur = p.is_chat() ? nullptr : p.current_dir();
+            char *cp = cur ? g_file_get_path(cur) : nullptr;
+            if (cp && std::strcmp(cp, dir) == 0) p.reload();   // only the lister that shows the file
+            g_free(cp);
+        }
+        g_free(dir);
+    });
+    static bool wrap_hook = false;                         // the Wrap check box of the text windows is remembered
+    if (!wrap_hook) {
+        wrap_hook = true;
+        textedit::on_wrap_change([](bool on) {
+            g_state.buttons.text_wrap = on ? "1" : "0";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
+    }
+    for (int side = 0; side < 2; ++side) {
+        bool on[FilePanel::kColumns];
+        columns_of(side, on);
+        FilePanel::set_columns(side, on);
+    }
+    {
+        int order[FilePanel::kColumns];
+        column_order(order);
+        FilePanel::set_order(order);
+    }
+    FilePanel::set_name_noext(c.name_noext == "1");
+    syntaxtheme::set_choice(c.syntax_scheme == "auto" ? "" : c.syntax_scheme);
+    mdview::set_code_font(c.font_code);              // code blocks of Markdown in the same font as the editor
+    winsize::set(winsize::Editor, c.size_editor);
+    winsize::set(winsize::Viewer, c.size_viewer);
+    winsize::set(winsize::Image, c.size_image);
+    winsize::set(winsize::Markdown, c.size_markdown);
+    FilePanel::set_row_thumbs(c.thumbs_rows == "1");
+    FilePanel::set_grid(0, c.grid_left == "1");
+    FilePanel::set_grid(1, c.grid_right == "1");
+    FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
+    FilePanel::set_icons(c.icons_dirs != "0", c.icons_files != "0");
+}
+
+void load_css() {
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(css,
+        ".pane { border: 2px solid transparent; padding: 2px; }"
+        "notebook > header > tabs > tab:hover { background: alpha(#3584e4, 0.12); }"
+        "notebook > header > tabs > tab label { font-size: 110%; font-weight: 600; }"
+        "notebook > header > tabs > tab:checked { background: alpha(#3584e4, 0.28); }"
+        "entry.archive { box-shadow: inset 0 0 0 2px #e5a50a; }"
+        ".up-cell { background: alpha(#3584e4, 0.14); padding: 4px 0; min-width: 0; }"
+        /* the header of the ".." column: no side padding, so a narrow column does not push into Name */
+        ".pane columnview.up-col-on > header > button:first-child { padding-left: 0; padding-right: 0; min-width: 0; }"
+        ".up-cell:hover { background: alpha(#3584e4, 0.5); }"
+        ".up-strip { background: alpha(#3584e4, 0.14); padding: 0; min-width: 0; border-right: 1px solid alpha(currentColor, 0.15); }"
+        ".up-strip:hover { background: alpha(#3584e4, 0.5); }"
+        ".pane columnview row cell.dotdot-cell { background: alpha(#3584e4, 0.10); }"   /* the ".." row */
+        "cell.up-cellbox { padding: 0; border-right: 1px solid alpha(currentColor, 0.15); }"   // the same line as between the other columns
+        ".statusbar { padding: 3px 8px; }"
+        /* column headers (the sort buttons): as high as a row and clearly visible */
+        ".pane columnview > header > button { min-height: 30px; padding: 4px 8px; border-radius: 0; font-weight: 600;"
+        " background: alpha(#3584e4, 0.22); border-bottom: 2px solid alpha(#3584e4, 0.7); }"
+        ".pane columnview > header > button:hover { background: alpha(#3584e4, 0.4); }"
+        ".button-area { padding: 2px 0 4px 0; }"
+        ".player-dock { padding: 3px 8px; background: alpha(#000, 0.25); }"
+        ".player-dock scale trough { background-color: alpha(currentColor, 0.22); min-height: 5px; border-radius: 3px; }"
+        ".player-dock scale highlight { min-height: 5px; border-radius: 3px; }"
+        ".pane-status { padding: 4px 8px; background: alpha(currentColor, 0.07); border-radius: 6px; }"
+        ".statusbar:hover { background: alpha(#3584e4, 0.18); }"
+        ".unsupported { opacity: 0.5; }"
+        /* Settings window: a larger font than the (small) theme default, and evenly tall rows */
+        "window.settings-win { font-size: 12pt; }"
+        "window.settings-win checkbutton { min-height: 34px; }"
+        "window.settings-win dropdown, window.settings-win entry { min-height: 34px; }"
+        "window.settings-win .heading { font-size: 13pt; margin-top: 8px; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    {   // our own symbolic icons (lister icons of the path buttons, Tox …), installed in datadir/opusfm/icons
+        GtkIconTheme *th = gtk_icon_theme_get_for_display(gdk_display_get_default());
+#ifdef OPUSFM_DOCDIR
+        gtk_icon_theme_add_search_path(th, OPUSFM_DOCDIR "/icons");
+#endif
+        gtk_icon_theme_add_search_path(th, "/usr/share/opusfm/icons");
+    }
+    g_ui_css = gtk_css_provider_new();                 // selection / cursor / active frame: see apply_ui_css()
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+        GTK_STYLE_PROVIDER(g_ui_css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
+bool open_with_rule(FilePanel &panel, const std::string &path);
+void open_default_program(const std::string &path);
+
+shellcmd::Env make_env() {
+    using fileops::Kind;
+    shellcmd::Env e;
+    e.active = []() -> FilePanel & { return active_panel(); };
+    e.other  = []() -> FilePanel & { return other_panel(); };
+    e.side   = [](int i) -> FilePanel & { return g_state.lister[i]->current(); };
+    e.file_copy   = [] { op_run(Kind::Copy, active_panel(), other_panel()); };
+    e.file_move   = [] { op_run(Kind::Move, active_panel(), other_panel()); };
+    e.file_delete = [] { op_run(Kind::Delete, active_panel(), other_panel()); };
+    e.file_trash  = [] { op_run(Kind::Trash, active_panel(), other_panel()); };
+    e.make_dir = [] { op_mkdir(active_panel()); };
+    e.copy_as = [] { op_copy_as(active_panel(), other_panel()); };
+    e.move_as = [] { op_copy_as(active_panel(), other_panel(), fileops::Kind::Move); };
+    e.rename   = [] { op_rename(active_panel()); };
+    e.perms = [] { open_perms(); };
+    e.dirsize = [] { open_dirsize(); };
+    e.fit_columns = [] { g_state.lister[g_state.active]->fit_columns(); };
+    e.reset_columns = [] { g_state.lister[g_state.active]->reset_columns(); };
+    e.find  = [] { open_find(); };
+    e.quit = [] { quit_opusfm(); };   // goes through close-request, so the state is saved
+    e.switch_lister = [] {
+        int o = 1 - g_state.active;
+        mark_active(g_state.lister[o].get());
+        g_state.lister[o]->grab_list_focus();
+    };
+    e.new_tab   = [] { g_state.lister[g_state.active]->new_tab(); };
+    e.close_tab = [] { g_state.lister[g_state.active]->close_tab(); };
+    e.next_tab  = [] { g_state.lister[g_state.active]->next_tab(); };
+    e.prev_tab  = [] { g_state.lister[g_state.active]->prev_tab(); };
+    e.command_state = [](const std::string &name, bool started) {
+        auto &r = g_state.running;
+        if (started) r.push_back(name);
+        else if (auto it = std::find(r.begin(), r.end(), name); it != r.end()) r.erase(it);
+        update_status_bar();
+    };
+    e.info = [](const std::string &t, const std::string &d) { fileops::show_message(active_panel().window(), t, d); };
+    e.open_file = [](const std::string &path) {
+        if (!open_with_rule(active_panel(), path)) open_default_program(path);
+    };
+    return e;
+}
+
+void open_default_program(const std::string &path) {
+    GFile *f = g_file_new_for_path(path.c_str());
+    char *uri = g_file_get_uri(f);
+    GError *err = nullptr;
+    if (!g_app_info_launch_default_for_uri(uri, nullptr, &err)) {
+        fileops::show_message(active_panel().window(), "Open", err ? err->message : "Cannot open the file");
+        g_clear_error(&err);
+    }
+    g_free(uri);
+    g_object_unref(f);
+}
+
+// A file type rule with its own command opens the file; false = nothing special, use the default.
+bool open_with_rule(FilePanel &, const std::string &path) {
+    // The first matching rule that has a command of its own. Rules without a command (only colours, such as
+    // "Symbolic links") do not stop the search: a link to a text file opens like the text file itself.
+    const ftypes::Info finfo = ftypes::classify(path);
+    int idx = -1;
+    for (size_t k = 0; k < g_state.rules.size(); ++k)
+        if (!g_state.rules[k].open.empty() && ftypes::matches(g_state.rules[k], finfo)) { idx = static_cast<int>(k); break; }
+    dlog("open_with_rule %s -> rule %d open=\"%s\"", path.c_str(), idx,
+         idx >= 0 ? g_state.rules[idx].open.c_str() : "");
+    if (idx < 0 || g_state.rules[idx].open.empty()) {
+        // No command of its own: pictures go to the built-in viewer, everything else to the system.
+        gchar *ct = g_content_type_guess(path.c_str(), nullptr, 0, nullptr);
+        bool image = ct && g_str_has_prefix(ct, "image/");
+        bool media = ct && (g_str_has_prefix(ct, "video/") || g_str_has_prefix(ct, "audio/"));
+        g_free(ct);
+        if (path.size() > 4 && g_ascii_strcasecmp(path.c_str() + path.size() - 4, ".cue") == 0) media = true;   // CUE sheet of an album image
+        if (mdview::is_markdown(path)) {             // Markdown: the built-in viewer
+            mdview::open(active_panel().window(), path);
+            return true;
+        }
+        if (media && mpvview::embedded()) {          // video and music: the built-in mpv window
+            mpvview::open(active_panel().window(), path);
+            return true;
+        }
+        if (!image) return false;
+        imageview::open(active_panel().window(), path);
+        return true;
+    }
+    const ftypes::Rule &r = g_state.rules[idx];
+    if (r.open == "@play") {                          // built-in mpv window
+        mpvview::open(active_panel().window(), path);
+        return true;
+    }
+    if (r.open == "@markdown") {                      // built-in Markdown viewer
+        mdview::open(active_panel().window(), path);
+        return true;
+    }
+    if (r.open == "@image") {                         // built-in image viewer
+        imageview::open(active_panel().window(), path);
+        return true;
+    }
+    if (r.open == "@view" || r.open == "@edit") {     // built-in viewer / editor
+        textedit::open(active_panel().window(), path, r.open == "@edit");
+        return true;
+    }
+    std::string why;
+    auto act = shellcmd::shell_action_on(make_env(), r.open, g_state.terminal, path, &why);
+    if (!act) {
+        fileops::show_message(active_panel().window(), "Open",
+                              "The file type rule \"" + r.name + "\" cannot be used: " + why);
+        return true;
+    }
+    act();
+    return true;
+}
+
+// ---- button functions the user can pick in the editor ---------------------------
+
+struct Cmd { const char *id, *title, *arg_label; };      // arg_label: nullptr = no argument
+const Cmd kCommands[] = {
+    {"copy",           "Copy: selected files → the other lister (F5)", nullptr},
+    {"copy_back",      "Copy Back: selected files of the OTHER lister → here", nullptr},
+    {"copy_as",        "Copy as... (with a new name)",       nullptr},
+    {"move_as",        "Move as... (with a new name)",       nullptr},
+    {"move",           "Move: selected files → the other lister (F6)", nullptr},
+    {"move_back",      "Move Back: selected files of the OTHER lister → here", nullptr},
+    {"delete",         "Delete",                            nullptr},
+    {"trash",          "Move to trash",                     nullptr},
+    {"empty_trash",    "Empty the trash (asks first; deletes for good)", nullptr},
+    {"mkdir",          "Make directory",                    nullptr},
+    {"new_file",       "New file (asks for the name; an empty file in the active lister)", nullptr},
+    {"new_file_edit",  "New file and open it in the editor (F4)", nullptr},
+    {"rename",         "Rename",                            nullptr},
+    {"symlink",        "Make symbolic link (active → other)", nullptr},
+    {"version",        "Version of the selected files (package, $VER:, library, --version)", nullptr},
+    {"comment",        "Edit the comment of the selected files (like an Amiga file note)", nullptr},
+    {"checksum",       "Checksums of the selected files (MD5, SHA-1, SHA-256, SHA-512; compare with a given sum)", nullptr},
+    {"compare",        "Compare the folders of both listers (the subfolders too): selects what is only on one side or newer", nullptr},
+    {"diff",           "Differences of two text files (two selected, or the same name in the other lister)", nullptr},
+    {"view_grid",      "The active lister: list / grid of thumbnails (switches)", nullptr},
+    {"tox",            "Tox chat: the contacts in a new tab (Copy into a chat tab sends files, calls)", nullptr},
+    {"apps",           "Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor)", nullptr},
+    {"torrents",       "Torrents of Transmission in a new tab (F5 of .torrent files into it adds them; Settings → Services)", nullptr},
+    {"github",         "Your GitHub repositories in a new tab (Enter clones one into the other lister; Settings → Services)", nullptr},
+    {"git_pull",       "Git: pull (the repository of the active lister)", nullptr},
+    {"git_push",       "Git: push (the repository of the active lister)", nullptr},
+    {"git_commit",     "Git: commit the selected files (none selected = all changes), asks for the message", nullptr},
+    {"git_log",        "Git: history of the repository in a window", nullptr},
+    {"git_diff",       "Git: changes of the selected files (or of the folder) against the last commit", nullptr},
+    {"git_publish",    "Git: put the folder of the active lister on GitHub (init, first commit, new repository, push)", nullptr},
+    {"up",             "Parent directory (active)",         nullptr},
+    {"up_other",       "Parent directory (other)",          nullptr},
+    {"hidden",         "Hidden files on/off (active)",      nullptr},
+    {"hidden_other",   "Hidden files on/off (other)",       nullptr},
+    {"reload",         "Reload (active)",                   nullptr},
+    {"reload_other",   "Reload (other)",                    nullptr},
+    {"mirror",         "Mirror: the other lister opens this folder", nullptr},
+    {"mirror_back",    "Mirror Back: this lister opens the folder of the OTHER", nullptr},
+    {"swap",           "Swap the directories of both panels", nullptr},
+    {"lister_copy",    "Copy Lister: the other lister gets all my tabs", nullptr},
+    {"lister_copy_back", "Copy Lister Back: I get all tabs of the OTHER lister", nullptr},
+    {"select_all",     "Select all (active)",               nullptr},
+    {"select_none",    "Select none (active)",              nullptr},
+    {"select_invert",  "Invert selection (active)",         nullptr},
+    {"select_all_other",    "Select all (other)",           nullptr},
+    {"select_none_other",   "Select none (other)",          nullptr},
+    {"select_invert_other", "Invert selection (other)",     nullptr},
+    {"goto",           "Go to directory (active)",          "Directory, e.g. ~/Documents"},
+    {"goto_other",     "Go to directory (other)",           "Directory, e.g. ~/Documents"},
+    {"shell",          "Run a command",                     "Command, e.g. xdg-open {F}  (progress: cmd = with a progress window)"},
+    {"script",         "Run an sh script",                  "Script and parameters, e.g. ~/bin/pack.sh {A}"},
+    {"enter_path",     "Edit the path",                     nullptr},
+    {"tab_new",        "New tab",                           nullptr},
+    {"columns_fit",    "Columns: fit to the longest text",  nullptr},
+    {"columns_reset",  "Columns: default widths",           nullptr},
+    {"tab_close",      "Close tab",                         nullptr},
+    {"tab_next",       "Next tab",                          nullptr},
+    {"tab_prev",       "Previous tab",                      nullptr},
+    {"switch_lister",  "Switch to the other lister",        nullptr},
+    {"bank_next",      "Next button bank",                  nullptr},
+    {"bank_prev",      "Previous button bank",              nullptr},
+    {"view",           "View file(s) in the built-in viewer", nullptr},
+    {"markdown",       "Markdown viewer (formatted)",       nullptr},
+    {"documentation",  "Documentation (what OpusFM can do)", nullptr},
+    {"edit",           "Edit file(s) in the built-in editor", nullptr},
+    {"image",          "View picture in the built-in image viewer", nullptr},
+    {"play",           "Play in the built-in mpv window",   nullptr},
+    {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
+    {"settings",       "Settings window",                   nullptr},
+    {"terminal",       "Terminal in the current folder",    nullptr},
+    {"cmdline",        "Command line (run a command in the current folder)", nullptr},
+    {"ssh",            "SSH session in a terminal window",  nullptr},
+    {"connect",        "Connections: saved servers and connecting (SFTP, FTP, SMB, WebDAV ...)", nullptr},
+    {"connections",    "Saved servers (name, host, port, user, folder)", nullptr},
+    {"preview",        "Preview window on / off",           nullptr},
+    {"batch_rename",   "Batch rename the selected files",   nullptr},
+    {"perms",          "Permissions and owner (chmod, chown)", nullptr},
+    {"dirsize",        "Folder sizes (selected entries or the whole folder)", nullptr},
+    {"find",           "Find files (name, text inside)",    nullptr},
+    {"youtube",        "YouTube: search, play, download",   nullptr},
+    {"as_root",        "Open OpusFM as root (sudo)",      nullptr},
+    {"quit",           "Quit",                              nullptr},
+};
+
+const Cmd *find_cmd(const std::string &id) {
+    for (const auto &c : kCommands)
+        if (id == c.id) return &c;
+    return nullptr;
+}
+
+std::string expand_home(const std::string &p) {
+    if (p == "~") return g_get_home_dir();
+    if (p.rfind("~/", 0) == 0) return std::string(g_get_home_dir()) + p.substr(1);
+    return p;
+}
+
+// Built-in viewer / editor on the selected files (or the cursor file) of the active panel.
+void open_in_textedit(bool edit) {
+    std::vector<GFile *> files = active_panel().selected_files();
+    int n = 0;
+    for (GFile *f : files) {
+        if (n < 8 && g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY) {
+            if (char *p = g_file_get_path(f)) {
+                textedit::open(active_panel().window(), p, edit);
+                g_free(p);
+                ++n;
+            }
+        }
+        g_object_unref(f);
+    }
+}
+
+// Markdown viewer on the first selected file (or the cursor file) of the active panel.
+void open_in_markdown() {
+    std::vector<GFile *> files = active_panel().selected_files();
+    bool done = false;
+    for (GFile *f : files) {
+        if (!done && g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY) {
+            if (char *p = g_file_get_path(f)) {
+                mdview::open(active_panel().window(), p);
+                g_free(p);
+                done = true;
+            }
+        }
+        g_object_unref(f);
+    }
+}
+
+// The documentation (README.md, installed with the program) in the Markdown viewer.
+void open_documentation() {
+    std::vector<std::string> where;
+    if (const char *e = g_getenv("OPUSFM_DOC"); e && *e) where.push_back(e);
+    // a Czech system gets the Czech documentation (README.cs.md), every other language the English one
+    bool czech = false;
+    for (const gchar *const *l = g_get_language_names(); *l; ++l)
+        if (g_str_has_prefix(*l, "cs")) { czech = true; break; }
+        else if (std::strcmp(*l, "C") != 0 && std::strcmp(*l, "POSIX") != 0) break;
+    std::vector<std::string> names;
+    if (czech) names.push_back("README.cs.md");
+    names.push_back("README.md");
+    for (const std::string &n : names) {
+#ifdef OPUSFM_DOCDIR
+        where.push_back(std::string(OPUSFM_DOCDIR) + "/" + n);
+#endif
+        where.push_back("/usr/share/opusfm/" + n);
+        where.push_back("/usr/local/share/opusfm/" + n);
+    }
+    for (const std::string &w : where)
+        if (g_file_test(w.c_str(), G_FILE_TEST_IS_REGULAR)) {
+            mdview::open(active_panel().window(), w);
+            return;
+        }
+    fileops::show_message(active_panel().window(), "Documentation",
+                          "The documentation file (README.md) was not found. It is installed to " 
+#ifdef OPUSFM_DOCDIR
+                          OPUSFM_DOCDIR
+#else
+                          "/usr/share/opusfm"
+#endif
+                          " together with the program.");
+}
+
+// Built-in mpv window on the first selected file (or the cursor file) of the active panel.
+void open_in_mpv() {
+    std::vector<GFile *> files = active_panel().selected_files();
+    bool done = false;
+    for (GFile *f : files) {
+        if (!done && g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY) {
+            if (char *p = g_file_get_path(f)) {
+                mpvview::open(active_panel().window(), p);
+                g_free(p);
+                done = true;
+            }
+        }
+        g_object_unref(f);
+    }
+}
+
+// Built-in image viewer on the first selected file (or the cursor file) of the active panel.
+void open_in_imageview() {
+    std::vector<GFile *> files = active_panel().selected_files();
+    bool done = false;
+    for (GFile *f : files) {
+        if (!done && g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY) {
+            if (char *p = g_file_get_path(f)) {
+                imageview::open(active_panel().window(), p);
+                g_free(p);
+                done = true;
+            }
+        }
+        g_object_unref(f);
+    }
+}
+
+// ---- terminal, command line, ssh, servers (SFTP / FTP ...), preview, batch rename ----
+
+std::string active_dir_path() {
+    GFile *d = active_panel().current_dir();
+    char *p = d ? g_file_get_path(d) : nullptr;
+    std::string s = p ? p : g_get_home_dir();
+    g_free(p);
+    return s;
+}
+
+// A terminal in the folder of the active panel: your login shell (e.g. zsh).
+void open_terminal() { termwin::open(active_panel().window(), active_dir_path(), {}, "Terminal", false); }
+
+// Asks for a command and runs it in the folder of the active panel; the output stays on the screen.
+void open_cmdline() {
+    std::string dir = active_dir_path();
+    const char *sh = g_getenv("SHELL");
+    std::string shell = sh && *sh ? sh : "/bin/sh";
+    termwin::ask_text(active_panel().window(), "Command line", "Command to run in " + dir + " (" + shell + ")", "",
+                      [dir, shell](const std::string &cmd) {
+                          termwin::open(active_panel().window(), dir, {shell, "-i", "-c", cmd}, cmd, true);
+                      });
+}
+
+void open_ssh() {
+    std::string dir = active_dir_path();
+    termwin::ask_text(active_panel().window(), "SSH", "ssh arguments, e.g.  user@host   or   -p 2222 user@host", "",
+                      [dir](const std::string &args) {
+                          gint argc = 0;
+                          gchar **parsed = nullptr;
+                          if (!g_shell_parse_argv(args.c_str(), &argc, &parsed, nullptr)) return;
+                          std::vector<std::string> argv = {"ssh"};
+                          for (gint i = 0; i < argc; ++i) argv.push_back(parsed[i]);
+                          g_strfreev(parsed);
+                          termwin::open(active_panel().window(), dir, argv, "ssh " + args, true);
+                      });
+}
+
+// Mounts the server through GVfs (password / key questions in a window), then shows it in the active panel.
+// The files are reached through the GVfs FUSE directory, so copying, opening and the viewers all work.
+// A saved password (from the connection manager) answers the first password question; a second one (wrong password)
+// shows the normal dialog.
+struct SavedPw { std::string pw; int asked = 0; };
+
+void connect_to(const std::string &url, const std::string &password = "") {
+    if (url.rfind("file://", 0) == 0) {                  // already a folder (an SMB share mounted with CIFS): just go there
+        GFile *dir = g_file_new_for_path(url.substr(7).c_str());
+        active_panel().set_directory(dir);
+        g_object_unref(dir);
+        refocus();
+        return;
+    }
+    std::string u = url;
+    if (u.rfind("ssh://", 0) == 0) u = "sftp://" + u.substr(6);
+    GFile *f = g_file_new_for_uri(u.c_str());
+    GMountOperation *op = gtk_mount_operation_new(active_panel().window());
+    if (!password.empty()) {
+        g_object_set_data_full(G_OBJECT(op), "opusfm-pw", new SavedPw{password, 0},
+                               +[](gpointer p) { delete static_cast<SavedPw *>(p); });
+        g_signal_connect(op, "ask-password", G_CALLBACK(+[](GMountOperation *o, const char *, const char *def_user,
+                                                           const char *def_domain, GAskPasswordFlags flags, gpointer) {
+            auto *sp = static_cast<SavedPw *>(g_object_get_data(G_OBJECT(o), "opusfm-pw"));
+            if (!sp || sp->asked++ > 0 || !(flags & G_ASK_PASSWORD_NEED_PASSWORD)) return;   // the dialog takes over
+            if (flags & G_ASK_PASSWORD_NEED_USERNAME) g_mount_operation_set_username(o, def_user ? def_user : g_get_user_name());
+            if (flags & G_ASK_PASSWORD_NEED_DOMAIN) g_mount_operation_set_domain(o, def_domain ? def_domain : "");
+            g_mount_operation_set_password(o, sp->pw.c_str());
+            g_mount_operation_reply(o, G_MOUNT_OPERATION_HANDLED);
+            g_signal_stop_emission_by_name(o, "ask-password");
+        }), nullptr);
+    }
+    g_file_mount_enclosing_volume(f, G_MOUNT_MOUNT_NONE, op, nullptr,
+        +[](GObject *src, GAsyncResult *res, gpointer) {
+            GFile *file = G_FILE(src);
+            GError *err = nullptr;
+            bool ok = g_file_mount_enclosing_volume_finish(file, res, &err);
+            if (!ok && err && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED)) ok = true;
+            if (!ok) {
+                fileops::show_message(active_panel().window(), "Connect", err ? err->message : "Cannot connect");
+            } else if (char *path = g_file_get_path(file)) {
+                GFile *dir = g_file_new_for_path(path);
+                active_panel().set_directory(dir);
+                g_object_unref(dir);
+                g_free(path);
+            } else {
+                fileops::show_message(active_panel().window(), "Connect",
+                                      "The server is connected, but its files are not reachable as a folder. "
+                                      "Install gvfs with the fuse USE flag and check that gvfsd-fuse is running.");
+            }
+            if (err) g_error_free(err);
+            g_object_unref(file);
+        }, nullptr);
+    g_object_unref(op);
+}
+
+// Typed into the path field of a panel: a scheme://address.
+bool open_uri_in_panel(FilePanel &panel, const std::string &uri) {
+    if (uri.rfind("file://", 0) == 0) {
+        char *path = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
+        if (!path) return false;
+        GFile *d = g_file_new_for_path(path);
+        panel.set_directory(d);
+        g_object_unref(d);
+        g_free(path);
+        return true;
+    }
+    connect_to(uri);
+    return true;
+}
+
+void toggle_preview() {
+    auto current = []() -> std::string {
+        GFile *f = active_panel().cursor_file();
+        if (!f) return "";
+        char *p = g_file_get_path(f);
+        std::string s = p ? p : "";
+        g_free(p);
+        g_object_unref(f);
+        return s;
+    };
+    if (preview::is_open()) { preview::close(); refocus(); return; }
+    if (g_state.buttons.preview_mode == "window") {          // a window; its size is remembered
+        int w = 0, h = 0;
+        std::sscanf(g_state.buttons.preview_size.c_str(), "%dx%d", &w, &h);
+        preview::toggle(g_state.win ? GTK_WINDOW(g_state.win) : nullptr, current, w, h, [](int nw, int nh) {
+            g_state.buttons.preview_size = std::to_string(nw) + "x" + std::to_string(nh);
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
+        return;
+    }
+    // In place of the other lister (like Quick View): the other side shows the file under the cursor of this one.
+    int other = 1 - g_state.active;
+    if (!g_side_stack[other]) return;
+    g_preview_side = other;
+    preview::open_in(g_side_stack[other], current, [other] {
+        g_preview_side = -1;
+        if (g_side_stack[other]) gtk_stack_set_visible_child_name(GTK_STACK(g_side_stack[other]), "lister");
+    }, FilePanel::status_at_bottom_);                    // the name line where the status line is (Settings → General)
+    refocus();
+}
+
+// Sizes of the folders in the Size column: the selected ones (two or more), otherwise all folders of the panel.
+void open_dirsize() {
+    if (archive_blocks(active_panel(), "measuring sizes")) return;
+    active_panel().measure_dirs();
+}
+
+void open_perms() {
+    if (archive_blocks(active_panel(), "changing permissions")) return;
+    std::vector<std::string> paths;
+    for (GFile *f : active_panel().selected_files()) {
+        char *p = g_file_get_path(f);
+        if (p) paths.push_back(p);
+        g_free(p);
+        g_object_unref(f);
+    }
+    if (paths.empty()) {
+        fileops::show_message(active_panel().window(), "Permissions", "Select one or more entries first.");
+        return;
+    }
+    perms::open(active_panel().window(), paths, [] { active_panel().reload(); });
+}
+
+void open_find() {
+    std::string dir = active_panel().in_archive() ? std::string(g_get_home_dir()) : active_dir_path();
+    findfiles::Actions a;
+    a.reveal = [](const std::string &p) {
+        GFile *f = g_file_new_for_path(p.c_str());
+        active_panel().reveal(f);
+        g_object_unref(f);
+    };
+    auto run = [](fileops::Kind kind) {
+        return [kind](const std::vector<std::string> &paths) {
+            std::vector<GFile *> files;
+            for (const auto &p : paths) files.push_back(g_file_new_for_path(p.c_str()));
+            bool dest = kind == fileops::Kind::Copy || kind == fileops::Kind::Move;
+            if (dest && archive_blocks(other_panel(), "copying files into it")) {
+                for (GFile *f : files) g_object_unref(f);
+                return;
+            }
+            fileops::start(kind, std::move(files), dest ? other_panel().current_dir() : nullptr,
+                           active_panel().window(), [kind] {
+                               if (kind == fileops::Kind::Copy || kind == fileops::Kind::Move) other_panel().reload();
+                               if (kind != fileops::Kind::Copy) touched(&active_panel());
+                           });
+        };
+    };
+    a.copy = run(fileops::Kind::Copy);
+    a.move = run(fileops::Kind::Move);
+    a.trash = run(fileops::Kind::Trash);
+    a.view = [](const std::vector<std::string> &paths) {
+        int n = 0;
+        for (const auto &p : paths)
+            if (n < 8 && !g_file_test(p.c_str(), G_FILE_TEST_IS_DIR)) { textedit::open(active_panel().window(), p, false); ++n; }
+    };
+    findfiles::open(active_panel().window(), dir, std::move(a));
+}
+
+void open_youtube() {
+    ytview::Actions a;
+    a.play = [](const std::string &url) { mpvview::open(active_panel().window(), url); };
+    // Downloads run in the folder of the active lister, with the progress window.
+    auto download = [](bool audio) {
+        return [audio](const std::vector<std::string> &urls) {
+            std::string fmt = g_state.buttons.yt_audio.empty() ? "opus" : g_state.buttons.yt_audio;
+            for (char c : fmt) if (!g_ascii_isalnum(c)) { fmt = "opus"; break; }     // it goes into a shell command
+            std::string cmd = audio ? "progress: yt-dlp -f bestaudio --extract-audio --audio-format " + fmt
+                                    : "progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mkv --remux-video mkv";
+            for (const auto &u : urls) {
+                gchar *q = g_shell_quote(u.c_str());
+                cmd += std::string(" ") + q;
+                g_free(q);
+            }
+            std::string why;
+            auto act = shellcmd::shell_action(make_env(), cmd, g_state.terminal, &why);
+            if (act) act();
+            else fileops::show_message(active_panel().window(), "Download", why);
+        };
+    };
+    a.audio = download(true);
+    a.video = download(false);
+    {
+        std::string fmt = g_state.buttons.yt_audio.empty() ? "opus" : g_state.buttons.yt_audio;
+        for (char c : fmt) if (!g_ascii_isalnum(c)) { fmt = "opus"; break; }
+        for (auto &ch : fmt) ch = static_cast<char>(g_ascii_toupper(ch));
+        a.audio_label = "YT " + fmt + " Audio";
+        a.video_label = "YT MKV Video";
+    }
+    a.side = g_state.buttons.yt_layout == "side";
+    auto parse_size = [](const std::string &s, int &w, int &h) {
+        int ww = 0, hh = 0;
+        if (std::sscanf(s.c_str(), "%dx%d", &ww, &hh) == 2 && ww >= 300 && hh >= 300 && ww <= 8000 && hh <= 8000) { w = ww; h = hh; }
+    };
+    parse_size(g_state.buttons.yt_size_top, a.top_w, a.top_h);
+    parse_size(g_state.buttons.yt_size_side, a.side_w, a.side_h);
+    a.size_changed = [](bool side, int w, int h) {
+        (side ? g_state.buttons.yt_size_side : g_state.buttons.yt_size_top) = std::to_string(w) + "x" + std::to_string(h);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    };
+    a.layout_changed = [](bool side) {
+        g_state.buttons.yt_layout = side ? "side" : "top";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    };
+    ytview::open(active_panel().window(), std::move(a));
+}
+
+void open_batch_rename() {
+    std::vector<GFile *> files = active_panel().selected_files();
+    std::vector<std::string> names;
+    for (GFile *f : files) {
+        char *b = g_file_get_basename(f);
+        if (b) names.push_back(b);
+        g_free(b);
+        g_object_unref(f);
+    }
+    if (names.empty()) return;
+    batchrename::open(active_panel().window(), active_dir_path(), names, [] { active_panel().reload(); });
+}
+
+// Starts a second OpusFM as root (script opusfm-root: sudo with a graphical password window) in the
+// directories of both panels.
+void run_as_root() {
+    auto dir_of = [](int side) -> std::string {
+        GFile *d = g_state.lister[side] ? g_state.lister[side]->current().current_dir() : nullptr;
+        char *p = d ? g_file_get_path(d) : nullptr;
+        std::string s = p ? p : g_get_home_dir();
+        g_free(p);
+        return s;
+    };
+    std::vector<std::string> args = {"opusfm-root", dir_of(0), dir_of(1)};
+    std::vector<char *> av;
+    for (auto &a : args) av.push_back(const_cast<char *>(a.c_str()));
+    av.push_back(nullptr);
+    GError *err = nullptr;
+    if (!g_spawn_async(nullptr, av.data(), nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, &err)) {
+        dlog("as_root: cannot start opusfm-root: %s", err ? err->message : "?");
+        std::fprintf(stderr, "OpusFM: cannot start opusfm-root: %s\n", err ? err->message : "?");
+        if (err) g_error_free(err);
+    }
+}
+
+// Empty the trash: counts what is in trash:///, asks, then deletes every item for good (in a thread).
+void empty_trash() {
+    GtkWindow *parent = active_panel().window();
+    GFile *trash = g_file_new_for_uri("trash:///");
+    int n = 0;
+    if (GFileEnumerator *en = g_file_enumerate_children(trash, G_FILE_ATTRIBUTE_STANDARD_NAME,
+                                                        G_FILE_QUERY_INFO_NONE, nullptr, nullptr)) {
+        while (GFileInfo *fi = g_file_enumerator_next_file(en, nullptr, nullptr)) {
+            ++n;
+            g_object_unref(fi);
+        }
+        g_object_unref(en);
+    }
+    g_object_unref(trash);
+    if (n == 0) {
+        fileops::show_message(parent, "Empty trash", "The trash is empty.");
+        return;
+    }
+    std::string q = "Delete " + std::to_string(n) + (n == 1 ? " item" : " items") +
+                    " in the trash for good? This cannot be undone.";
+    fileops::ask(parent, "Empty trash", q, {"Cancel", "Empty trash"}, 0, 0, [](int answer) {
+        if (answer != 1) return;
+        GTask *task = g_task_new(nullptr, nullptr, nullptr, nullptr);
+        g_task_run_in_thread(task, [](GTask *t, gpointer, gpointer, GCancellable *) {
+            GFile *tr = g_file_new_for_uri("trash:///");
+            if (GFileEnumerator *en = g_file_enumerate_children(tr, G_FILE_ATTRIBUTE_STANDARD_NAME,
+                                                                G_FILE_QUERY_INFO_NONE, nullptr, nullptr)) {
+                while (GFileInfo *fi = g_file_enumerator_next_file(en, nullptr, nullptr)) {
+                    GFile *child = g_file_get_child(tr, g_file_info_get_name(fi));
+                    g_file_delete(child, nullptr, nullptr);       // a top item of trash:// goes with its contents
+                    g_object_unref(child);
+                    g_object_unref(fi);
+                }
+                g_object_unref(en);
+            }
+            g_object_unref(tr);
+            g_task_return_boolean(t, TRUE);
+        });
+        g_object_unref(task);
+    });
+}
+
+// Empty result + *why when the function cannot be used.
+std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
+    using fileops::Kind;
+    const std::string &id = f.id;
+    const std::string arg = f.arg;
+    shellcmd::Env env = make_env();
+
+    if (id == "copy")      return env.file_copy;
+    if (id == "move")      return env.file_move;
+    if (id == "delete")    return env.file_delete;
+    if (id == "trash")     return env.file_trash;
+    if (id == "empty_trash") return [] { empty_trash(); };
+    if (id == "mkdir")     return env.make_dir;
+    if (id == "new_file" || id == "new_file_edit") {
+        bool edit = id == "new_file_edit";
+        return [edit] { op_new_file(active_panel(), edit); };
+    }
+    if (id == "rename")    return env.rename;
+    if (id == "symlink")   return [] { op_symlink(active_panel(), other_panel()); };
+    if (id == "comment")   return [] {                     // user.xdg.comment of the selected files (or the cursor's)
+        // the files are let go when the question is answered or cancelled (the last copy of the pointer goes)
+        std::shared_ptr<std::vector<GFile *>> files(new std::vector<GFile *>(active_panel().selected_files()),
+                                                    [](std::vector<GFile *> *v) { for (GFile *f : *v) g_object_unref(f); delete v; });
+        if (files->empty())
+            if (GFile *f = active_panel().cursor_file()) files->push_back(f);
+        if (files->empty()) { fileops::show_message(active_panel().window(), "Comment", "Select one or more files first."); return; }
+        std::string now;                                       // the first file's comment is the starting text
+        if (GFileInfo *fi = g_file_query_info(files->front(), "xattr::xdg.comment", G_FILE_QUERY_INFO_NONE, nullptr, nullptr)) {
+            if (const char *c = g_file_info_get_attribute_string(fi, "xattr::xdg.comment")) now = c;
+            g_object_unref(fi);
+        }
+        std::string prompt = files->size() == 1 ? "Comment (empty = remove it):"
+                                                : "Comment for " + std::to_string(files->size()) + " files (empty = remove it):";
+        fileops::prompt_text(active_panel().window(), "Comment", prompt.c_str(), now.c_str(), [files](const std::string &text) {
+            std::string why;
+            for (GFile *f : *files) {
+                GError *err = nullptr;
+                bool ok;
+                char *lp = text.empty() ? g_file_get_path(f) : nullptr;
+                if (lp) {                                          // remove: the attribute itself goes away
+                    ok = removexattr(lp, "user.xdg.comment") == 0 || errno == ENODATA;
+                    if (!ok && why.empty()) why = g_strerror(errno);
+                    g_free(lp);
+                } else {
+                    ok = g_file_set_attribute_string(f, "xattr::xdg.comment", text.c_str(), G_FILE_QUERY_INFO_NONE, nullptr, &err);
+                }
+                if (!ok && err && why.empty()) why = err->message;
+                if (err) g_error_free(err);
+            }
+            active_panel().reload();                           // the Comment column shows it (the cursor stays)
+            if (!why.empty())
+                fileops::show_message(active_panel().window(), "Comment", "Not saved: " + why + "\n(The file system may not keep comments, e.g. FAT or NTFS.)");
+        }, true);
+    };
+    if (id == "checksum")  return [] {                     // the selected files, or the one under the cursor
+        std::vector<std::string> paths;
+        for (GFile *f : active_panel().selected_files()) {
+            if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+            g_object_unref(f);
+        }
+        if (paths.empty())
+            if (GFile *f = active_panel().cursor_file()) {
+                if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+                g_object_unref(f);
+            }
+        if (paths.empty()) fileops::show_message(active_panel().window(), "Checksum", "Select one or more files first.");
+        else checksum::open(active_panel().window(), paths);
+    };
+    if (id == "compare")   return [] { compare_dirs(); };
+    if (id == "view_grid") return [] {
+        int side = g_state.active;
+        bool on = !FilePanel::grid_side_[side];
+        FilePanel::set_grid(side, on);
+        (side == 0 ? g_state.buttons.grid_left : g_state.buttons.grid_right) = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        refocus();
+    };
+    if (id == "diff")      return [] {
+        // which two files: two selected in the active lister; else the selected (or cursor) one and, in the other
+        // lister, the one selected there or the file of the same name
+        auto paths = [](FilePanel &p) {
+            std::vector<std::string> v;
+            for (GFile *f : p.selected_files()) {
+                if (char *c = g_file_get_path(f)) { v.push_back(c); g_free(c); }
+                g_object_unref(f);
+            }
+            return v;
+        };
+        FilePanel &A = active_panel();
+        FilePanel &B = other_panel();
+        std::vector<std::string> a = paths(A);
+        if (a.empty())
+            if (GFile *f = A.cursor_file()) {
+                if (char *c = g_file_get_path(f)) { a.push_back(c); g_free(c); }
+                g_object_unref(f);
+            }
+        std::string x, y;
+        if (a.size() >= 2) {
+            x = a[0];
+            y = a[1];
+        } else if (a.size() == 1) {
+            x = a[0];
+            std::vector<std::string> b = paths(B);
+            if (b.size() == 1) {
+                y = b[0];
+            } else if (!B.is_chat() && B.current_dir()) {
+                gchar *bn = g_path_get_basename(x.c_str());
+                if (char *dir = g_file_get_path(B.current_dir())) {
+                    y = std::string(dir) + "/" + bn;
+                    g_free(dir);
+                }
+                g_free(bn);
+            }
+        }
+        if (x.empty() || y.empty() || !g_file_test(x.c_str(), G_FILE_TEST_IS_REGULAR) || !g_file_test(y.c_str(), G_FILE_TEST_IS_REGULAR)) {
+            fileops::show_message(A.window(), "Differences",
+                                  "Select two files in one lister, or one file here and one in the other lister\n"
+                                  "(or a file with the same name there).");
+            return;
+        }
+        diffview::open(A.window(), x, y);
+    };
+    if (id == "apps")      return [] {
+        g_state.lister[g_state.active]->new_tab();
+        active_panel().open_chat(appspane::kPrefix);
+    };
+    if (id == "github")    return [] {
+        if (!githubpane::available()) {
+            fileops::show_message(active_panel().window(), "GitHub",
+                                  "This OpusFM was built without GitHub (USE flag \"github\", meson option -Dgithub=enabled).");
+            return;
+        }
+        g_state.lister[g_state.active]->new_tab();
+        active_panel().open_chat(githubpane::kPrefix);
+    };
+    if (id == "git_publish") return [] { git_publish(); };
+    if (id == "git_pull" || id == "git_push" || id == "git_commit" || id == "git_log" || id == "git_diff") {
+        std::string what = id;
+        return [what] {
+            std::string dir;
+            std::vector<std::string> files;
+            if (!git_target(&dir, &files)) return;
+            GtkWindow *w = active_panel().window();
+            auto again = [] {                            // the listers read their folders again (Git letters too)
+                for (int i = 0; i < 2; ++i)
+                    if (g_state.lister[i]) g_state.lister[i]->current().reload();
+            };
+            if (what == "git_pull") gitops::pull(w, dir, again);
+            else if (what == "git_push") gitops::push(w, dir, again);
+            else if (what == "git_commit") gitops::commit(w, dir, files, again);
+            else if (what == "git_log") gitops::log(w, dir);
+            else gitops::diff(w, dir, files.empty() ? std::vector<std::string>{"."} : files);
+        };
+    }
+    if (id == "torrents")  return [] {
+        if (!torrentpane::available()) {
+            fileops::show_message(active_panel().window(), "Torrents",
+                                  "This OpusFM was built without torrents (USE flag \"torrent\", meson option -Dtorrent=enabled).");
+            return;
+        }
+        g_state.lister[g_state.active]->new_tab();
+        active_panel().open_chat(torrentpane::kPrefix);
+    };
+    if (id == "tox")       return [] {
+        if (!toxpane::available()) {
+            fileops::show_message(active_panel().window(), "Tox chat",
+                                  "This OpusFM was built without Tox (USE flag \"tox\", meson option -Dtox=enabled).");
+            return;
+        }
+        g_state.lister[g_state.active]->new_tab();
+        active_panel().open_chat("");
+    };
+    if (id == "version")   return [] {                     // the selected files, or the one under the cursor
+        std::vector<std::string> paths;
+        for (GFile *f : active_panel().selected_files()) {
+            if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+            g_object_unref(f);
+        }
+        if (paths.empty())
+            if (GFile *f = active_panel().cursor_file()) {
+                if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+                g_object_unref(f);
+            }
+        if (paths.empty()) fileops::show_message(active_panel().window(), "Version", "Select one or more files first.");
+        else version::open(active_panel().window(), paths);
+    };
+    if (id == "quit")      return env.quit;
+    if (id == "as_root")   return run_as_root;
+    if (id == "terminal")  return [] { open_terminal(); };
+    if (id == "cmdline")   return [] { open_cmdline(); };
+    if (id == "ssh")       return [] { open_ssh(); };
+    if (id == "connect")   return [] { connections::open(active_panel().window(), connect_to); };   // the manager window
+    if (id == "connections") return [] { connections::open(active_panel().window(), connect_to); };
+    if (id == "preview")   return [] { toggle_preview(); };
+    if (id == "batch_rename") return [] { open_batch_rename(); };
+    if (id == "perms")     return [] { open_perms(); };
+    if (id == "dirsize")   return [] { open_dirsize(); };
+    if (id == "find")      return [] { open_find(); };
+    if (id == "youtube")   return [] { open_youtube(); };
+    if (id == "settings")  return [] { show_settings(); };
+    if (id == "play_url")  return [] {
+        fileops::prompt_text(active_panel().window(), "Play", "Web address (YouTube, a stream ...):", "",
+                             [](const std::string &url) {
+                                 if (url.rfind("http", 0) == 0) mpvview::open(active_panel().window(), url);
+                                 else fileops::show_message(active_panel().window(), "Play", "Enter an address starting with http:// or https://");
+                             });
+    };
+    if (id == "view")      return [] { open_in_textedit(false); };
+    if (id == "markdown")  return [] { open_in_markdown(); };
+    if (id == "lister_copy")      return [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); };
+    if (id == "lister_copy_back") return [] { g_state.lister[g_state.active]->copy_from(*g_state.lister[1 - g_state.active]); refocus(); };
+    if (id == "documentation") return [] { open_documentation(); };
+    if (id == "edit")      return [] { open_in_textedit(true); };
+    if (id == "image")     return [] { open_in_imageview(); };
+    if (id == "play")      return [] { open_in_mpv(); };
+    if (id == "switch_lister") return env.switch_lister;
+    if (id == "tab_new")   return env.new_tab;
+    if (id == "copy_as")   return env.copy_as;
+    if (id == "move_as")   return env.move_as;
+    if (id == "columns_fit")   return env.fit_columns;
+    if (id == "columns_reset") return env.reset_columns;
+    if (id == "tab_close") return env.close_tab;
+    if (id == "tab_next")  return env.next_tab;
+    if (id == "tab_prev")  return env.prev_tab;
+
+    if (id == "copy_back") return [] { op_run(Kind::Copy, other_panel(), active_panel()); };
+    if (id == "move_back") return [] { op_run(Kind::Move, other_panel(), active_panel()); };
+
+    if (id == "up")           return [] { active_panel().go_up(); };
+    if (id == "up_other")     return [] { other_panel().go_up(); };
+    if (id == "hidden")       return [] { active_panel().toggle_hidden(); };
+    if (id == "hidden_other") return [] { other_panel().toggle_hidden(); };
+    if (id == "reload")       return [] { active_panel().reload(); };
+    if (id == "reload_other") return [] { other_panel().reload(); };
+    if (id == "enter_path")   return [] { active_panel().focus_path_entry(); };
+    if (id == "mirror")       return [] { other_panel().set_directory(active_panel().current_dir()); };
+    if (id == "mirror_back")  return [] { active_panel().set_directory(other_panel().current_dir()); };
+    if (id == "swap")         return swap_directories;
+    if (id == "select_all")          return [] { active_panel().select_all(); };
+    if (id == "select_none")         return [] { active_panel().select_none(); };
+    if (id == "select_invert")       return [] { active_panel().invert_selection(); };
+    if (id == "select_all_other")    return [] { other_panel().select_all(); };
+    if (id == "select_none_other")   return [] { other_panel().select_none(); };
+    if (id == "select_invert_other") return [] { other_panel().invert_selection(); };
+    if (id == "bank_next")    return [] { if (g_state.bar) g_state.bar->next_bank(); };
+    if (id == "bank_prev")    return [] { if (g_state.bar) g_state.bar->prev_bank(); };
+
+    if (id == "goto" || id == "goto_other") {
+        if (arg.empty()) { if (why) *why = "no directory given"; return {}; }
+        bool other = id == "goto_other";
+        return [arg, other] {
+            std::string p = expand_home(arg);
+            goto_path(other ? other_panel() : active_panel(), p.c_str());
+        };
+    }
+    if (id == "shell") {
+        if (arg.empty()) { if (why) *why = "no command given"; return {}; }
+        return shellcmd::shell_action(env, arg, g_state.terminal, why);
+    }
+    if (id == "script") {
+        if (arg.empty()) { if (why) *why = "no script given"; return {}; }
+        std::string cmd = "sh " + (arg.rfind("~/", 0) == 0 ? std::string(g_get_home_dir()) + arg.substr(1) : arg);
+        return shellcmd::shell_action(env, cmd, g_state.terminal, why);
+    }
+    if (why) *why = "unknown function \"" + id + "\"";
+    return {};
+}
+
+// ---- the button bars: imported / built-in set + the user's file (buttons.conf) ----
+
+int bar_banks() { return g_state.buttons.owned ? g_state.buttons.banks : static_cast<int>(g_state.base_banks.size()); }
+int bar_rows() { return g_state.buttons.owned ? g_state.buttons.rows : g_state.bar_rows; }
+int bar_cols() { return g_state.buttons.owned ? g_state.buttons.cols : g_state.bar_cols; }
+int path_rows() { return g_state.buttons.owned ? std::max(g_state.buttons.prows(), 1) : g_state.bar_rows; }
+void rebuild_shortcuts();
+
+const ButtonSpec *base_spec(int bank, int slot) {
+    if (bank == bcfg::kPathBank)
+        return slot >= 0 && slot < static_cast<int>(g_state.base_path.size()) ? &g_state.base_path[slot] : nullptr;
+    if (bank >= 0 && bank < static_cast<int>(g_state.base_banks.size()) &&
+        slot >= 0 && slot < static_cast<int>(g_state.base_banks[bank].size()))
+        return &g_state.base_banks[bank][slot];
+    return nullptr;
+}
+
+// The button as imported / built in (the path column: bank == bcfg::kPathBank), with the user's
+// changes on top. When buttons.conf owns the bar there is no base: everything comes from the file.
+ButtonSpec effective_spec(int bank, int slot) {
+    ButtonSpec s;
+    if (!g_state.buttons.owned)
+        if (const ButtonSpec *b = base_spec(bank, slot)) s = *b;
+
+    const bcfg::Override *o = g_state.buttons.find(bank, slot);
+    if (!o) return s;
+
+    const bcfg::Side &L = o->side[0], &R = o->side[1];
+    if (L.has_label) s.label = L.label;
+    if (L.has_fg) s.fg = L.fg;
+    if (L.has_bg) s.bg = L.bg;
+    if (bank == bcfg::kPathBank && !L.has_fg && !L.has_bg && L.has_func && L.func.id == "goto" && is_sysdir(L.func.arg)) {
+        s.fg = g_state.buttons.sysdir_fg.empty() ? kSysdirFg : g_state.buttons.sysdir_fg;   // one look for /boot, /etc …
+        s.bg = g_state.buttons.sysdir_bg.empty() ? kSysdirBg : g_state.buttons.sysdir_bg;
+    }
+    if (R.has_label) s.right_label = R.label;      // the right-click look; empty = same as the left
+    if (R.has_fg) s.right_fg = R.fg;
+    if (R.has_bg) s.right_bg = R.bg;
+
+    // side 0 = left click, 1 = right click
+    auto apply = [&](int side, const bcfg::Side &sd) {
+        if (!sd.has_func) return;
+        std::function<void()> &fn = side == 0 ? s.on_left : s.on_right;
+        std::string &title = side == 0 ? s.left_title : s.right_title;
+        const bcfg::Func &f = sd.func;
+        if (f.empty()) { fn = nullptr; title.clear(); return; }
+
+        if (f.id == "base") {                      // the function of a built-in button (arg "bank.slot")
+            int bb = 0, bs = 0;
+            if (std::sscanf(f.arg.c_str(), "%d.%d", &bb, &bs) == 2) {
+                const ButtonSpec *src = base_spec(bb, bs);
+                if (src) {
+                    fn = side == 0 ? src->on_left : src->on_right;
+                    title = side == 0 ? src->left_title : src->right_title;
+                    if (side == 0 && src->css_class.size()) s.css_class = src->css_class;
+                    if (title.empty() && side == 0) title = "(built-in function)";
+                    if (title.empty() && side == 1 && fn) title = "(built-in function)";
+                }
+            }
+            return;
+        }
+
+        std::string why;
+        std::function<void()> act = make_action(f, &why);
+        const Cmd *c = find_cmd(f.id);
+        std::string t = c ? c->title : f.id;
+        if (!f.arg.empty()) t += ": " + f.arg;
+        if (!act) {
+            t += "  (not usable: " + why + ")";
+            std::string msg = t;
+            act = [msg] { fileops::show_message(active_panel().window(), "Button", msg); };
+        }
+        fn = act;
+        title = t;
+        if (side == 0) s.css_class.clear();        // a replaced "unsupported" button is usable now
+    };
+    apply(0, L);
+    apply(1, R);
+
+    if (L.has_func || R.has_func) {
+        s.tooltip = s.label;
+        if (!s.left_title.empty())  s.tooltip += "\nLeft click: " + s.left_title;
+        if (!s.right_title.empty()) s.tooltip += "\nRight click: " + s.right_title;
+    }
+    return s;
+}
+
+// The file takes over the whole bar (size, every button, the path column). Functions of
+// built-in buttons cannot be written to a file, so they are kept as "base bank.slot".
+void make_owned() {
+    bcfg::Config &c = g_state.buttons;
+    if (c.owned) return;
+    std::map<std::pair<int, int>, bcfg::Override> out;
+
+    auto take = [&](int bank, int slot, const ButtonSpec *b) {
+        bcfg::Override o;
+        if (auto *old = c.find(bank, slot)) o = *old;
+        if (b) {
+            bcfg::Side &L = o.side[0], &R = o.side[1];
+            if (!L.has_label && !b->label.empty()) { L.has_label = true; L.label = b->label; }
+            if (!L.has_fg && !b->fg.empty()) { L.has_fg = true; L.fg = b->fg; }
+            if (!L.has_bg && !b->bg.empty()) { L.has_bg = true; L.bg = b->bg; }
+            if (!R.has_label && !b->right_label.empty()) { R.has_label = true; R.label = b->right_label; }
+            if (!R.has_fg && !b->right_fg.empty()) { R.has_fg = true; R.fg = b->right_fg; }
+            if (!R.has_bg && !b->right_bg.empty()) { R.has_bg = true; R.bg = b->right_bg; }
+            std::string ref = std::to_string(bank) + "." + std::to_string(slot);
+            if (!L.has_func && b->on_left) { L.has_func = true; L.func = {"base", ref}; }
+            if (!R.has_func && b->on_right) { R.has_func = true; R.func = {"base", ref}; }
+        }
+        out[{bank, slot}] = o;
+    };
+    for (int b = 0; b < static_cast<int>(g_state.base_banks.size()); ++b)
+        for (int s = 0; s < g_state.bar_rows * g_state.bar_cols; ++s)
+            take(b, s, base_spec(b, s));
+    int prow = std::max<int>(g_state.bar_rows, g_state.base_path.size());
+    for (int s = 0; s < prow; ++s) take(bcfg::kPathBank, s, base_spec(bcfg::kPathBank, s));
+
+    c.slots = std::move(out);
+    c.owned = true;
+    c.rows = g_state.bar_rows;
+    c.path_rows = prow > g_state.bar_rows ? prow : 0;
+    c.cols = g_state.bar_cols;
+    c.banks = std::max<int>(1, g_state.base_banks.size());
+}
+
+std::string g_media_sig;
+
+void media_check();
+
+// Media that were unmounted from here stay in the column (dimmed) so that they can be mounted again:
+// a mount that belongs to no volume (fstab) disappears from the monitor when it is unmounted.
+struct KnownMedium { std::string label, path, dev; std::shared_ptr<GVolume> vol; };
+std::vector<KnownMedium> g_known;
+
+// The button text of a network connection: "sftp: name" with the name of the saved server (Connections),
+// otherwise "sftp: host" (the address). "" for a local medium.
+std::string network_label(GMount *m) {
+    GFile *rt = m ? g_mount_get_root(m) : nullptr;
+    if (!rt) return "";
+    std::string out;
+    if (!g_file_has_uri_scheme(rt, "file")) {
+        char *uri = g_file_get_uri(rt);
+        GUri *u = uri ? g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr) : nullptr;
+        if (u) {
+            const char *sch = g_uri_get_scheme(u), *host = g_uri_get_host(u), *usr = g_uri_get_user(u);
+            int port = g_uri_get_port(u);
+            std::string name = connections::saved_name(sch ? sch : "", host ? host : "", port > 0 ? port : 0, usr ? usr : "");
+            out = std::string(sch ? sch : "net") + ": " + (!name.empty() ? name : (host ? host : "?"));
+            g_uri_unref(u);
+        }
+        g_free(uri);
+    }
+    g_object_unref(rt);
+    return out;
+}
+
+std::string mount_root_path(GMount *m) {
+    GFile *root = g_mount_get_root(m);
+    char *p = g_file_get_path(root);
+    std::string r = p ? p : "";
+    g_free(p);
+    g_object_unref(root);
+    return r;
+}
+
+// The set of media as the column shows it: every volume (mounted or not) and the mounts that belong to none.
+std::string media_signature() {
+    std::string sig;
+    GVolumeMonitor *vm = g_volume_monitor_get();
+    GList *vols = g_volume_monitor_get_volumes(vm);
+    for (GList *l = vols; l; l = l->next) {
+        GVolume *v = G_VOLUME(l->data);
+        char *name = g_volume_get_name(v);
+        GMount *m = g_volume_get_mount(v);
+        sig += std::string(name ? name : "?") + "|" + (m ? mount_root_path(m) : "-") + "\n";
+        if (m) g_object_unref(m);
+        g_free(name);
+    }
+    g_list_free_full(vols, g_object_unref);
+    GList *mounts = g_volume_monitor_get_mounts(vm);
+    for (GList *l = mounts; l; l = l->next) {
+        GVolume *v = g_mount_get_volume(G_MOUNT(l->data));
+        if (v) { g_object_unref(v); continue; }
+        sig += "mount|" + mount_root_path(G_MOUNT(l->data)) + "\n";
+    }
+    g_list_free_full(mounts, g_object_unref);
+    g_object_unref(vm);
+    for (const auto &k : g_known) sig += "known|" + k.path + "\n";
+    return sig;
+}
+
+struct MountGo { bool other; };
+
+void volume_mounted(GObject *src, GAsyncResult *res, gpointer data) {
+    std::unique_ptr<MountGo> go(static_cast<MountGo *>(data));
+    GError *err = nullptr;
+    if (!g_volume_mount_finish(G_VOLUME(src), res, &err)) {
+        if (err && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+            fileops::show_message(active_panel().window(), "Mount", err->message);
+        g_clear_error(&err);
+        return;
+    }
+    GMount *m = g_volume_get_mount(G_VOLUME(src));
+    if (m) {
+        std::string p = mount_root_path(m);
+        g_object_unref(m);
+        if (!p.empty()) goto_path(go->other ? other_panel() : active_panel(), p.c_str());
+    }
+    media_check();
+}
+
+// Mounts the volume (asks for a password if needed), then shows its contents.
+void mount_and_go(const std::shared_ptr<GVolume> &vol, bool other) {
+    GMountOperation *op = gtk_mount_operation_new(GTK_WINDOW(g_state.win));
+    g_volume_mount(vol.get(), G_MOUNT_MOUNT_NONE, op, nullptr, volume_mounted, new MountGo{other});
+    g_object_unref(op);
+}
+
+void unmounted_cb(GObject *src, GAsyncResult *res, gpointer) {
+    GError *err = nullptr;
+    if (!g_mount_unmount_with_operation_finish(G_MOUNT(src), res, &err)) {
+        if (err && !g_error_matches(err, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+            fileops::show_message(active_panel().window(), "Unmount", err->message);
+        g_clear_error(&err);
+    }
+    media_check();
+}
+
+// A panel that shows something inside the medium would keep it busy: send it home first.
+void leave_mount(FilePanel &p, const std::string &mp) {
+    char *cur = g_file_get_path(p.current_dir());
+    std::string c = cur ? cur : "";
+    g_free(cur);
+    if (!mp.empty() && (c == mp || c.compare(0, mp.size() + 1, mp + "/") == 0)) goto_path(p, g_get_home_dir());
+}
+
+void unmount_medium(const std::shared_ptr<GMount> &mount) {
+    std::string mp = mount_root_path(mount.get());
+    if (!mp.empty() && connections::is_cifs(mp)) {      // SMB mounted by the kernel: umount (sudo -A unless fstab allows it)
+        for (auto &l : g_state.lister)
+            if (l) leave_mount(l->current(), mp);
+        connections::cifs_unmount(mp, GTK_WINDOW(g_state.win), [] {});
+        return;
+    }
+    // A network connection (sftp, ftp, smb, dav…): right click disconnects it for good (forced, so a dead connection
+    // goes too) and the button disappears; the connection itself stays in the Connection manager.
+    bool remote = false;
+    {
+        GFile *root = g_mount_get_root(mount.get());
+        remote = root && !g_file_has_uri_scheme(root, "file");
+        g_clear_object(&root);
+    }
+    if (remote) {
+        for (auto &l : g_state.lister)
+            if (l) leave_mount(l->current(), mp);
+        GMountOperation *op = gtk_mount_operation_new(GTK_WINDOW(g_state.win));
+        g_mount_unmount_with_operation(mount.get(), G_MOUNT_UNMOUNT_FORCE, op, nullptr, unmounted_cb, nullptr);
+        g_object_unref(op);
+        return;
+    }
+    {   // remember it: it is offered for mounting again when it is gone
+        KnownMedium k;
+        gchar *base = g_path_get_basename(mp.c_str());
+        k.label = (*base && std::string(base) != "/") ? base : "";
+        g_free(base);
+        std::string net = network_label(mount.get());
+        if (!net.empty()) k.label = net;
+        if (k.label.empty()) {
+            char *n = g_mount_get_name(mount.get());
+            k.label = n ? n : "?";
+            g_free(n);
+        }
+        if (glong lim = net.empty() ? 10 : 20; g_utf8_strlen(k.label.c_str(), -1) > lim) {   // by letters, not bytes (č, ř …)
+            gchar *cut = g_utf8_substring(k.label.c_str(), 0, lim);
+            k.label = cut;
+            g_free(cut);
+        }
+        k.path = mp;
+        {   // the device behind the mount point, from /proc/mounts (for udisksctl)
+            gchar *txt = nullptr;
+            if (g_file_get_contents("/proc/mounts", &txt, nullptr, nullptr)) {
+                std::istringstream is(txt);
+                std::string line;
+                while (std::getline(is, line)) {
+                    std::istringstream ls(line);
+                    std::string dev, dir;
+                    ls >> dev >> dir;
+                    // mount points with a space are written as \040
+                    size_t p;
+                    while ((p = dir.find("\\040")) != std::string::npos) dir.replace(p, 4, " ");
+                    if (dir == mp && dev.rfind("/dev/", 0) == 0) { k.dev = dev; break; }
+                }
+                g_free(txt);
+            }
+        }
+        if (GVolume *v = g_mount_get_volume(mount.get())) k.vol.reset(v, g_object_unref);
+        g_known.erase(std::remove_if(g_known.begin(), g_known.end(), [&](const KnownMedium &o) { return o.path == mp; }), g_known.end());
+        if (!mp.empty()) g_known.push_back(k);
+    }
+    for (auto &l : g_state.lister)
+        if (l) leave_mount(l->current(), mp);
+    GMountOperation *op = gtk_mount_operation_new(GTK_WINDOW(g_state.win));
+    g_mount_unmount_with_operation(mount.get(), G_MOUNT_UNMOUNT_NONE, op, nullptr, unmounted_cb, nullptr);
+    g_object_unref(op);
+}
+
+// Mounts an fstab entry by its directory (`mount DIR`); the error text of mount is shown if it fails.
+void mount_path(const std::string &path, const std::string &dev = "") {
+    // Without the gvfs volume monitor a volume cannot be mounted through GIO: udisks does it directly.
+    std::vector<const char *> av;
+    if (dev.empty()) av = {"mount", path.c_str(), nullptr};
+    else av = {"udisksctl", "mount", "-b", dev.c_str(), nullptr};
+    const char **argv = av.data();
+    gchar *err_out = nullptr;
+    gint status = 0;
+    GError *err = nullptr;
+    if (!g_spawn_sync(nullptr, const_cast<gchar **>(argv), nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr,
+                      &err_out, &status, &err)) {
+        fileops::show_message(active_panel().window(), "Mount", err ? err->message : "cannot start mount");
+        g_clear_error(&err);
+    } else if (!g_spawn_check_wait_status(status, nullptr)) {
+        std::string t = err_out && *err_out ? err_out : "mount failed (is there an entry with the option 'user' for it in /etc/fstab?)";
+        fileops::show_message(active_panel().window(), "Mount", t);
+    }
+    g_free(err_out);
+    media_check();
+}
+
+void forget_medium(const std::string &path) {
+    g_known.erase(std::remove_if(g_known.begin(), g_known.end(), [&](const KnownMedium &o) { return o.path == path; }), g_known.end());
+    rebuild_bar();
+}
+
+// Removable media and other volumes: a mounted one goes to its directory, one that is not mounted yet
+// is mounted by a click. Mounts that belong to no volume (network, fstab) follow.
+std::vector<ButtonSpec> media_specs() {
+    std::vector<ButtonSpec> out;
+    std::string fg = g_state.buttons.media_fg.empty() ? "#ffffff" : g_state.buttons.media_fg;
+    std::string bg = g_state.buttons.media_bg.empty() ? "#1a7f5a" : g_state.buttons.media_bg;
+
+    std::set<std::string> shown_paths, shown_labels;
+    auto add_dir = [&](const std::string &path, const std::string &name, GMount *mount) {
+        gchar *base = g_path_get_basename(path.c_str());
+        ButtonSpec b;
+        if (path == "/") b.label = "/";
+        else if (*base && std::string(base) != "/") b.label = base;
+        else b.label = name;
+        g_free(base);
+        std::string net = network_label(mount);          // "sftp: server" instead of "sftp:host=…"
+        if (net.empty() && connections::is_cifs(path)) {  // an SMB share mounted with CIFS
+            gchar *bn = g_path_get_basename(path.c_str());
+            net = std::string("cifs: ") + bn;
+            g_free(bn);
+        }
+        if (!net.empty()) b.label = net;
+        if (glong lim = net.empty() ? 10 : 20; g_utf8_strlen(b.label.c_str(), -1) > lim) {   // by letters, not bytes (č, ř …)
+            gchar *cut = g_utf8_substring(b.label.c_str(), 0, lim);
+            b.label = cut;
+            g_free(cut);
+        }
+        shown_paths.insert(path);
+        shown_labels.insert(b.label);
+        std::string why;
+        std::shared_ptr<GMount> mp(static_cast<GMount *>(g_object_ref(mount)), g_object_unref);
+        // One plain button: a left click opens the medium, a right click unmounts it (the unmounted media are dimmed).
+        b.on_left = make_action(bcfg::Func{"goto", path}, &why);
+        b.on_right = [mp] { unmount_medium(mp); };
+        b.left_title = "Open " + path;                   // no right_title: no folded corner on the disks
+        {
+            GFile *rt = g_mount_get_root(mount);
+            bool net = rt && !g_file_has_uri_scheme(rt, "file");
+            g_clear_object(&rt);
+            b.tooltip = path + (net ? "\nLeft click: open, right click: disconnect" : "\nLeft click: open, right click: unmount");
+        }
+        b.fg = fg;
+        b.bg = bg;
+        out.push_back(b);
+    };
+
+    GVolumeMonitor *vm = g_volume_monitor_get();
+    GList *vols = g_volume_monitor_get_volumes(vm);
+    for (GList *l = vols; l; l = l->next) {
+        GVolume *v = G_VOLUME(l->data);
+        char *name = g_volume_get_name(v);
+        std::string nm = name ? name : "?";
+        g_free(name);
+        GMount *m = g_volume_get_mount(v);
+        if (m) {
+            std::string p = mount_root_path(m);
+            dlog("media: %s (%s)", nm.c_str(), p.c_str());
+            if (!p.empty()) add_dir(p, nm, m);
+            g_object_unref(m);
+        } else if (g_volume_can_mount(v)) {
+            dlog("media: %s (not mounted)", nm.c_str());
+            ButtonSpec b;
+            b.label = nm.size() > 10 ? nm.substr(0, 10) : nm;
+            shown_labels.insert(b.label);
+            std::shared_ptr<GVolume> vp(static_cast<GVolume *>(g_object_ref(v)), g_object_unref);
+            b.on_left = [vp] { mount_and_go(vp, false); };
+            b.left_title = "Mount " + nm;
+            b.tooltip = "Not mounted: click to mount " + nm;
+            b.fg = fg;
+            b.bg = "alpha(" + bg + ", 0.45)";
+            out.push_back(b);
+        }
+    }
+    g_list_free_full(vols, g_object_unref);
+
+    GList *mounts = g_volume_monitor_get_mounts(vm);
+    for (GList *l = mounts; l; l = l->next) {
+        GVolume *v = g_mount_get_volume(G_MOUNT(l->data));
+        if (v) { g_object_unref(v); continue; }
+        std::string p = mount_root_path(G_MOUNT(l->data));
+        char *name = g_mount_get_name(G_MOUNT(l->data));
+        dlog("media: mount %s", p.c_str());
+        if (!p.empty()) add_dir(p, name ? name : "?", G_MOUNT(l->data));
+        g_free(name);
+    }
+    g_list_free_full(mounts, g_object_unref);
+    g_object_unref(vm);
+
+    // The media unmounted from here: dimmed, a click mounts them again, a right click forgets them.
+    for (auto it = g_known.begin(); it != g_known.end();) {
+        if (shown_paths.count(it->path)) { it = g_known.erase(it); continue; }    // mounted again
+        if (shown_labels.count(it->label)) { ++it; continue; }                      // its volume has a button of its own
+        KnownMedium k = *it;
+        ButtonSpec b;
+        b.label = k.label;
+        b.on_left = [k] {
+            if (k.vol && g_volume_can_mount(k.vol.get())) mount_and_go(k.vol, false);
+            else mount_path(k.path, k.dev);
+        };
+        b.on_right = [k] { forget_medium(k.path); };
+        b.left_title = "Mount " + k.path;
+        b.right_title = "Forget this medium";
+        b.tooltip = k.path + "\nNot mounted. Left click: mount, right click: forget";
+        b.fg = fg;
+        b.bg = "alpha(" + bg + ", 0.45)";
+        out.push_back(b);
+        ++it;
+    }
+    return out;
+}
+
+int g_path_scroll_rows = 1;      // rows of the path / disks column (the wheel scrolls it by whole buttons)
+
+void rebuild_bar() {
+    dlog("rebuild_bar");
+    if (!g_state.bar) return;
+    int cur = g_state.bar->current_bank();
+    int rows = bar_rows(), cols = bar_cols(), banks = bar_banks();
+
+    g_state.bar->clear();
+    g_state.bar->set_size(rows, cols);
+    for (int b = 0; b < banks; ++b) {
+        std::vector<ButtonSpec> specs;
+        for (int s = 0; s < rows * cols; ++s) specs.push_back(effective_spec(b, s));
+        g_state.bar->add_bank(specs);
+    }
+    g_state.bar->show_bank(std::min(cur, std::max(0, banks - 1)));
+
+    if (g_state.path_bar) {
+        g_state.path_bar->clear();
+        int prow = path_rows();
+        std::vector<ButtonSpec> specs;
+        for (int s = 0; s < prow; ++s) {
+            ButtonSpec sp = effective_spec(bcfg::kPathBank, s);
+            if (!sp.label.empty() && sp.on_left) {
+                // One button: the left click goes to the left lister, the right click to the right one
+                // (its function, e.g. "goto /etc", runs on the lister that was meant).
+                std::function<void()> fn = sp.on_left;
+                sp.on_left = [fn] { mark_active(g_state.lister[0].get()); fn(); };
+                sp.on_right = [fn] { mark_active(g_state.lister[1].get()); fn(); };
+                sp.right_title.clear();                    // no folded corner on the path buttons
+                sp.right_label.clear();
+                sp.tooltip = "Left click: left lister   Right click: right lister";
+                if (g_state.buttons.path_arrows != "0") {  // [▌][name][▐]: the lister icons do the same with a left click
+                    sp.arrows = true;
+                    sp.on_arrow_left = sp.on_left;
+                    sp.on_arrow_right = sp.on_right;
+                }
+            }
+            specs.push_back(sp);
+        }
+        // The mounted media come first, then the path buttons: one column.
+        std::vector<ButtonSpec> media = media_specs();
+        specs.insert(specs.begin(), media.begin(), media.end());
+        // Same number of rows as the main bar (empty cells), so both columns have equally high buttons.
+        prow = std::max<int>({prow, static_cast<int>(specs.size()), rows});
+        g_path_scroll_rows = prow;
+        g_state.path_bar->set_size(prow, 1);
+        g_state.path_bar->add_bank(specs);
+    }
+
+    if (g_state.media_scroll) gtk_widget_set_visible(g_state.media_scroll, FALSE);   // the media live in the path column now
+    rebuild_shortcuts();
+    tray::menu_changed();                            // Places / Disks in the tray menu
+}
+
+// ---- bottom bar: bank, date and time, free disk space, RAM. Clicking it switches the banks. ----
+
+std::string memory_text() {
+    gchar *data = nullptr;
+    gsize len = 0;
+    if (!g_file_get_contents("/proc/meminfo", &data, &len, nullptr)) return "";
+    long total = 0, avail = 0;
+    std::sscanf(std::strstr(data, "MemTotal:") ? std::strstr(data, "MemTotal:") : "", "MemTotal: %ld", &total);
+    std::sscanf(std::strstr(data, "MemAvailable:") ? std::strstr(data, "MemAvailable:") : "", "MemAvailable: %ld", &avail);
+    g_free(data);
+    if (total <= 0) return "";
+    char *used = fmt_size(static_cast<guint64>(total - avail) * 1024);
+    char *all = fmt_size(static_cast<guint64>(total) * 1024);
+    std::string s = std::string("RAM ") + used + " / " + all;
+    g_free(used);
+    g_free(all);
+    return s;
+}
+
+std::string cpu_text() {
+    // CPU usage since the previous call (/proc/stat) plus the 1-minute load average.
+    static unsigned long long prev_total = 0, prev_idle = 0;
+    gchar *data = nullptr;
+    gsize len = 0;
+    std::string s;
+    if (g_file_get_contents("/proc/stat", &data, &len, nullptr)) {
+        unsigned long long v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        if (std::sscanf(data, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+                        &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) >= 4) {
+            unsigned long long total = 0;
+            for (unsigned long long x : v) total += x;
+            unsigned long long idle = v[3] + v[4];
+            if (prev_total && total > prev_total) {
+                double pct = 100.0 * (1.0 - double(idle - prev_idle) / double(total - prev_total));
+                char buf[32];
+                std::snprintf(buf, sizeof buf, "CPU %.0f %%", pct < 0 ? 0 : pct);
+                s = buf;
+            } else s = "CPU ...";
+            prev_total = total;
+            prev_idle = idle;
+        }
+        g_free(data);
+    }
+    if (g_file_get_contents("/proc/loadavg", &data, &len, nullptr)) {
+        double l1 = 0;
+        if (std::sscanf(data, "%lf", &l1) == 1) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "load %.2f", l1);
+            s += (s.empty() ? "" : "  ") + std::string(buf);
+        }
+        g_free(data);
+    }
+    return s;
+}
+
+std::string kernel_text() {
+    struct utsname u;
+    if (uname(&u) != 0) return "";
+    return std::string("Kernel ") + u.release;
+}
+
+std::string disk_text() {
+    if (!g_state.lister[0] || !g_state.lister[1]) return "";
+    GFile *dir = active_panel().current_dir();
+    if (!dir) return "";
+    GFileInfo *fi = g_file_query_filesystem_info(dir, "filesystem::free,filesystem::size", nullptr, nullptr);
+    if (!fi) return "";
+    char *free_s = fmt_size(g_file_info_get_attribute_uint64(fi, "filesystem::free"));
+    char *size_s = fmt_size(g_file_info_get_attribute_uint64(fi, "filesystem::size"));
+    std::string s = std::string("Disk ") + free_s + " free of " + size_s;
+    g_free(free_s);
+    g_free(size_s);
+    g_object_unref(fi);
+    return s;
+}
+
+void update_status_bar() {
+    if (!g_state.status_label) return;
+    std::vector<std::string> parts;
+    if (!g_state.running.empty()) {                      // commands started from buttons that are still running
+        std::string r = "Running: ";
+        for (size_t i = 0; i < g_state.running.size(); ++i) r += (i ? ", " : "") + g_state.running[i];
+        parts.push_back(r);
+    }
+    if (g_state.saved.show_clock) {
+        GDateTime *dt = g_date_time_new_now_local();
+        char *day = g_date_time_format(dt, "%a");                  // the day in capitals: ÚT, not út
+        char *dayup = g_utf8_strup(day ? day : "", -1);
+        char *s = g_date_time_format(dt, "%d.%m.%Y  %H:%M:%S");
+        parts.push_back(std::string(dayup) + " " + (s ? s : ""));
+        g_free(s);
+        g_free(dayup);
+        g_free(day);
+        g_date_time_unref(dt);
+    }
+    if (g_state.saved.show_disk) { std::string d = disk_text(); if (!d.empty()) parts.push_back(d); }
+    if (g_state.saved.show_ram) { std::string r = memory_text(); if (!r.empty()) parts.push_back(r); }
+    if (g_state.saved.show_cpu) { std::string c = cpu_text(); if (!c.empty()) parts.push_back(c); }
+    if (g_state.saved.show_kernel) { std::string k = kernel_text(); if (!k.empty()) parts.push_back(k); }
+
+    std::string text;
+    for (size_t i = 0; i < parts.size(); ++i) text += (i ? "      |      " : "") + parts[i];
+    gtk_label_set_text(GTK_LABEL(g_state.status_label), text.c_str());
+}
+
+GtkWidget *build_buttons_page() {
+    buttoned::Host h;
+    h.banks = bar_banks;
+    h.rows = bar_rows;
+    h.cols = bar_cols;
+    h.base = [](int bank, int slot) {
+        if (g_state.buttons.owned) return ButtonSpec{};
+        const ButtonSpec *b = base_spec(bank, slot);
+        return b ? *b : ButtonSpec{};
+    };
+    h.effective = effective_spec;
+    // "shell" and "script" have their own function types in the editor
+    for (const auto &c : kCommands) {
+        std::string id = c.id;
+        if (id != "shell" && id != "script") h.commands.push_back({c.id, c.title, c.arg_label ? c.arg_label : ""});
+    }
+    h.config = &g_state.buttons;
+    h.make_owned = make_owned;
+    h.apply = [](std::string *err) {
+        bool ok = bcfg::save(g_state.buttons, err);
+        rebuild_bar();
+        return ok;
+    };
+    h.close = [] { if (g_state.settings) gtk_window_close(GTK_WINDOW(g_state.settings)); };
+    return buttoned::build(h);
+}
+
+GtkWidget *build_filetypes_page() {
+    ftedit::Host h;
+    h.rules = &g_state.rules;
+    h.apply = [](std::string *err) {
+        bool ok = ftypes::save(g_state.rules, err);
+        FilePanel::apply_file_rules(g_state.rules);
+        for (auto &l : g_state.lister)
+            if (l) l->reload_all();
+        return ok;
+    };
+    h.close = [] { if (g_state.settings) gtk_window_close(GTK_WINDOW(g_state.settings)); };
+    return ftedit::build(h);
+}
+
+
+using Fn = std::function<void()>;
+
+void add_shortcut(GtkEventController *sc, const std::string &accel, Fn fn, bool only_in_list, bool user = false) {
+    GtkShortcutTrigger *trigger = gtk_shortcut_trigger_parse_string(accel.c_str());
+    if (!trigger) return;
+    struct Data { Fn fn; bool only_in_list; bool user; std::string accel; };
+    auto *d = new Data{std::move(fn), only_in_list, user, accel};
+    GtkShortcutAction *action = gtk_callback_action_new(
+        [](GtkWidget *, GVariant *, gpointer p) -> gboolean {
+            auto *dd = static_cast<Data *>(p);
+            // A key the user gave to a button wins over the built-in meaning of the same key.
+            if (!dd->user && g_state.user_keys.count(dd->accel)) return FALSE;
+            // Plain keys must not fire while the user types into the path entry.
+            if (dd->only_in_list && !g_state.lister[g_state.active]->list_has_focus()) return FALSE;
+            dd->fn();
+            return TRUE;
+        }, d, [](gpointer p) { delete static_cast<Data *>(p); });
+    gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(sc), gtk_shortcut_new(trigger, action));
+}
+
+// Keyboard shortcuts given to buttons (any bank, any click): one controller, rebuilt with the bar.
+void rebuild_shortcuts() {
+    if (!g_state.win) return;
+    // Replacing the controller while nothing changed is pointless and can disturb a click in progress.
+    static std::string last_sig;
+    std::string sig;
+    for (const auto &[at, o] : g_state.buttons.slots)
+        for (int side = 0; side < 2; ++side)
+            if (o.side[side].has_key)
+                sig += std::to_string(at.first) + "." + std::to_string(at.second) + "." + std::to_string(side) + "=" +
+                       o.side[side].key + "|" + o.side[side].func.id + " " + o.side[side].func.arg + "\n";
+    if (g_state.button_keys && sig == last_sig) return;
+    last_sig = sig;
+    if (g_state.button_keys) {
+        gtk_widget_remove_controller(g_state.win, g_state.button_keys);
+        g_state.button_keys = nullptr;
+    }
+    g_state.user_keys.clear();
+    GtkEventController *sc = gtk_shortcut_controller_new();
+    gtk_event_controller_set_propagation_phase(sc, GTK_PHASE_CAPTURE);
+    std::set<std::string> done;
+    for (const auto &[at, o] : g_state.buttons.slots) {
+        for (int side = 0; side < 2; ++side) {
+            const bcfg::Side &sd = o.side[side];
+            if (!sd.has_key || sd.key.empty() || done.count(sd.key)) continue;
+            guint key = 0;
+            GdkModifierType mods = static_cast<GdkModifierType>(0);
+            if (!gtk_accelerator_parse(sd.key.c_str(), &key, &mods) || !key) continue;
+            ButtonSpec e = effective_spec(at.first, at.second);
+            Fn fn = side == 0 ? e.on_left : e.on_right;
+            if (!fn) continue;
+            done.insert(sd.key);
+            g_state.user_keys.insert(sd.key);
+            bool plain = !mods && !(key >= GDK_KEY_F1 && key <= GDK_KEY_F35);
+            add_shortcut(sc, sd.key, std::move(fn), plain, true);
+        }
+    }
+    gtk_widget_add_controller(g_state.win, sc);
+    g_state.button_keys = sc;
+}
+
+// Rebuilds the media column when the set of mounted media really changed.
+void media_check() {
+    std::string now = media_signature();
+    if (now == g_media_sig) return;
+    g_media_sig = now;
+    dlog("media changed");
+    rebuild_bar();
+    refresh_disks();
+}
+
+// ---- tray icon -------------------------------------------------------------------------------------------
+
+void quit_opusfm() {
+    g_quitting = true;
+    if (g_state.win) gtk_window_close(GTK_WINDOW(g_state.win));
+}
+
+void show_main_window() {
+    if (!g_state.win) return;
+    gtk_widget_set_visible(g_state.win, TRUE);
+    gtk_window_present(GTK_WINDOW(g_state.win));
+}
+
+void toggle_main_window() {
+    if (!g_state.win) return;
+    if (gtk_widget_get_visible(g_state.win) && gtk_window_is_active(GTK_WINDOW(g_state.win)))
+        gtk_widget_set_visible(g_state.win, FALSE);
+    else
+        show_main_window();
+}
+
+// An action from the tray: the window comes up first, then the action, then the list gets the focus.
+std::function<void()> with_window(std::function<void()> fn) {
+    return [fn] {
+        show_main_window();
+        if (fn) fn();
+        refocus();
+    };
+}
+
+std::vector<tray::MenuEntry> tray_menu() {
+    std::vector<tray::MenuEntry> m;
+    auto sep = [&] { tray::MenuEntry e; e.separator = true; m.push_back(e); };
+    bool shown = g_state.win && gtk_widget_get_visible(g_state.win);
+    m.push_back({shown ? "Hide OpusFM" : "Show OpusFM", [] { toggle_main_window(); }, {}, false, true});
+    sep();
+
+    tray::MenuEntry places;                                  // the path column buttons
+    places.label = "Places";
+    for (int s : used_path_slots()) {
+        ButtonSpec e = effective_spec(bcfg::kPathBank, s);
+        if (e.label.empty() || !e.on_left) continue;
+        places.children.push_back({e.label, with_window(e.on_left), {}, false, true});
+    }
+    if (!places.children.empty()) m.push_back(places);
+
+    tray::MenuEntry disks;                                   // mounted media: open / unmount
+    disks.label = "Disks";
+    for (const ButtonSpec &d : media_specs()) {
+        if (d.label.empty()) continue;
+        tray::MenuEntry one;
+        one.label = d.label;
+        auto open = d.split ? d.on_split_left : d.on_left;
+        auto off = d.split ? d.on_split_umount : d.on_right;
+        if (open) one.children.push_back({"Open", with_window(open), {}, false, true});
+        if (off) one.children.push_back({"Unmount", off, {}, false, true});
+        if (!one.children.empty()) disks.children.push_back(one);
+    }
+    if (!disks.children.empty()) m.push_back(disks);
+
+    mpvview::NowPlaying np = mpvview::now_playing();         // the built-in player, while music plays
+    if (np.active) {
+        sep();
+        m.push_back({std::string(np.paused ? "♪ Paused: " : "♪ Playing: ") + (np.title.empty() ? std::string("music") : np.title),
+                     {}, {}, false, false});
+        m.push_back({np.paused ? "Play" : "Pause", [] { mpvview::control("play_pause"); }, {}, false, true});
+        m.push_back({"Previous", [] { mpvview::control("prev"); }, {}, false, true});
+        m.push_back({"Next", [] { mpvview::control("next"); }, {}, false, true});
+        m.push_back({"Stop", [] { mpvview::control("stop"); }, {}, false, true});
+    }
+
+    sep();
+    m.push_back({"Settings", [] { show_main_window(); show_settings(); }, {}, false, true});
+    m.push_back({"About", [] {
+        show_main_window();
+        show_settings();
+        if (g_state.settings)
+            if (auto *st = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(g_state.settings), "stack")))
+                gtk_stack_set_visible_child_name(GTK_STACK(st), "about");
+    }, {}, false, true});
+    sep();
+    m.push_back({"Quit", [] { quit_opusfm(); }, {}, false, true});
+    return m;
+}
+
+// The tray icon: the album cover of the music that plays, by the setting (Settings → General → Window):
+// "hidden" (default) only while the OpusFM window is hidden, "always", or "never"; otherwise the OpusFM icon.
+void update_tray_icon() {
+    static std::string last_cover = "\x01";                  // nothing set yet
+    mpvview::NowPlaying np = mpvview::now_playing();
+    const std::string &mode = g_state.buttons.tray_cover;
+    bool shown = g_state.win && gtk_widget_get_visible(g_state.win);
+    bool use = np.active && mode != "never" && (mode == "always" || !shown);
+    std::string cover = use ? np.cover : std::string();
+    if (cover != last_cover) {
+        tray::set_cover(cover);
+        last_cover = cover;
+    }
+}
+
+void start_tray() {
+    tray::start(tray_menu, [] { toggle_main_window(); }, [] { mpvview::control("play_pause"); });
+    // The music player: the cover becomes the icon, the title goes to the tooltip, the menu gets the controls.
+    mpvview::on_playing_change([] {
+        mpvview::NowPlaying np = mpvview::now_playing();
+        update_tray_icon();
+        tray::set_tooltip(np.active ? (np.paused ? "Paused: " : "Playing: ") + np.title : std::string());
+        tray::menu_changed();
+        mpris::changed();                            // the media keys, playerctl and Waybar's mpris module
+    });
+    // The player on the session bus (MPRIS): media keys, Waybar, playerctl.
+    mpris::start([] {
+        gtk_widget_set_visible(GTK_WIDGET(g_state.win), TRUE);
+        gtk_window_present(GTK_WINDOW(g_state.win));
+    });
+    // Show / Hide in the menu and the cover follow the window.
+    g_signal_connect(g_state.win, "notify::visible", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer) {
+        update_tray_icon();
+        tray::menu_changed();
+    }), nullptr);
+}
+
+void on_app_activate(GtkApplication *app, gpointer) {
+    // GTK took the language of the system for everything; numbers keep the decimal point of the English interface
+    // ("3.2 GB", not "3,2 GB"). Dates and the sorting of names still follow the system language.
+    std::setlocale(LC_NUMERIC, "C");
+    using fileops::Kind;
+    load_css();
+
+    gtk_window_set_default_icon_name("opusfm");
+    // The root instance is always dark, so it cannot be mistaken for the normal one.
+    const bool is_root = geteuid() == 0;
+    if (is_root)
+        g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, nullptr);
+    GtkWidget *win = gtk_application_window_new(app);
+    g_state.win = win;
+    gtk_window_set_title(GTK_WINDOW(win), is_root ? "OpusFM (root) — Modern GTK dual-panel file manager inspired by Directory Opus"
+                                                  : "OpusFM — Modern GTK dual-panel file manager inspired by Directory Opus");
+
+    seed_config_from_user();
+    migrate_ini_to_conf();
+
+    // ---- file types (row colours, openers)
+    if (!ftypes::load(g_state.rules)) g_state.rules = ftypes::defaults();
+    FilePanel::apply_file_rules(g_state.rules);
+    FilePanel::set_open_handler(open_with_rule);
+    FilePanel::set_uri_handler(open_uri_in_panel);
+
+    // ---- remembered state (own file)
+    g_state.restored = ostate::load(g_state.saved) && g_state.saved.remember;
+    const ostate::Data &sv = g_state.saved;
+    gtk_window_set_default_size(GTK_WINDOW(win), g_state.restored ? sv.width : 1200,
+                                                 g_state.restored ? sv.height : 760);
+    if (g_state.restored ? sv.maximized : true) gtk_window_maximize(GTK_WINDOW(win));   // the first start: maximized (default state)
+    g_signal_connect(win, "close-request", G_CALLBACK(+[](GtkWindow *w, gpointer) -> gboolean {
+        std::string err;
+        if (!save_state(&err)) std::fprintf(stderr, "opusfm: cannot save %s: %s\n", ostate::path().c_str(), err.c_str());
+        if (!g_quitting && g_state.buttons.close_to_tray == "1" && tray::available()) {
+            gtk_widget_set_visible(GTK_WIDGET(w), FALSE);       // Close to tray: OpusFM keeps running, the tray icon brings it back
+            return TRUE;
+        }
+        return FALSE;   // let GTK close the window
+    }), nullptr);
+
+    std::string start_dir[2];                        // Settings → General → Start folders ("" = the last saved tab)
+    {   // the address line position must be known before the panels are built
+        bcfg::Config early;
+        bcfg::load(early);
+        start_dir[0] = expand_home(early.start_left);
+        start_dir[1] = expand_home(early.start_right);
+        FilePanel::path_at_bottom_ = early.path_pos != "top";
+        FilePanel::status_at_bottom_ = early.status_pos != "top";
+        FilePanel::set_up_width(early.up_width.empty() ? 36 : std::atoi(early.up_width.c_str()));
+    }
+    // Special tabs in place of a folder (before the panels: a saved one opens at once): applications, Tox chat.
+    FilePanel::chat_factory_ = [](FilePanel *p, const std::string &pk) -> GtkWidget * {
+        if (appspane::is_apps(pk)) return appspane::create(p, pk);
+        if (githubpane::is_github(pk)) {
+            github_account(false);
+            return githubpane::create(p, pk);
+        }
+        if (torrentpane::is_torrents(pk)) {
+            torrent_server(false);                     // the address and the password (keyring) when first needed
+            return torrentpane::create(p, pk);
+        }
+        return toxpane::available() ? toxpane::create(p, pk) : nullptr;
+    };
+    githubpane::setup([](FilePanel *tab) -> std::string {
+        int side = 1 - g_state.active;                   // the lister without the tab
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && &g_state.lister[i]->current() == tab) side = 1 - i;
+        FilePanel &o = g_state.lister[side]->current();
+        GFile *d = o.is_chat() ? nullptr : o.current_dir();
+        char *p = d ? g_file_get_path(d) : nullptr;
+        std::string r = p ? p : "";
+        g_free(p);
+        return r;
+    }, [](FilePanel *tab, const std::string &dir) {
+        int side = 1 - g_state.active;
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && &g_state.lister[i]->current() == tab) side = 1 - i;
+        goto_path(g_state.lister[side]->current(), dir.c_str());
+    });
+    torrentpane::on_reconnect([] { torrent_server(true); });
+    torrentpane::setup([](FilePanel *tab, const std::string &path) {
+        // Enter on a torrent: its files in the lister that does not hold the tab
+        int side = 1 - g_state.active;
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && &g_state.lister[i]->current() == tab) side = 1 - i;
+        // a folder is opened (Settings → Services can say "only show it"); a single file is shown in its folder
+        if (g_state.buttons.torrent_open != "0" && g_file_test(path.c_str(), G_FILE_TEST_IS_DIR)) {
+            goto_path(g_state.lister[side]->current(), path.c_str());
+            return;
+        }
+        GFile *f = g_file_new_for_path(path.c_str());
+        g_state.lister[side]->current().reveal(f);
+        g_object_unref(f);
+    });
+    if (toxpane::available()) {
+        toxpane::setup([](FilePanel *chat, const std::string &path) {
+            // a received file: shown in the lister that does not hold the chat
+            int side = 1 - g_state.active;
+            for (int i = 0; i < 2; ++i)
+                if (g_state.lister[i] && &g_state.lister[i]->current() == chat) side = 1 - i;
+            GFile *f = g_file_new_for_path(path.c_str());
+            g_state.lister[side]->current().reveal(f);
+            g_object_unref(f);
+        }, [] { show_main_window(); });
+    }
+    for (int i = 0; i < 2; ++i) {
+        // A directory given on the command line wins over the remembered tabs of that side.
+        const ostate::Side &side = sv.side[i];
+        bool use_saved = g_state.restored && !g_state.start_given[i] && !side.tabs.empty();
+        // A start folder of the side replaces the first tab; the other saved tabs come back as they were.
+        bool own_start = !g_state.start_given[i] && !start_dir[i].empty() &&
+                         g_file_test(start_dir[i].c_str(), G_FILE_TEST_IS_DIR);
+        if (own_start && !use_saved) g_state.start[i] = start_dir[i];
+        g_state.lister[i] = std::make_unique<Lister>(use_saved ? (own_start ? start_dir[i] : side.tabs[0]) : g_state.start[i],
+                                                     i == 0 ? FilePanel::Edge::Left : FilePanel::Edge::Right);
+        g_state.lister[i]->set_focus_callback(mark_active);
+        g_state.lister[i]->set_settings_callback(show_settings);
+        if (use_saved) {
+            std::vector<Lister::TabInfo> tabs;
+            for (size_t k = 0; k < side.tabs.size(); ++k) tabs.push_back({side.tabs[k], side.hidden[k] != 0});
+            if (own_start) tabs[0].path = start_dir[i];
+            g_state.lister[i]->restore_tabs(tabs, side.current);
+            if (!side.columns.empty()) g_state.lister[i]->apply_column_widths(side.columns);
+        }
+    }
+
+    GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    gtk_widget_set_vexpand(paned, TRUE);
+    for (int i = 0; i < 2; ++i) {
+        g_side_stack[i] = gtk_stack_new();
+        gtk_stack_set_transition_type(GTK_STACK(g_side_stack[i]), GTK_STACK_TRANSITION_TYPE_NONE);
+        gtk_stack_add_named(GTK_STACK(g_side_stack[i]), g_state.lister[i]->widget(), "lister");
+    }
+    gtk_paned_set_start_child(GTK_PANED(paned), g_side_stack[0]);
+    gtk_paned_set_end_child(GTK_PANED(paned), g_side_stack[1]);
+    gtk_paned_set_resize_start_child(GTK_PANED(paned), TRUE);
+    gtk_paned_set_resize_end_child(GTK_PANED(paned), TRUE);
+    gtk_paned_set_shrink_start_child(GTK_PANED(paned), FALSE);
+    gtk_paned_set_shrink_end_child(GTK_PANED(paned), FALSE);
+    gtk_paned_set_position(GTK_PANED(paned), 600);
+    g_state.paned = paned;
+    if (g_state.restored)
+        gtk_widget_add_tick_callback(paned, ratio_tick, new RatioFix{sv.ratio},
+                                     [](gpointer p) { delete static_cast<RatioFix *>(p); });
+
+    // ---- button area: [path buttons | button bank], below it the bar with bank, time, disk, RAM
+    g_state.base_banks = build_buttons();
+    g_state.base_path = default_path_buttons(g_state.bar_rows);
+    bcfg::ensure_default();               // first start: the default layout becomes buttons.conf
+    bcfg::load(g_state.buttons);          // the user's own file (buttons.conf)
+    apply_ui_css();
+    g_state.bar = std::make_unique<ButtonBar>(bar_rows(), bar_cols());
+    g_state.path_bar = std::make_unique<ButtonBar>(path_rows(), 1);
+    g_state.bar->set_after_action(refocus);
+    g_state.path_bar->set_after_action(refocus);
+    g_state.path_bar->set_wheel_banks(false);
+    g_state.media_bar = std::make_unique<ButtonBar>(bar_rows(), 1);
+    g_state.media_bar->set_after_action(refocus);
+    g_state.media_bar->set_wheel_banks(false);
+    rebuild_bar();
+    if (g_state.restored) g_state.bar->show_bank(sv.bank);
+    fileops::set_dialog_closed_hook(refocus);
+
+    // The bottom bar: the whole width of the window; click / wheel switches the banks.
+    GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(status_box, "statusbar");
+    gtk_widget_set_cursor_from_name(status_box, "pointer");
+    gtk_widget_set_tooltip_text(status_box, "Click or mouse wheel: next bank. Right click: previous bank.");
+    g_state.status_label = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_state.status_label), 0.5f);
+    gtk_widget_set_hexpand(g_state.status_label, TRUE);
+    gtk_box_append(GTK_BOX(status_box), g_state.status_label);
+
+    GtkGesture *lc = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(lc), GDK_BUTTON_PRIMARY);
+    g_signal_connect(lc, "pressed", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer) {
+        g_state.bar->next_bank();
+        refocus();
+    }), nullptr);
+    gtk_widget_add_controller(status_box, GTK_EVENT_CONTROLLER(lc));
+    GtkGesture *rc = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+    g_signal_connect(rc, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double, double, gpointer) {
+        gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+        g_state.bar->prev_bank();
+        refocus();
+    }), nullptr);
+    gtk_widget_add_controller(status_box, GTK_EVENT_CONTROLLER(rc));
+    GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    g_signal_connect(wheel, "scroll", G_CALLBACK(+[](GtkEventControllerScroll *, double, double dy, gpointer) -> gboolean {
+        if (dy > 0) g_state.bar->next_bank(); else if (dy < 0) g_state.bar->prev_bank();
+        return TRUE;
+    }), nullptr);
+    gtk_widget_add_controller(status_box, wheel);
+
+    g_state.bar->set_bank_callback([](int, int) { update_status_bar(); });
+    g_timeout_add_seconds(1, +[](gpointer) -> gboolean { update_status_bar(); return G_SOURCE_CONTINUE; }, nullptr);
+
+    GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_margin_start(bottom, 4);
+    gtk_widget_set_margin_end(bottom, 4);
+    // The path column scrolls when it has more buttons than the bar is high.
+    GtkWidget *path_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(path_scroll), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(path_scroll), g_state.path_bar->widget());
+    gtk_widget_set_size_request(path_scroll, path_col_width(), -1);   // Settings → General → Window (default 210)
+    g_path_col = path_scroll;
+    gtk_widget_set_hexpand(path_scroll, FALSE);          // the buttons inside are hexpand: without this the column takes a share of the free width
+    {   // The wheel moves the column by whole buttons, not by halves.
+        GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+        gtk_event_controller_set_propagation_phase(wheel, GTK_PHASE_CAPTURE);
+        g_signal_connect(wheel, "scroll", G_CALLBACK(+[](GtkEventControllerScroll *c, double, double dy, gpointer) -> gboolean {
+            GtkWidget *sw = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+            GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
+            double upper = gtk_adjustment_get_upper(adj);
+            double page = gtk_adjustment_get_page_size(adj);
+            if (upper <= page + 1 || g_path_scroll_rows < 1) return FALSE;
+            double h = (upper + 3.0) / g_path_scroll_rows;       // one button + the 3 px gap of the button grid (buttonbar.cc)
+            double v = std::round(gtk_adjustment_get_value(adj) / h) + (dy > 0 ? 1 : (dy < 0 ? -1 : 0));
+            double maxv = std::floor((upper - page) / h + 0.999) * h;    // the last step may show a whole last button
+            gtk_adjustment_set_value(adj, std::clamp(v * h, 0.0, std::max(0.0, maxv)));
+            return TRUE;
+        }), nullptr);
+        gtk_widget_add_controller(path_scroll, wheel);
+    }
+    GtkWidget *media_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(media_scroll), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(media_scroll), g_state.media_bar->widget());
+    gtk_widget_set_size_request(media_scroll, 140, -1);
+    gtk_widget_set_hexpand(media_scroll, FALSE);
+    g_state.media_scroll = media_scroll;
+    gtk_box_append(GTK_BOX(bottom), media_scroll);
+    gtk_box_append(GTK_BOX(bottom), path_scroll);
+    rebuild_bar();                                   // the media column is filled (or hidden)
+    gtk_widget_set_hexpand(g_state.bar->widget(), TRUE);
+    gtk_box_append(GTK_BOX(bottom), g_state.bar->widget());
+    g_bottom_box = bottom;
+    g_media_col = media_scroll;
+    apply_path_side();                               // Settings: the path column on the right of the buttons
+
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class(bottom, "button-area");
+    gtk_box_append(GTK_BOX(vbox), paned);
+    if (GtkWidget *cb = toxpane::call_bar()) gtk_box_append(GTK_BOX(vbox), cb);   // a Tox call (hidden without one)
+    GtkWidget *dock_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the docked audio player
+    gtk_widget_set_visible(dock_host, FALSE);
+    mpvview::set_dock_host(dock_host);
+    gtk_box_append(GTK_BOX(vbox), bottom);               // the button bar is below the listers
+    gtk_box_append(GTK_BOX(vbox), status_box);
+    gtk_box_append(GTK_BOX(vbox), dock_host);            // the docked player: the very bottom, below the bank switch bar
+    gtk_window_set_child(GTK_WINDOW(win), vbox);
+
+    // ---- keys. Capture phase: GtkPaned binds F6/F8 itself and would swallow them otherwise.
+    GtkEventController *sc = gtk_shortcut_controller_new();
+    gtk_event_controller_set_propagation_phase(sc, GTK_PHASE_CAPTURE);
+    std::set<std::string> used;
+    auto builtin = [&](const char *accel, Fn fn, bool only_in_list) {
+        used.insert(accel);
+        add_shortcut(sc, accel, std::move(fn), only_in_list);
+    };
+    builtin("F5", [] { op_run(Kind::Copy, active_panel(), other_panel()); }, false);
+    builtin("F6", [] { op_run(Kind::Move, active_panel(), other_panel()); }, false);
+    builtin("F2", [] { op_rename(active_panel()); }, false);
+    builtin("F7", [] { op_mkdir(active_panel()); }, false);
+    builtin("F8", [] { op_run(Kind::Delete, active_panel(), other_panel()); }, false);
+    builtin("<Shift>Delete", [] { op_run(Kind::Delete, active_panel(), other_panel()); }, true);
+    builtin("Delete", [] { op_run(Kind::Trash, active_panel(), other_panel()); }, true);
+    // Tab handling lives in on_key().
+    for (const char *t : {"Tab", "<Shift>Tab", "ISO_Left_Tab"}) used.insert(t);
+
+    // Keys: the built-in ones above and the shortcuts the user gives to buttons (Settings → Buttons → Shortcut).
+    auto default_key = [&](const char *accel, Fn fn) {
+        if (!used.count(accel)) { used.insert(accel); add_shortcut(sc, accel, std::move(fn), true); }
+    };
+    default_key("<Control>comma", [] { show_settings(); });
+    default_key("F1", [] { open_documentation(); });
+    default_key("<Control><Shift>d", [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); });
+    default_key("<Shift>F6", [] { open_batch_rename(); });
+    default_key("<Control>f", [] { open_find(); });
+    default_key("<Control><Alt>y", [] { open_youtube(); });
+    default_key("<Alt>Return", [] { open_perms(); });
+    default_key("<Control>p", [] { toggle_preview(); });
+    default_key("<Control><Shift>t", [] { open_terminal(); });
+    default_key("<Control><Shift>k", [] { connections::open(active_panel().window(), connect_to); });
+    default_key("<Control><Shift>c", [] { open_cmdline(); });     // Settings, also without a button
+    default_key("<Control>t", [] { g_state.lister[g_state.active]->new_tab(); });
+    default_key("<Control>w", [] { g_state.lister[g_state.active]->close_tab(); });
+    default_key("<Control>Page_Down", [] { g_state.lister[g_state.active]->next_tab(); });
+    default_key("<Control>Page_Up", [] { g_state.lister[g_state.active]->prev_tab(); });
+    gtk_widget_add_controller(win, sc);
+    rebuild_shortcuts();
+
+    // Plugging in / removing a disk updates the path column (and the lists in the settings).
+    GVolumeMonitor *monitor = g_volume_monitor_get();               // lives as long as the program
+    g_media_sig = media_signature();
+    if (!g_media_sig.empty()) rebuild_bar();            // disks that are already mounted
+    for (const char *sig : {"mount-added", "mount-removed", "mount-changed"})
+        g_signal_connect(monitor, sig, G_CALLBACK(+[](GVolumeMonitor *, GMount *, gpointer) {
+            g_idle_add_once([](gpointer) { media_check(); }, nullptr);
+        }), nullptr);
+    // The signals do not arrive in every session (it depends on the volume monitor): look every 2 s as well.
+    g_timeout_add_seconds(2, +[](gpointer) -> gboolean { media_check(); return G_SOURCE_CONTINUE; }, nullptr);
+
+    // Debug: every mouse press in the window and the widget it lands on (OPUSFM_DEBUG=0 disables the log).
+    GtkGesture *dbg = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(dbg), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(dbg), GTK_PHASE_CAPTURE);
+    g_signal_connect(dbg, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int n, double x, double y, gpointer) {
+        GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+        GtkWidget *t = gtk_widget_pick(w, x, y, GTK_PICK_DEFAULT);
+        dlog("press button=%u n_press=%d at %.0f,%.0f -> %s (%s)", gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)),
+             n, x, y, t ? G_OBJECT_TYPE_NAME(t) : "none", t && gtk_widget_get_css_name(t) ? gtk_widget_get_css_name(t) : "");
+    }), nullptr);
+    gtk_widget_add_controller(win, GTK_EVENT_CONTROLLER(dbg));
+    dlog("OpusFM %s started", OPUSFM_VERSION);
+
+    GtkEventController *kc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(on_key), nullptr);
+    gtk_widget_add_controller(win, kc);
+
+    gtk_window_present(GTK_WINDOW(win));
+    start_tray();                                    // the icon in the panel's tray (Waybar …), if there is a tray
+    // Focus the list once the window is mapped; otherwise GTK picks the first
+    // focusable widget (the path entry).
+    g_idle_add([](gpointer) -> gboolean {
+        int a = g_state.restored ? g_state.saved.active : 0;
+        mark_active(g_state.lister[a].get());
+        g_state.lister[a]->grab_list_focus();
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+}
+
+} // namespace
+
+// `opusfm --askpass [prompt]`: a graphical password window for `sudo -A` (SUDO_ASKPASS). Prints the
+// typed password on stdout; exit code 1 when cancelled.
+int run_askpass(const char *prompt) {
+    gtk_init();
+    struct Ctx { GMainLoop *loop; GtkWidget *entry; bool ok; };
+    Ctx ctx{g_main_loop_new(nullptr, FALSE), nullptr, false};
+
+    // SSH asks questions this way too: "… (yes/no/[fingerprint])?" (answered with "yes" / "no"), or, with
+    // SSH_ASKPASS_PROMPT=confirm, a confirmation (only the exit code counts). Then: Yes / No buttons, no field.
+    std::string ptext = prompt ? prompt : "";
+    const char *askmode = g_getenv("SSH_ASKPASS_PROMPT");
+    bool confirm = askmode && std::strcmp(askmode, "confirm") == 0;
+    bool yesno = !confirm && ptext.find("(yes/no") != std::string::npos;
+    bool question = confirm || yesno;
+
+    GtkWidget *win = gtk_window_new();
+    dlgframe::header(GTK_WINDOW(win), question ? "OpusFM - question" : "OpusFM - password");
+    gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_margin_start(box, 14);
+    gtk_widget_set_margin_end(box, 14);
+    std::string text = prompt && *prompt ? prompt : "Password:";
+    GtkWidget *label = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 48);
+    ctx.entry = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(ctx.entry), TRUE);
+    gtk_widget_set_size_request(ctx.entry, 340, -1);
+    GtkWidget *row = dlgframe::button_row();
+    GtkWidget *cancel = gtk_button_new_with_label(question ? "No" : "Cancel");
+    GtkWidget *okb = gtk_button_new_with_label(question ? "Yes" : "OK");
+    gtk_widget_add_css_class(okb, "suggested-action");
+    gtk_box_append(GTK_BOX(row), cancel);
+    gtk_box_append(GTK_BOX(row), okb);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_box_append(GTK_BOX(box), ctx.entry);
+    gtk_widget_set_visible(ctx.entry, !question);
+    gtk_box_append(GTK_BOX(outer), box);
+    gtk_box_append(GTK_BOX(outer), row);
+    gtk_window_set_child(GTK_WINDOW(win), outer);
+
+    auto accept = +[](GtkWidget *, gpointer p) {
+        Ctx *c = static_cast<Ctx *>(p);
+        c->ok = true;
+        g_main_loop_quit(c->loop);
+    };
+    auto reject = +[](GtkWidget *, gpointer p) { g_main_loop_quit(static_cast<Ctx *>(p)->loop); };
+    g_signal_connect(okb, "clicked", G_CALLBACK(accept), &ctx);
+    g_signal_connect(ctx.entry, "activate", G_CALLBACK(accept), &ctx);
+    g_signal_connect(cancel, "clicked", G_CALLBACK(reject), &ctx);
+    g_signal_connect(win, "close-request", G_CALLBACK(+[](GtkWindow *, gpointer p) -> gboolean {
+        g_main_loop_quit(static_cast<Ctx *>(p)->loop);
+        return TRUE;
+    }), &ctx);
+
+    gtk_window_present(GTK_WINDOW(win));
+    gtk_widget_grab_focus(question ? okb : ctx.entry);
+    g_main_loop_run(ctx.loop);
+
+    int rc = 1;
+    if (yesno) {                                       // ssh reads the answer
+        std::printf("%s\n", ctx.ok ? "yes" : "no");
+        std::fflush(stdout);
+        rc = 0;
+    } else if (confirm) {
+        rc = ctx.ok ? 0 : 1;
+    } else if (ctx.ok) {
+        std::printf("%s\n", gtk_editable_get_text(GTK_EDITABLE(ctx.entry)));
+        std::fflush(stdout);
+        rc = 0;
+    }
+    gtk_window_destroy(GTK_WINDOW(win));
+    return rc;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
+    if (argc > 1 && std::string(argv[1]) == "--version") {
+        std::printf("OpusFM %s\n", OPUSFM_VERSION);
+        return 0;
+    }
+    char *cwd = g_get_current_dir();
+    g_state.start[0] = argc > 1 ? argv[1] : cwd;
+    g_state.start[1] = argc > 2 ? argv[2] : g_get_home_dir();
+    g_state.start_given = {argc > 1, argc > 2};
+    g_free(cwd);
+
+    GtkApplication *app = gtk_application_new("org.example.OpusFM", G_APPLICATION_NON_UNIQUE);
+    g_signal_connect(app, "activate", G_CALLBACK(on_app_activate), nullptr);
+    // argc=1: paths are parsed above, GApplication must not treat them as files.
+    int status = g_application_run(G_APPLICATION(app), 1, argv);
+    g_object_unref(app);
+    g_state.bar.reset();
+    g_state.path_bar.reset();
+    g_state.media_bar.reset();
+    g_state.lister = {};
+    return status;
+}

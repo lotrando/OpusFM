@@ -1,0 +1,671 @@
+# OpusFM
+
+*English documentation: [README.md](README.md).*
+
+Moderní dvoupanelový správce souborů pro Linux v GTK4 (C++17), inspirovaný Directory Opus
+(klasikou z Amigy). Pracuje se dvěma listery vedle sebe, každý má záložky; lišta
+s tlačítky se dá celá nastavit. K tomu má vestavěný prohlížeč a editor textu, prohlížeč obrázků,
+přehrávač (mpv), Markdown viewer, náhledové okno, terminál, připojení k serverům (SFTP, FTP, SMB,
+WebDAV) a hromadné přejmenování.
+
+> Dokumentace odpovídá verzi 0.8.x. Verzi zjistíš příkazem `opusfm --version`. V programu ji otevře
+> funkce *Documentation* (klávesa F1); soubor se instaluje do `/usr/share/opusfm/README.md`.
+
+## Obsah
+
+1. [Instalace](#instalace)
+2. [Spuštění](#spuštění)
+3. [Panely a ovládání](#panely-a-ovládání)
+4. [Operace se soubory](#operace-se-soubory)
+5. [Archivy (AVFS)](#archivy-avfs)
+6. [Servery: SFTP, FTP, SMB, WebDAV](#servery-sftp-ftp-smb-webdav)
+7. [Vestavěné nástroje](#vestavěné-nástroje)
+8. [Terminál, příkazová řádka, SSH](#terminál-příkazová-řádka-ssh)
+9. [Hromadné přejmenování](#hromadné-přejmenování)
+10. [Tlačítková lišta](#tlačítková-lišta)
+11. [Typy souborů](#typy-souborů)
+12. [Disky a média](#disky-a-média)
+13. [Spuštění jako root](#spuštění-jako-root)
+14. [Konfigurační soubory a proměnné](#konfigurační-soubory-a-proměnné)
+15. [Architektura](#architektura)
+16. [Řešení potíží](#řešení-potíží)
+17. [Stav a plán](#stav-a-plán)
+
+## Instalace
+
+### Gentoo (overlay `::local`)
+
+Ebuild `app-misc/OpusFM` je v lokálním overlayi. Zdrojový balík (`OpusFM-X.Y.Z.tar.gz`) se zkopíruje do
+`/var/cache/distfiles/`, pak:
+
+    sudo ebuild /var/db/repos/local/app-misc/OpusFM/OpusFM-X.Y.Z.ebuild manifest
+    sudo emerge app-misc/OpusFM
+
+USE flagy:
+
+| Flag | Výchozí | Co přináší | Závislost |
+|---|---|---|---|
+| `avfs` | zapnuto | otevírání archivů jako složek | `sys-fs/avfs` |
+| `mpv` | zapnuto | vestavěný přehrávač (libmpv) | `media-video/mpv[libmpv]` |
+| `sourceview` | zapnuto | zvýrazňování syntaxe ve vieweru a editoru | `gui-libs/gtksourceview:5` |
+| `github` | zapnuto | záložka GitHub (repozitáře, klonování) | `net-libs/libsoup:3.0`, `dev-libs/json-glib`, `dev-vcs/git` |
+| `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
+
+Pro SFTP, FTP a SMB je potřeba `gnome-base/gvfs` s `USE=fuse` (a `sftp`, resp. `samba`).
+
+### Knihovny a externí programy
+
+Jejich verze (a které programy v systému chybějí) ukazuje Settings → About.
+
+| Knihovna | K čemu |
+|---|---|
+| GTK 4 | okna, seznamy, tlačítka |
+| GLib / GIO | soubory, sítě (gvfs), D-Bus (tray ikona) |
+| Pango | text |
+| Cairo | kreslení |
+| gdk-pixbuf | obrázky, obaly alb (i v tray ikoně) |
+| libmpv (volitelně) | vestavěný přehrávač |
+| GtkSourceView 5 (volitelně) | barvy syntaxe v editoru |
+| libsecret (volitelně) | hesla serverů v klíčence |
+
+| Externí program | K čemu |
+|---|---|
+| `mpv` | přehrávač mimo OpusFM (bez libmpv) |
+| `yt-dlp` | YouTube (hledání, přehrávání, stahování) |
+| `avfsd` | archivy jako složky (AVFS) |
+| `kitty` (nebo foot, alacritty, …) | terminál |
+| `ssh` | SSH, SFTP |
+| `sudo` | OpusFM jako root, připojení SMB přes CIFS |
+| `mount.cifs` (`net-fs/cifs-utils`) | SMB přes jádro (CIFS) |
+| `udisksctl` | připojování disků a USB flashek |
+| `xdg-open` | výchozí programy systému |
+| `qfile` (`app-portage/portage-utils`) | Version: ke kterému balíčku Gentoo soubor patří a jeho verze |
+| `7z`, `zip`, `rar`, `tar`, `xz`, `zstd`, `lha` | tlačítka pro balení a rozbalování archivů |
+
+### Ze zdrojů
+
+    meson setup build && ninja -C build
+    ./build/opusfm [levý_adresář] [pravý_adresář]
+
+Potřebuje GTK >= 4.12. Volitelné části (`sourceview`, `mpv`) se zapínají přepínači meson
+(`-Dmpv=disabled` apod.); bez nich program funguje dál, jen s menší výbavou.
+
+## Spuštění
+
+    opusfm [levý_adresář] [pravý_adresář]
+    opusfm --version
+    opusfm --askpass [dotaz]      # grafické okno pro heslo (používá se pro "jako root")
+
+Zadaný adresář přebije uložené záložky příslušného listeru.
+
+## Panely a ovládání
+
+| Klávesa / akce | Co dělá |
+|---|---|
+| Tab | přepne aktivní panel |
+| Enter, dvojklik | vstoupí do složky, nebo otevře soubor podle [typů souborů](#typy-souborů) |
+| šipka doleva | o složku výš |
+| šipka doprava | vstoupí do složky (nebo archivu) pod kurzorem |
+| Backspace, Alt+Up | o složku výš, označí tu, ze které jsi přišel |
+| řádek `..` | o složku výš (je vždy první v seznamu) |
+| Ctrl+H | zobrazí / skryje skryté soubory |
+| Ctrl+L | pole s cestou; Enter = přejít (`~` funguje, také adresy serverů) |
+| klik na hlavičku sloupce | řazení (složky zůstávají nahoře) |
+| Ctrl+T / Ctrl+W | nová / zavřená záložka |
+| Ctrl+PgDn / Ctrl+PgUp | další / předchozí záložka |
+| Ctrl+, | okno nastavení |
+| F1 | tato dokumentace (funkce *Documentation*) |
+
+**Záložky:** každý lister má vlastní, všechny mají stejnou šířku (dlouhý název se zkrátí), `+` za poslední záložkou přidává novou, `×` zavírá. Záložky se ukládají. Tažením se mění jejich pořadí.
+**Ctrl + tažení záložky** na druhý lister (nebo na ten samý) vytvoří **kopii záložky** se stejnou složkou.
+
+**Kopie celého listeru:** funkce *Copy this lister (all tabs) to the other side* (**Ctrl+Shift+D**) udělá z druhého listeru
+kopii aktivního: stejné záložky, složky a skryté soubory. Funkce *Copy the other lister here* to udělá opačně.
+Dají se přidat na tlačítko (Settings → Buttons → Internal command).
+
+**Okraje listeru:** úzký pruh vedle seznamu je jako parent gadget z Directory Opus: levý klik = o složku
+výš, pravý klik = zpět do předchozí složky.
+
+**Výběr:** kurzor je oddělený od výběru. Pravé tlačítko myši:
+stisknout a táhnout označuje řádky, nebo je odznačuje, pokud první řádek už označený byl. Prostý pravý klik
+přepíná jeden řádek. Funkce Select all / none / invert existují pro aktivní i druhý panel.
+
+**Stavový řádek listeru** (nad seznamem souborů): počet složek a souborů s jejich celkovou velikostí, počet označených
+položek s velikostí, volné místo na disku a počet skrytých položek (když jsou skryté).
+
+**Spodní lišta:** datum a čas, volné místo na disku, RAM, zatížení CPU a verze jádra. Ukazuje také **běžící příkazy**
+spuštěné tlačítky (např. `Running: zip`); po jejich skončení se oba panely samy obnoví. Klik přepíná banky lišty.
+
+## Operace se soubory
+
+| Klávesa | Akce |
+|---|---|
+| F5 | kopírovat výběr do druhého panelu |
+| F6 | přesunout výběr do druhého panelu |
+| F2 | přejmenovat jeden soubor |
+| Shift+F6 | [hromadné přejmenování](#hromadné-přejmenování) |
+| F7 | nová složka |
+| F8, Shift+Delete | smazat natrvalo (vždy se ptá) |
+| Delete | do koše (ptá se) |
+
+Operace běží na pozadí, s oknem průběhu a tlačítkem Cancel. Při konfliktu se program zeptá
+(Overwrite / Skip / Overwrite all / Skip all / Cancel). Složky se kopírují rekurzivně, symlinky zůstávají
+symlinky, atributy se zachovají. Po dokončení se oba panely hned znovu načtou a kurzor zůstane, kde byl.
+Pravý klik na tlačítko operace dělá opačný směr (druhý panel → aktivní).
+
+## Náhledy obrázků a Git
+
+**Náhledy:** Settings → General → Columns:
+- *Mini thumbnails of pictures in the list* – v seznamu se místo ikony obrázku ukáže mini náhled velikosti ikony (16 px),
+- funkce **`view_grid`** (tlačítko *Grid / List*) přepne aktivní lister na **mřížku náhledů** a zpět; stav každého
+  listeru se pamatuje. Velikost dlaždic: *Size of the grid* (Small / Medium / Large). Výběr, kurzor, Enter, F5 …
+  fungují v mřížce stejně jako v seznamu.
+
+Náhledy se dělají na pozadí a ukládají do sdílené cache `~/.cache/thumbnails` (tu používá i Nautilus, Dolphin,
+Thunar …), takže podruhé jsou hned. Fotky z mobilu se otočí podle EXIF.
+
+**Git:** sloupec **Git status** (Settings → Columns, zvlášť pro levý a pravý lister) ukazuje u souborů v repozitáři
+stav: **M** změněný, **A** přidaný, **D** smazaný, **R** přejmenovaný, **U** konflikt, **?** nesledovaný,
+**!** ignorovaný (barevně). Složka má písmeno podle toho nejdůležitějšího uvnitř. Obnoví se sám chvíli po změně
+souboru; klik na záhlaví seřadí změněné soubory k sobě. Mimo repozitář je prázdný. Potřebuje program `git`.
+
+## Porovnání složek a souborů
+
+**`compare`** porovná složky obou listerů **včetně podsložek** (běží na pozadí, dole je vidět `Running: compare`)
+podle jména, času a velikosti, ne podle obsahu. V obou listerech pak označí, co je na té straně **navíc nebo novější**:
+soubor, nebo složku, ve které je něco nového. Copy (F5) pak druhou stranu srovná. Stejný čas a jiná velikost =
+označené na obou stranách.
+
+**`diff`** ukáže **rozdíly dvou textových souborů** (`diff -u`): přidané řádky zeleně, odebrané červeně, místa změn
+modře, nahoře souhrn „+N / −M řádků“. Které soubory: dva označené v aktivním listeru, nebo jeden tady a jeden
+označený ve druhém listeru, nebo soubor stejného jména ve složce druhého listeru.
+
+## Archivy (AVFS)
+
+Enter na archivu (tar, tar.gz, tar.bz2, tar.xz, zip, rar, 7z, deb, rpm a další) ho otevře jako složku.
+Cesta se ukazuje jako `/cesta/soubor.tar.gz#/složka` a pole s cestou má oranžový rámeček. `..` z kořene
+archivu vrátí do skutečné složky a označí archiv. **Z archivu se dá kopírovat ven, zápis dovnitř
+(přesun, mazání, přejmenování, nová složka) je zakázaný.**
+
+Program sám připojí FUSE démona `avfsd` na `~/.avfs`, pokud je v PATH (jinak spusť `mountavfs`). Mountpoint
+mění `OPUSFM_AVFS`, program `OPUSFM_AVFSD`; odpojení: `fusermount -u ~/.avfs`. Potřebuješ přístup k `/dev/fuse`.
+
+## Servery: SFTP, FTP, SMB, WebDAV
+
+Připojení jde přes GVfs, tedy stejně jako ve správcích souborů GNOME. Server se připojí jako složka přes
+GVfs FUSE, takže kopírování, mazání, prohlížeč, editor i přehrávač fungují jako na místním disku.
+
+**Do pole cesty** (Ctrl+L) napiš adresu a stiskni Enter:
+
+    sftp://uzivatel@server/adresar
+    sftp://uzivatel@server:2222/adresar      (jiný port)
+    ssh://uzivatel@server/                   (totéž co sftp)
+    ftp://server/
+    smb://server/sdileni
+    dav://server/cesta   davs://server/cesta
+
+Otevře se okno GTK, které se zeptá na heslo (SFTP používá i tvůj SSH klíč a agenta). Po připojení se panel
+přepne na složku serveru a server se objeví i ve sloupci médií (tlačítko ⏏ = odpojit).
+
+**Správce spojení:** tlačítko *Connections* (`connect`, Ctrl+Shift+K) otevře okno se seznamem serverů.
+U každého nastavíš název, **skupinu** (servery se stejnou skupinou se v seznamu řadí pod společný nadpis),
+protokol, host, port, uživatele, výchozí složku a **heslo**. Dvojklik nebo *Connect* server připojí.
+Seznam je v `~/.config/opusfm/connections.conf`.
+
+- **Hesla** se ukládají jen do systémové klíčenky (libsecret; USE flag `libsecret`, potřebuje běžící službu
+  klíčenky, např. gnome-keyring nebo KeePassXC), která je šifruje. Do `connections.conf` se nikdy nezapisují.
+- **Seznam serverů** (adresy, jména, porty, složky) je v klíčence taky, zašifrovaný jako položka „OpusFM: saved servers“.
+  V `connections.conf` je pak jen poznámka, že seznam je v klíčence; bez klíčenky tohoto uživatele ho nikdo nepřečte.
+  Starý nešifrovaný soubor se do klíčenky přesune sám při prvním otevření. Bez libsecret zůstane soubor čitelný
+  jen pro tvůj účet (práva 0600). Zamčená klíčenka: okno Connections nic nezmění, dokud ji neodemkneš.
+  Zaškrtni *Save the password in the keyring*. Bez uloženého hesla se zeptá GVfs jako dřív. Pokud server heslo
+  odmítne, objeví se běžný dotaz.
+- **SSH klíče:** tlačítko *Import ssh config* vytvoří z `~/.ssh/config` položky SFTP (skupina „SSH config“).
+  Jako host se použije alias a `ssh` si sám vezme IdentityFile, port, uživatele i ProxyJump z konfigurace,
+  takže přihlášení klíčem funguje bez čehokoli uloženého zde. Klíč se zadává v `~/.ssh/config`, GVfs jinou cestu nemá.
+- Adresu bez ukládání zadáš do cestového pole panelu, např. `sftp://uzivatel@host/`.
+
+Pokud se po připojení soubory neukážou, chybí `gvfs` s `USE=fuse` nebo neběží `gvfsd-fuse`.
+
+## Vestavěné nástroje
+
+### Prohlížeč a editor textu
+
+Funkce *View* (jen čtení) a *Edit* otevřou soubor ve vlastním okně. S GtkSourceView 5 se zvýrazňuje syntaxe;
+jazyk se pozná podle přípony, typu obsahu a řádku `#!`. Ve file types je lze nastavit jako `@view` a `@edit`.
+
+### Prohlížeč obrázků
+
+Funkce *View picture* (`@image`). Zoom, posun myší, otáčení, celá obrazovka, tlačítka pro předchozí a další
+obrázek ve složce (klávesy fungují také). Delete přesune obrázek do koše (ptá se). Obrázky se ve výchozím
+stavu při dvojkliku otevírají tady.
+
+### Přehrávač (mpv)
+
+Funkce *Play* (`@play`). Používá **libmpv** v okně OpusFM a bere tvoji konfiguraci z `~/.config/mpv`
+(`mpv.conf`, `input.conf`, skripty). Volby, které by otevřely vlastní okno (`vo`, `fullscreen`, `geometry`…),
+se ignorují. Video a hudba se při dvojkliku otevírají tady.
+
+- Ovládání se nahoře i dole **samo skrývá** po chvíli bez pohybu myši, i na celé obrazovce.
+- Horní lišta ukazuje číslo skladby a název (u videa), seznam souborů ve složce tvoří playlist.
+- **Esc** zavře okno (na celé obrazovce nejdřív ji opustí). Ostatní klávesy jdou do mpv podle tvého `input.conf`.
+- **Audio** se otevře v malém okně: lišta s názvem a ovládání. Pokud je ve složce `cover`, `folder` nebo
+  `front` s příponou jpg / jpeg / png / webp, ukáže se obal. Tlačítko vpravo otevře **seznam skladeb**.
+- **Dock / Undock:** tlačítko se šipkou dolů (**Dock**) sklopí audio přehrávač do dolní části hlavního okna jako
+  proužek: miniatura obalu 32 × 32, název skladby, ovládání, seznam skladeb a tlačítko **Undock**, které přehrávač vrátí jako okno.
+  Hudba hraje dál a správce souborů se používá normálně. Klik na miniaturu nebo název také udělá Undock (velký obal se ukazuje jen u přehrávače v okně), ✕ přehrávání zastaví.
+  Nová audio skladba nahradí tu, která hraje, a otevře se ve stejné podobě (okno nebo dock).
+
+### Markdown viewer
+
+Soubory `.md` a `.markdown` se při dvojkliku otevřou naformátované (také funkce *Markdown viewer* a `@markdown`).
+Umí nadpisy, tučné písmo, kurzívu, přeškrtnutí, kód v řádku i v blocích, odrážky, číslované a zaškrtávací
+seznamy, citace, vodorovné čáry, klikací odkazy a tabulky (se zarovnáním podle `:---:`). Obrázky se
+ukážou jako `[image: popis]`. Tabulky, bloky kódu a citace jsou v rámečcích s odsazením.
+
+**Odkazy:** webové adresy a `mailto:` se otevřou v systému, odkazy na nadpisy (`#nazev-nadpisu`, třeba obsah
+na začátku) posunou text a odkazy na soubory se hledají vedle otevřeného souboru (další `.md` se otevře
+v novém okně). Okno se otevírá na 70 % šířky a 85 % výšky monitoru. Esc okno zavře.
+
+### Náhledové okno
+
+*Preview window* (Ctrl+P) otevře okno, které **sleduje kurzor** v aktivním panelu: ukáže obrázek, začátek
+textu, obsah složky nebo informace o souboru. Esc ho zavře, klávesnice zůstává v hlavním okně.
+
+## Terminál, příkazová řádka, SSH
+
+| Funkce | Klávesa | Co dělá |
+|---|---|---|
+| Terminal in the current folder | Ctrl+Shift+T | terminál ve složce aktivního panelu (tvůj `$SHELL`, např. zsh) |
+| Command line | Ctrl+Shift+C | zeptá se na příkaz, spustí ho ve tvém shellu v aktuální složce a okno nechá otevřené |
+| SSH session | | `ssh …` v okně terminálu |
+
+Terminál je vždy externí a spustí se ve správné složce (vestavěný VTE terminál byl odstraněn): `$TERMINAL`, `x-terminal-emulator`, konsole,
+gnome-terminal, xfce4-terminal, kitty, alacritty, foot, wezterm, lxterminal nebo xterm.
+Terminály kitty, alacritty a foot dostanou třídu okna **`opusfm-terminal`**, takže v tilingovém správci oken jde pro ně nastavit
+plovoucí okno. V Hyprlandu (`hyprland.conf`):
+
+    windowrule = float on, match:class ^(opusfm-terminal)$
+    windowrule = size 1000 600, match:class ^(opusfm-terminal)$
+    windowrule = center on, match:class ^(opusfm-terminal)$
+
+(zápis pro novější Hyprland; starší verze používají `windowrulev2 = float, class:^(opusfm-terminal)$` a podobně).
+
+Který terminál se použije, určuje `$TERMINAL` (např. `export TERMINAL=kitty`).
+
+## Aplikace (záložka Apps)
+
+Funkce **`apps`** otevře v aktivním listeru záložku s **nainstalovanými aplikacemi** (ze stejných `.desktop` souborů
+jako menu prostředí): nahoře **kategorie jako složky** (Graphics, Internet, Multimedia, Office …), pod nimi všechny
+aplikace abecedně. Psaním skočíš na aplikaci („gim“ → GIMP), **Enter / dvojklik** ji spustí, BackSpace vrátí z kategorie.
+
+**F5 do záložky Apps** otevře soubory vybrané ve druhém listeru **v aplikaci pod kurzorem** – vybereš fotky, kurzor
+v Apps stojí na GIMPu, F5 a fotky se otevřou v GIMPu. Velikost ikon se řídí volbou *Size of the grid*.
+
+## Torrenty (záložka Torrents)
+
+Funkce **`torrents`** otevře v aktivním listeru záložku s torrenty **Transmission**: běžícího `transmission-daemon`,
+nebo transmission-qt / -gtk se zapnutým vzdáleným přístupem (*Preferences → Remote → Allow remote access*).
+OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (jeho RPC přes HTTP).
+
+- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav.
+- **Mezerník** pozastaví / spustí vybrané, **Delete** je odebere (s daty, nebo bez nich), **Enter / dvojklik** otevře
+  složku torrentu ve druhém listeru (torrent s jedním souborem ukáže v jeho složce; v Settings → Services jde
+  přepnout na „jen ukázat“). Tlačítka v hlavičce dělají totéž, **+** přidá magnet odkaz.
+- **F5 do záložky Torrents** přidá `.torrent` soubory vybrané ve druhém listeru.
+
+Adresa, jméno a heslo jsou v **Settings → Services**. Výchozí adresa je `http://localhost:9091` (cesta
+`/transmission/rpc` se doplní sama). Heslo se ukládá do systémové klíčenky; bez libsecret do `buttons.conf`.
+Když se OpusFM nepřipojí, záložka napíše proč (nedostupná adresa, 401 = špatné heslo, 403 = adresa
+není v `rpc-whitelist`).
+
+## Git a GitHub
+
+**Sloupec Git** ukazuje stav souborů (M, A, D, ?, !) a **stavový řádek** listeru větev repozitáře se šipkami
+↑ (commity napřed) a ↓ (pozadu), např. `⎇ main ↑2`. Obojí běží, když je sloupec Git zapnutý.
+
+Funkce na tlačítka pracují s repozitářem složky v aktivním listeru:
+
+| Funkce | Co dělá |
+|---|---|
+| `git_pull` | `git pull --ff-only` |
+| `git_push` | `git push` |
+| `git_commit` | zeptá se na zprávu a commitne **vybrané soubory** (nic nevybráno = všechny změny včetně nových a smazaných souborů) |
+| `git_log` | historie (graf, větve, autoři) v okně |
+| `git_diff` | změny vybraných souborů (nebo celé složky) proti poslednímu commitu, barevně |
+| `git_publish` | složku dá na GitHub: `git init`, vše přidá, první commit, založí repozitář se jménem složky (zeptá se private / public), nastaví `origin` a pushne |
+
+Heslo k SSH klíči se zeptá okénkem (`opusfm-askpass`), když klíč nedrží ssh-agent.
+
+**Záložka GitHub** (funkce **`github`**, USE flag `github`) ukáže tvoje repozitáře: název, popis, jazyk, hvězdičky
+a datum posledního pushe. Psaním se filtruje, **Enter** repozitář **naklonuje do složky druhého listeru** (přes SSH
+tvým klíčem, nebo HTTPS) a otevře ho; když už tam je, jen ho otevře. Jméno a token jsou v **Settings → Services**:
+bez tokenu jsou vidět veřejné repozitáře, s tokenem (github.com → Settings → Developer settings → Personal access
+tokens) i soukromé. Token se ukládá do systémové klíčenky.
+
+Tlačítko **+** v záložce založí **nový repozitář** na GitHubu (název, popis, private / public) a hned ho naklonuje do
+druhého listeru. **F2** změní popis repozitáře. **F8 / Delete** na repozitáři ho na GitHubu **smaže** – napřed je ale nutné opsat jeho celý název
+(`lotrando/projekt`), jako na webu; lokální klon zůstane. Obojí potřebuje token s právem zakládat / mazat
+(classic: scope `repo` a `delete_repo`; fine-grained: *Administration: Read and write*).
+
+Klonování ukazuje **průběh** (procenta, rychlost) a jde **zrušit** (Cancel – napůl stažená složka se smaže). Když
+GitHub odmítne SSH klíč a token je zadaný, naklonuje se to samo znovu **přes HTTPS s tokenem** (token se do
+`.git/config` neukládá). Když klonování selže, je vidět celá zpráva Gitu.
+
+Přepínač **Mine / All of GitHub** v hlavičce záložky hledá v **celém GitHubu**: napiš dotaz (třeba
+`file manager language:c++ stars:>100`), Enter, a ukáže se 50 výsledků s nejvíc hvězdičkami (`vlastník/název`).
+Enter na výsledku ho naklonuje (cizí repozitáře přes HTTPS) do druhého listeru. Bez tokenu dovolí GitHub jen pár
+hledání za minutu, s tokenem víc.
+
+## Tox chat
+
+Když je OpusFM sestavený s Tox (USE flag `tox`, závislosti `net-libs/tox[av]`, PipeWire, libsoup 3 a qrencode), funkce **`tox`**
+(dej si ji na tlačítko) otevře v aktivním listeru novou záložku se **seznamem kontaktů**. Klik na kontakt otevře
+v té záložce **konverzaci**.
+
+- **Zprávy:** pole dole, Enter odešle. ✓ = odesláno, ✓✓ = doručeno. Je vidět, když druhá strana píše.
+- **Posílání souborů:** vyber soubory ve druhém listeru a dej **Copy (F5)** do záložky s chatem.
+  Složky se neposílají (zabal je tlačítkem pro archiv). Limit je 64 MB na soubor, stejně jako v toxchat-gtk a na Androidu.
+- **Přijaté soubory** se ukládají do složky příloh profilu; tlačítko *Show in the lister* je ukáže ve druhém listeru.
+- **Obrázky** (jpg, png, gif, webp) jsou v chatu vidět jako náhled (nejvýš 320 px); klik je otevře v prohlížeči obrázků OpusFM.
+- **Odkazy** ve zprávách jdou kliknout (otevřou se v prohlížeči). Volba **Link previews** v seznamu kontaktů k nim
+  ukáže kartu s titulkem, popisem a obrázkem stránky (OpenGraph). Je stejná jako v toxchat-gtk a ve výchozím stavu
+  vypnutá: stránka při stažení náhledu vidí tvoji IP adresu. Adresy do lokální sítě se nestahují nikdy.
+- **Hovor:** tlačítko 📞 *Call* v hlavičce chatu. Probíhající hovor je proužek nad lištou tlačítek
+  (Zvednout / Odmítnout, Ztlumit, Zavěsit) a funguje, i když chat zavřeš nebo přepneš záložku.
+- **Kontakty** mají avatary (obrázek kontaktu, jinak barevná iniciála) s tečkou stavu. *Add contact* (Tox ID), *Copy my Tox ID*,
+  **QR kód** mého Tox ID (naskenuje ho mobil), žádosti o přátelství se přijímají nahoře v seznamu.
+- **← Contacts** vrátí seznam kontaktů, **📁 Folder** udělá ze záložky zase obyčejnou složku.
+  Záložka s chatem se pamatuje jako ostatní záložky.
+
+**Profil** je společný s toxchat-gtk (`~/.local/share/toxchat-gtk`, jinak `$TOXCHAT_DIR`): stejné Tox ID,
+kontakty i historie. Oba programy **nesmí běžet zároveň** (braly by si Tox ID); když toxchat-gtk běží, OpusFM
+Tox nespustí a v záložce napíše proč. Profil zamčený heslem se odemkne oknem s heslem.
+Tox běží, dokud běží OpusFM (i schovaný v tray), takže zprávy a hovory chodí s upozorněním.
+
+## Hromadné přejmenování
+
+Označ soubory a stiskni **Shift+F6** (funkce *Batch rename*). Okno obsahuje:
+
+- **Search / Replace** (volitelně regulární výraz),
+- **Name template** s `{name}` (původní jméno bez přípony) a `{n}` (počítadlo),
+- počítadlo: začátek, krok a počet číslic,
+- velikost písmen: beze změny, malá, VELKÁ, Každé Slovo Velkým.
+
+Přípona se zachovává. Dole je **živý náhled** „starý → nový", který hlásí `[invalid name]`, `[duplicate]`
+a `[already exists]`. Přejmenování se provádí ve dvou krocích přes dočasná jména, takže funguje i
+na prohazování jmen.
+
+## Tlačítková lišta
+
+Lišta pod listery je mřížka tlačítek (řádky × sloupce). Může mít víc **bank**: stránek tlačítek, mezi kterými
+se přepíná klikem do spodní lišty nebo funkcemi *Next / Previous bank*. Vedle mřížky je **sloupec cest**
+(HOME, DOWNLOADS…, nahoře připojené disky); jeho stranu a šířku nastavíš v Settings → General → Window.
+
+### Jak tlačítko funguje
+
+- **Každé tlačítko má dvě funkce:** jednu na **levý klik** a druhou na **pravý klik**.
+- Tlačítko s druhou funkcí má v pravém horním rohu **ohnutý roh** v barvě té druhé funkce.
+- Pravá funkce se spustí **až při uvolnění** myši. Dokud tlačítko držíš, ukazuje popisek a barvy pravé funkce,
+  takže vidíš, co se stane.
+- Funkce pracují s **aktivním listerem** (ten s barevným rámečkem) a s **druhým listerem** jako cílem.
+  Příklad: *F5 – Copy* zkopíruje vybrané soubory z aktivního listeru do složky druhého.
+- Když nic vybraného není, většina funkcí vezme soubor **pod kurzorem**.
+- Každá funkce může mít **klávesovou zkratku**. Zkratka u tlačítka má přednost před vestavěnou klávesou
+  (zkratka F6 dána tlačítku *Rename* znamená, že F6 už nespouští Move).
+
+### Úpravy: Settings → Buttons
+
+- Klikni na tlačítko v náhledu lišty a vpravo uprav **levou** a **pravou** funkci: popisek, barva textu
+  a pozadí, funkce, zkratka (klikni do pole *Shortcut* a stiskni klávesu; Delete ji smaže).
+- Pravá funkce bez popisku má popisek levé.
+- **Přetažení** tlačítka na jiné místo je prohodí, **s Ctrl** se tlačítko zkopíruje.
+- Nahoře se nastaví počet **řádků, sloupců a bank**.
+- *Restore original* vrátí tlačítko do výchozího stavu.
+
+### Typy funkcí
+
+| Typ | Co dělá | Příklad |
+|---|---|---|
+| **Internal command** | vestavěná funkce OpusFM (tabulka níže) | `copy`, `view`, `checksum` |
+| **Custom command** | příkaz pro shell s placeholdery | `xdg-open {F}` |
+| **Shell script (sh)** | spustí sh skript s parametry | `~/bin/pack.sh {A}` |
+
+Cesty mají vlastní funkce: `goto ~/Downloads` otevře složku v aktivním listeru, `goto_other ~/Downloads`
+ve druhém. Na tlačítcích cest bývá `goto` vlevo a `goto_other` vpravo.
+
+### Placeholdery v příkazech
+
+OpusFM je nahradí skutečnými hodnotami. Jména se samy dají do uvozovek, takže mezery a diakritika nevadí.
+
+| Placeholder | Hodnota |
+|---|---|
+| `{f}` / `{F}` | jméno / celá cesta prvního vybraného souboru |
+| `{a}` / `{A}` | jména / celé cesty **všech** vybraných souborů |
+| `{p}` | složka aktivního listeru |
+| `{op}` | složka **druhého** listeru (cíl) |
+| `{lp}` / `{rp}` | složka levého / pravého listeru |
+| `{of}`, `{oF}`, `{oa}`, `{oA}` | totéž, ale výběr **druhého** listeru (předpona `o`) |
+| `{fE}`, `{aE}` … | bez přípony (přípona `E`) |
+| `{uf}`, `{ua}` … | výběr po příkazu **zůstane** (předpona `u`; jinak se zruší) |
+| `{vHOME}` | proměnná prostředí (`v` + jméno) |
+| `{Rs{otázka}{výchozí}}` | před spuštěním se **zeptá** na text; vkládá se doslova, dej ho do apostrofů |
+
+**Předpony příkazu** (na začátku pole):
+
+- `progress:` – běží na pozadí s malým oknem a ukazatelem procent (pro `yt-dlp`, `rsync --info=progress2`, `ffmpeg`…),
+- `terminalwait:` (nebo `terminal:`) – spustí příkaz v okně terminálu, aby byl vidět výstup.
+
+Bez předpony příkaz běží tiše na pozadí, ve spodní liště je vidět `Running: …` a po skončení se oba listery obnoví.
+
+**Příklady z výchozí sady:**
+
+```
+Unpack            shell for f in {a}; do 7z x "$f" -o{op}; done
+Create ZIP        shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+YT Opus Audio     shell progress: yt-dlp -f bestaudio --extract-audio --audio-format opus '{Rs{YouTube URL (audio)}{}}'
+```
+
+### Zápis v buttons.conf
+
+Všechno z Settings → Buttons se ukládá do `~/.config/opusfm/buttons.conf`. Dá se upravit i ručně:
+
+```
+[layout]
+rows=6            # řádky lišty
+cols=8            # sloupce
+banks=1           # počet bank
+
+[b0.2]            # banka 0, tlačítko 2 (počítá se po řádcích zleva)
+key=F5            # zkratka levé funkce
+label=F5 - Copy
+fg=rgb(0,0,0)     # barva textu
+bg=rgb(246,211,45)
+left=copy         # funkce levého kliku
+right_label=Copy As
+right_bg=rgb(94,92,100)
+right=copy_as     # funkce pravého kliku (right_key = její zkratka)
+
+[b1000.0]         # 1000 = sloupec cest
+label=HOME
+left=goto ~
+right=goto_other ~
+```
+
+### Vestavěné funkce
+
+| Oblast | Funkce |
+|---|---|
+| Soubory | Copy / Move (oběma směry), Delete, Move to trash, Make directory, Rename, **Batch rename** |
+| Navigace | Parent directory, Go to directory, Edit the path, Mirror, Swap, Reload, Hidden files, **Copy lister** (oběma směry) |
+| Výběr | Select all / none / invert (pro oba panely) |
+| Záložky a banky | New / Close / Next / Previous tab, Switch to the other lister, Next / Previous bank |
+| Nástroje | View, **Markdown viewer**, Edit, Image viewer, Play, **Preview window** |
+| Terminál a servery | **Terminal**, **Command line**, **SSH**, **Connect to a server**, **Saved servers** |
+| Soubory navíc | **Version** (`version`), **Edit comment** (`comment`), **Checksum** (`checksum`), **Compare folders** (`compare`), **Differences** (`diff`), **Grid of thumbnails** (`view_grid`), **Applications** (`apps`) |
+| Ostatní | Run a command, Run an sh script, **Documentation**, Settings, Open OpusFM as root, Quit |
+
+Zkratky nastavené u tlačítka mají přednost před vestavěnými. Výchozí klávesy mají jen operace
+F1, F2, F5–F8, Delete, Shift+F6, Ctrl+P, Ctrl+Shift+T / C / D / K, Ctrl+, a záložky.
+
+## Typy souborů
+
+**Settings → Edit file types…** je seznam pravidel; první shoda vyhrává. Pravidlo pozná adresář, soubor,
+spustitelný soubor, symlink, skrytou položku, příponu (`jpg png webp`), masku jména (`*.log`) nebo
+MIME typ (`video/*`). Nastavuje **barvu textu a pozadí celého řádku** a to, **čím se soubor otevře**:
+
+| Hodnota `open` | Otevře |
+|---|---|
+| (prázdné) | výchozí program systému (obrázky, video, audio a Markdown mají vlastní vestavěný) |
+| `@view` / `@edit` | vestavěný prohlížeč / editor textu |
+| `@image` | prohlížeč obrázků |
+| `@play` | přehrávač mpv |
+| `@markdown` | Markdown viewer |
+| jiný příkaz | tvůj příkaz, např. `mpv {F}` |
+
+## Disky a média
+
+Připojené disky, flashky a servery se samy objeví **na začátku sloupce cest** a po odpojení zmizí (médium odpojené přes ⏏ ale zůstane jako ztlumené tlačítko: levým klikem se připojí znovu, pravým se zapomene)
+Tlačítko média je rozdělené: název (dvě třetiny) otevře médium v aktivním listeru a třetina **⏏** ho odpojí.
+Tlačítka cest (HOME, `/`, `/tmp`…) jsou jedno tlačítko: **levý klik** otevře cestu v levém listeru, **pravý klik** v pravém. V **Settings → Disks and media** se nastaví jejich barvy, odebírají se cesty,
+přesouvají se a přidávají vlastní složky.
+
+## Spuštění jako root
+
+Funkce *Open OpusFM as root* (nebo zástupce `opusfm-root`) spustí druhou instanci přes `sudo`. Heslo
+se zeptá **grafické okno** (`opusfm --askpass`) a pamatuje si ho pro celou relaci. Root instance má
+**tmavý režim** a v titulku je to poznat. Při prvním spuštění si **převezme nastavení uživatele**,
+potom má svoji kopii v konfiguraci roota.
+
+## Konfigurační soubory a proměnné
+
+Vše je v `~/.config/opusfm/` (respektuje se `$XDG_CONFIG_HOME`):
+
+| Soubor | Obsah | Přepíše proměnná |
+|---|---|---|
+| `state.conf` | okno, záložky, šířky sloupců, skryté soubory, aktivní lister a banka | `OPUSFM_STATE` |
+| `buttons.conf` | tvoje změny tlačítek, layout, barvy médií, zkratky | `OPUSFM_BUTTONS` |
+| `filetypes.conf` | pravidla typů souborů | `OPUSFM_FILETYPES` |
+| `connections.conf` | uložené servery (hesla jen v klíčence) | |
+| `debug.log` | ladicí záznam | `OPUSFM_DEBUG=0` ho vypne |
+
+**Tlačítko „.." (nadřazená složka)** (Settings → General): buď segment na každém řádku (výchozí), nebo **jeden pruh** podél
+celého seznamu, nebo vypnuté. Ikony složek a souborů v seznamech se dají zvlášť skrýt. Obojí se ukládá do `buttons.conf`
+v sekci `[ui]` jako `up_mode` (`rows` / `strip` / `off`), `up_width` (šířka tlačítka `..` v px, 16–160, výchozí 36), `icons_dirs` a `icons_files` (`0` = skryté).
+Sloupce **Owner** a **Group** (vlastník a skupina souboru, za sloupcem Mode) jsou výchozně skryté; zapnou se v Settings → General
+nebo v `[ui]` jako `col_owner` a `col_group` (`1` = zobrazit). Dají se podle nich i řadit.
+
+**Písma** (Settings → General → Fonts): zvlášť pro seznamy souborů a pole cest, tlačítka, záložky a spodní lištu.
+Ukládají se do `buttons.conf` v sekci `[ui]` jako `font_list`, `font_buttons`, `font_tabs` a `font_status`
+(zápis jako `Noto Sans Bold 11`; prázdné = písmo motivu). Změna se projeví hned, šířky sloupců seznamu se přeměří
+vždy při startu.
+
+Staré soubory `*.ini` se při prvním spuštění přejmenují na `*.conf`. Ukládání stavu se dá vypnout
+v **Settings → General** (je tam i *Save now*).
+
+Další proměnné: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archivy), `OPUSFM_DOC` (soubor dokumentace).
+
+**Příkazy v buttons.conf** (`left = shell …`): odpověď na dotaz `{Rs{text}{výchozí}}` se vkládá **doslova**, proto ji v příkazu dej
+do apostrofů: `yt-dlp -x '{Rs{URL}{}}'`. Předpona `progress:` spustí příkaz na pozadí a uprostřed okna ukáže malé okno s ukazatelem procent (čte je z výstupu programu, hodí se pro `yt-dlp`, `rsync --info=progress2`, `ffmpeg`...) a tlačítkem Cancel; po chybě ukáže poslední řádky výstupu. Předpona `terminalwait:` (nebo `terminal:`) spustí příkaz v okně terminálu,
+aby byl vidět průběh: `left = shell terminalwait: yt-dlp -x '{Rs{URL}{}}'`.
+
+**YouTube** (*YouTube: search, play, download*, `Ctrl+Alt+Y`, funkce tlačítka `youtube`): okno s polem pro hledání (nebo adresa videa, playlistu
+či kanálu), seznamem výsledků (název, kanál, délka) a tlačítky **Play** (vestavěný přehrávač nad seznamem nebo vedle něj, dvojklik; další video ho znovu použije; místo přepíná tlačítko **Player: above / beside**, volba i velikost okna (zvlášť pro obě rozložení) se pamatují v `[ui]` jako `yt_layout = top` nebo `side`, `yt_size_top` a `yt_size_side`, např. `760x800`), **Download audio** (výchozí je **opus**, což je zvuk, který YouTube stejně dává; jiný formát se nastaví v `[ui]` souboru
+`buttons.conf` jako `yt_audio = mp3`, `m4a`, `flac` …) a **Download video** (mkv). Stahování jde do složky aktivního listeru a ukazuje okno s průběhem; vybrat jich jde víc najednou
+(Ctrl / Shift klik). Hledání dělá `yt-dlp` bez API klíče a bez účtu; potřebuješ ho nainstalovaný (v Gentoo USE flag `yt-dlp`,
+pro převod zvuku a spojení videa se zvukem i `ffmpeg`).
+
+**Hledání souborů** (*Find files*, `Ctrl+F`, funkce tlačítka `find`): maska jména (`*.jpg; *.png`, víc masek oddělených `;` nebo `,`),
+volitelně text uvnitř souborů, složka, ve které se začne, a volby *Subfolders*, *Case sensitive* a *Hidden items*. Hledá se na pozadí
+(tlačítko se změní na *Stop*), výsledky se plní do seznamu (nejvýš 5000) a dvojklik ukáže soubor v aktivním listeru.
+Výsledky se dají vybírat (Ctrl / Shift klik) a tlačítky pod seznamem **zobrazit v listeru, prohlédnout (F3), kopírovat nebo přesunout do druhého listeru** a **smazat (do koše)**.
+Hledání textu v souborech rozlišuje velká a malá písmena jen u ASCII.
+
+**Práva a vlastník** (*Permissions and owner*, `Alt+Enter`, funkce tlačítka `perms`): políčka čtení / zápis / spuštění pro vlastníka,
+skupinu a ostatní, bity set user ID / set group ID / sticky, osmičkový zápis, změna vlastníka a skupiny (potřebuje root) a volba
+*Include everything inside folders*. Odkazy se nemění. Platí pro vybrané položky aktivního listeru (ne v archivu).
+
+**Přehrávač (dock):** zda byl zvukový přehrávač zadokovaný na spodní liště, si OpusFM pamatuje i po restartu (`player_docked` v `[ui]` souboru
+`buttons.conf`); další přehrávač pak začne tak, jak jsi ho naposled nechal.
+
+**Přehrávač:** ve videu jsou v ovládací liště dvě tlačítka, **Audio track** a **Subtitles**: otevřou seznam stop (jazyk, název, kodek) a kliknutí stopu přepne, titulky jdou vypnout volbou *Off*. V Settings → General je *Video decoding*: výchozí je dekódování na GPU, kde to jde (`hwdec=auto-safe`; když
+karta nebo ovladač nestačí, mpv samo přejde na procesor), případně jen procesor. Ukládá se jako `mpv_hwdec` (`auto-safe` / `no`)
+v `[ui]` souboru `buttons.conf`; vlastní `hwdec` v `~/.config/mpv/mpv.conf` má přednost. Funkce tlačítka **Play a web address**
+(`left = play_url`) se zeptá na adresu a pustí ji v přehrávači (YouTube a další přes `yt-dlp`, který mpv použije samo,
+je-li nainstalovaný; v Gentoo USE flag `yt-dlp`).
+
+## Architektura
+
+    GtkDirectoryList (async, monitorovaný)
+      → GtkFilterListModel (skryté soubory)
+      → GtkSortListModel (složky první + sloupec)
+      → GtkFlattenListModel [řádek ".." + seznam]
+      → GtkMultiSelection → GtkColumnView
+
+Model je líný, takže seznam zůstane plynulý i u velkých složek. Binárka má jen kód OpusFM (~10 000 řádků
+C++); GTK4, libmpv, GtkSourceView a GVfs se berou jako dynamické knihovny.
+
+| Soubor | Úloha |
+|---|---|
+| `main.cc` | aplikace, příkazy tlačítek, klávesy, stavový řádek |
+| `filepanel.*` | panel se seznamem souborů, záložky, výběr |
+| `buttonbar.*`, `buttoncfg.*`, `buttoned.*` | lišta tlačítek, její soubor a editor |
+| `filetypes.*`, `ftedit.*` | typy souborů a jejich editor |
+| `fileops.*` | kopírování, přesun, mazání, průběh |
+| `avfs.*` | archivy |
+| `textedit.*`, `imageview.*`, `mpvview.*`, `mdview.*`, `preview.*` | vestavěné nástroje |
+| `termwin.*`, `batchrename.*`, `connections.*` | terminál, hromadné přejmenování, uložené servery |
+| `shellcmd.*` | příkazy tlačítek a typů souborů (placeholdery, průběh, terminál) |
+
+## Stav a plán
+
+**Hotovo (výběr):** dva listery se záložkami (stejně široké, záložka „+“), vestavěný prohlížeč, editor, obrázky, Markdown,
+přehrávač mpv (dock na spodní liště, YouTube adresa, přepínač zvuku a titulků, GPU dekódování), servery přes GVFS,
+archivy přes AVFS, hromadné přejmenování, hledání souborů, práva a vlastník, tlačítková lišta
+s editorem (druhá funkce na pravém kliku, zalomený roh), sloupec cest a médií (odpojené médium jde znovu připojit),
+příkazy s dotazy `{Rs{…}{…}}`, okno s průběhem (`progress:`), stavový řádek nad seznamem se součty a volným místem,
+YouTube Viewer s přehrávačem nad seznamem nebo vedle něj, potvrzovací dialogy a okno kopírování s průběhem souboru i celé úlohy
+(rychlost, zbývající čas), tlačítko **Close** ve vieweru, editoru a přehrávači, výchozí `buttons.conf` a typy souborů při prvním startu.
+Terminál je vždy externí (vestavěný VTE byl odstraněn).
+Dále **Dirsize** (`dirsize`: velikosti složek přímo ve sloupci Size, rostou během výpočtu; vybrané složky, jinak všechny; virtuální souborové systémy a jiné disky se přeskakují), **Copy as** / **Move as** (`copy_as`, `move_as`: kopie nebo přesun pod novým jménem
+do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky), pamatované
+zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
+tlačítky; přepíná se v Settings → General (*Address line of the panels*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → General (*Status line of the panels*) nebo `status_pos=top`. Změřené velikosti složek
+se pamatují (společně pro všechny záložky), dokud se složka nezmění.
+
+**Nápady, které přijdou na řadu:**
+- Procházení YouTube (vyhledávání, kanál, playlist) jako virtuální seznam v listeru: Enter přehraje, klávesa stáhne.
+- Fronta úloh s průběhem (kopírování a mazání vedle sebe, pozastavit / zrušit) a volitelné kopírování přes `rsync`.
+- Dialogy: barvy tlačítek podle akce (jako v liště), v „File exists“ starý a nový soubor vedle sebe (velikost, datum);
+  okno průběhu až po 300 ms, aby krátké úlohy neblikaly.
+- Záložky složek a synchronizace složek, vrácení poslední operace (undo).
+- **Check Fit** (jako v Directory Opus na Amize): spočítá, jestli se vybrané soubory vejdou do cíle v druhém listeru
+  (volné místo cílového disku), dřív než začne kopírování.
+- Torrenty z více strojů najednou: seznam serverů Transmission v Settings → Services (jako Connections), každá záložka
+  Torrents patří jednomu (`@torrents/raspi` …).
+- Přetahování záložek bez Ctrl a textové soubory ve výchozím nastavení ve vestavěném prohlížeči.
+
+**Známé a otevřené:**
+- AV1 se dekóduje programově, pokud ho grafická karta hardwarově neumí (H.264 a HEVC jdou přes GPU).
+- Změny jsou psané bez možnosti kompilace v prostředí, kde vznikají; ověřují se při `emerge`, takže se čas od času objeví
+  překlep, který se opraví v další verzi.
+
+## Řešení potíží
+
+- **Server se nepřipojí / soubory nejsou vidět:** zkontroluj `gnome-base/gvfs[fuse]` a zkus
+  `gio mount sftp://uzivatel@server/`.
+- **Archiv nejde otevřít:** potřebuješ `sys-fs/avfs` a přístup k `/dev/fuse`.
+- **WebP obrázky se neotevřou:** chybí loader pro gdk-pixbuf (`gui-libs/gdk-pixbuf-loader-webp`) a po jeho instalaci restart programu.
+- **Video se otevírá v externím mpv:** OpusFM je bez USE `mpv` nebo chybí `media-video/mpv[libmpv]`.
+- **Zvýrazňování syntaxe chybí:** chybí USE `sourceview` nebo `gui-libs/gtksourceview:5`.
+- **Něco nefunguje a nevíš proč:** `~/.config/opusfm/debug.log` zaznamenává, co program dělá.
+
+## Autoři
+
+Program navrhl, vede a testuje **Klika Miroslav**: rozhoduje, co se postaví, jak se to má chovat,
+a každou verzi zkouší na skutečném systému (Gentoo, Hyprland).
+Kód napsal **Claude** (AI od Anthropicu) podle jeho zadání.
+
+---
+
+*OpusFM je nezávislý projekt a nevychází z kódu Directory Opus.*

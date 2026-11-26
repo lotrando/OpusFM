@@ -1,0 +1,83 @@
+// dlgframe – one look for all OpusFM dialogs ("variant B"):
+//   * a title bar of our own: the title on the left, a ✕ button on the right (the ✕ closes the window the same way as
+//     Esc / the window manager would, i.e. it emits "close-request");
+//   * the content;
+//   * a row of buttons at the bottom right: Cancel (or Close) first, the main action last.
+// The title bar is drawn by GTK itself, so it is there on tiling compositors (Hyprland) too.
+#pragma once
+
+#include <gtk/gtk.h>
+
+namespace dlgframe {
+
+inline void ensure_css() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    GtkCssProvider *cp = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(cp,
+        "headerbar.dlg-header { min-height: 36px; padding: 0 4px 0 12px; }"
+        ".dlg-title { font-weight: bold; }"
+        ".dlg-buttons { margin: 6px 14px 14px 14px; }"
+        ".dlg-buttons > button { min-width: 88px; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(cp);
+}
+
+// Sets the window title and puts our title bar on the window. Call it before the window is shown.
+inline void header(GtkWindow *win, const char *title) {
+    ensure_css();
+    gtk_window_set_title(win, title);
+    GtkWidget *hb = gtk_header_bar_new();
+    gtk_widget_add_css_class(hb, "dlg-header");
+    gtk_header_bar_set_show_title_buttons(GTK_HEADER_BAR(hb), FALSE);
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hb), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0));   // no centred title
+    GtkWidget *tl = gtk_label_new(title);
+    gtk_widget_add_css_class(tl, "dlg-title");
+    gtk_label_set_ellipsize(GTK_LABEL(tl), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(tl), 0.0f);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), tl);
+    GtkWidget *x = gtk_button_new_from_icon_name("window-close-symbolic");
+    gtk_widget_add_css_class(x, "flat");
+    gtk_widget_add_css_class(x, "circular");
+    gtk_widget_set_focusable(x, FALSE);
+    gtk_widget_set_tooltip_text(x, "Close (Esc)");
+    gtk_widget_set_valign(x, GTK_ALIGN_CENTER);
+    g_signal_connect_swapped(x, "clicked", G_CALLBACK(gtk_window_close), win);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), x);
+    gtk_window_set_titlebar(win, hb);
+    g_object_set_data(G_OBJECT(win), "dlgframe-title", tl);
+}
+
+// Changes the title later (window title and the label in our title bar).
+inline void set_title(GtkWindow *win, const char *title) {
+    gtk_window_set_title(win, title);
+    if (auto *tl = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(win), "dlgframe-title")))
+        gtk_label_set_text(GTK_LABEL(tl), title);
+}
+
+// The row for the buttons at the bottom right. Append Cancel first and the main action last.
+inline GtkWidget *button_row() {
+    ensure_css();
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(row, "dlg-buttons");
+    gtk_widget_set_halign(row, GTK_ALIGN_END);
+    gtk_widget_set_valign(row, GTK_ALIGN_END);
+    return row;
+}
+
+// Puts `content` above a button row with a single "Close" button (for windows that have nothing else to confirm).
+inline GtkWidget *with_close_row(GtkWidget *content, GtkWindow *win) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_vexpand(content, TRUE);
+    gtk_box_append(GTK_BOX(box), content);
+    GtkWidget *row = button_row();
+    GtkWidget *b = gtk_button_new_with_label("Close");
+    g_signal_connect_swapped(b, "clicked", G_CALLBACK(gtk_window_close), win);
+    gtk_box_append(GTK_BOX(row), b);
+    gtk_box_append(GTK_BOX(box), row);
+    return box;
+}
+
+} // namespace dlgframe

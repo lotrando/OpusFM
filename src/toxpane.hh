@@ -1,0 +1,33 @@
+// toxpane – Tox chat inside OpusFM (built with -Dtox; the Tox layer in src/tox/ comes from toxchat-gtk).
+//
+// A lister tab shows the contacts or a conversation in place of its file list (FilePanel::open_chat).
+// Copy (F5) into a chat tab sends the selected files to that contact. Calls (audio, 1:1) show a strip at the
+// bottom of the main window. The profile is the one of toxchat-gtk (~/.local/share/toxchat-gtk, or $TOXCHAT_DIR):
+// the same Tox ID, contacts and history. The two programs must not run at the same time (they would take the
+// Tox ID from each other), so OpusFM does not start Tox while toxchat-gtk runs.
+#pragma once
+
+#include <gtk/gtk.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+class FilePanel;
+
+namespace toxpane {
+
+bool available();          // OpusFM was built with Tox
+
+// `reveal`: show a received file in a lister (the one that does not hold `chat`); `raise`: bring OpusFM up.
+void setup(std::function<void(FilePanel *chat, const std::string &path)> reveal, std::function<void()> raise);
+
+GtkWidget *call_bar();     // the strip of a call, for the main window (hidden while there is no call)
+
+// The content of a chat tab: the contacts (pk = "") or the conversation with the contact `pk`.
+GtkWidget *create(FilePanel *panel, const std::string &pk);
+
+// Copy into a chat tab: sends the files (folders are skipped) to the contact of `chat`.
+void send_files(FilePanel *chat, const std::vector<std::string> &paths, GtkWindow *parent);
+
+}  // namespace toxpane

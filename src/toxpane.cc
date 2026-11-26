@@ -1,0 +1,1496 @@
+// toxpane – see toxpane.hh. Everything runs in the GTK main thread: toxcore is turned by a g_timeout (as in
+// toxchat-gtk), the audio of a call has its own PipeWire threads that never touch Tox.
+#include "toxpane.hh"
+#include "sizefmt.hh"
+
+#ifndef HAVE_TOX
+
+namespace toxpane {
+bool available() { return false; }
+void setup(std::function<void(FilePanel *, const std::string &)>, std::function<void()>) {}
+GtkWidget *call_bar() { return nullptr; }
+GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
+void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
+}  // namespace toxpane
+
+#else
+
+#include "dlgframe.hh"
+#include "fileops.hh"
+#include "filepanel.hh"
+#include "tox/audio.hpp"
+#include "tox/core.hpp"
+#include "tox/history.hpp"
+#include "tox/linkfetch.hpp"
+#include "tox/store.hpp"
+#include "imageview.hh"
+
+#include <algorithm>
+#include <ctime>
+#include <glib/gstdio.h>
+#include <qrencode.h>
+#include <map>
+#include <memory>
+#include <set>
+
+namespace toxpane {
+
+namespace {
+
+struct View {
+    FilePanel *panel = nullptr;
+    std::string pk;                         // "" = the contacts
+    GtkWidget *root = nullptr;
+    // contacts
+    GtkWidget *list = nullptr, *self_line = nullptr, *reqs = nullptr;
+    // conversation
+    GtkWidget *title = nullptr, *sub = nullptr, *call_btn = nullptr, *msgs = nullptr, *scroller = nullptr;
+    GtkWidget *typing = nullptr, *entry = nullptr;
+    GtkWidget *av_slot = nullptr;           // the avatar of the contact (conversation) / own avatar (contacts)
+    std::map<uint64_t, GtkWidget *> xfer;   // transfer uid → its bubble
+    std::map<uint64_t, GtkWidget *> ticks;  // message id → its time line (✓ / ✓✓)
+    guint typing_off = 0;
+    bool typing_sent = false;
+};
+
+struct Svc {
+    std::unique_ptr<tc::Core> core;
+    std::unique_ptr<tc::History> hist;
+    std::unique_ptr<tc::Aliases> aliases;
+    std::unique_ptr<tc::PendingRequests> reqs;
+    std::unique_ptr<tc::Settings> settings;     // settings.tsv of the profile (link previews: the same switch as in toxchat-gtk)
+    std::unique_ptr<tc::CallAudio> audio;
+    std::string dir, error;
+    bool asking = false;
+    std::set<View *> views;
+    std::map<std::pair<uint32_t, uint32_t>, uint64_t> receipt_to_mid;
+    std::map<uint32_t, int> unread;
+    std::map<uint32_t, bool> typing;
+    guint tick = 0;
+    // the call strip
+    GtkWidget *bar = nullptr;
+    tc::CallState prev = tc::CallState::Idle;
+    int64_t call_started_ms = 0;
+    bool local_action = false;
+    guint pump = 0, clock = 0;
+    GtkWidget *clock_label = nullptr;
+    std::function<void(FilePanel *, const std::string &)> reveal;
+    std::function<void()> raise;
+};
+
+Svc &S() {
+    static Svc s;
+    return s;
+}
+
+void rebuild(View *v);
+void refresh_contacts();
+
+// ---- small helpers -----------------------------------------------------------------------------
+
+std::string pk_of(uint32_t id) { return S().core->friend_info(id).pk_hex; }
+
+std::string name_of(const tc::Friend &f) {
+    std::string a = S().aliases ? S().aliases->get(f.pk_hex) : "";
+    return a.empty() ? f.display_name() : a;
+}
+
+bool friend_by_pk(const std::string &pk, tc::Friend *out) {
+    if (!S().core) return false;
+    for (const tc::Friend &f : S().core->friends())
+        if (f.pk_hex == pk) { if (out) *out = f; return true; }
+    return false;
+}
+
+std::string fmt_time(int64_t ts) {
+    GDateTime *dt = g_date_time_new_from_unix_local(ts);
+    if (!dt) return "";
+    GDateTime *now = g_date_time_new_now_local();
+    bool today = g_date_time_get_year(dt) == g_date_time_get_year(now) &&
+                 g_date_time_get_day_of_year(dt) == g_date_time_get_day_of_year(now);
+    gchar *s = g_date_time_format(dt, today ? "%H:%M" : "%d.%m. %H:%M");
+    std::string r = s ? s : "";
+    g_free(s);
+    g_date_time_unref(now);
+    g_date_time_unref(dt);
+    return r;
+}
+
+std::string fmt_size(uint64_t b) {
+    gchar *s = ::fmt_size(b);   // the common one (sizefmt.hh)
+    std::string r = s;
+    g_free(s);
+    return r;
+}
+
+GtkWidget *label(const std::string &text, const char *css = nullptr, float x = 0.0f) {
+    GtkWidget *l = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(l), x);
+    if (css) gtk_widget_add_css_class(l, css);
+    return l;
+}
+
+GtkWindow *window_of(GtkWidget *w) {
+    GtkRoot *r = w ? gtk_widget_get_root(w) : nullptr;
+    return r && GTK_IS_WINDOW(r) ? GTK_WINDOW(r) : nullptr;
+}
+
+bool app_active() {
+    GApplication *app = g_application_get_default();
+    if (!app || !GTK_IS_APPLICATION(app)) return false;
+    GtkWindow *w = gtk_application_get_active_window(GTK_APPLICATION(app));
+    return w && gtk_widget_get_visible(GTK_WIDGET(w)) && gtk_window_is_active(w);
+}
+
+void notify(const std::string &id, const std::string &title, const std::string &body, bool urgent = false) {
+    GApplication *app = g_application_get_default();
+    if (!app) return;
+    GNotification *n = g_notification_new(title.c_str());
+    g_notification_set_body(n, body.c_str());
+    if (urgent) g_notification_set_priority(n, G_NOTIFICATION_PRIORITY_URGENT);
+    g_application_send_notification(app, id.c_str(), n);
+    g_object_unref(n);
+}
+
+// A chat of this contact that the user is looking at right now.
+bool watching(uint32_t id) {
+    if (!app_active()) return false;
+    std::string pk = pk_of(id);
+    for (View *v : S().views)
+        if (v->pk == pk && gtk_widget_get_mapped(v->root)) return true;
+    return false;
+}
+
+void ensure_css() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    GtkCssProvider *cp = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(cp,
+        ".tox-pane { padding: 0; }"
+        ".tox-head { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.15); }"
+        ".tox-head button image { -gtk-icon-size: 18px; }"         /* all icons of the header equally big and clear */
+        ".tox-head button.flat { opacity: 0.9; }"
+        ".tox-title { font-weight: 700; font-size: 115%; }"
+        ".tox-dim { opacity: 0.65; }"
+        ".tox-bubble { padding: 6px 10px; border-radius: 10px; margin: 3px 10px; }"
+        ".tox-in { background: alpha(currentColor, 0.08); }"
+        ".tox-out { background: alpha(#3584e4, 0.30); }"
+        ".tox-meta { font-size: 85%; opacity: 0.6; }"
+        ".tox-input { padding: 6px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
+        ".tox-dot-on { color: #57e389; } .tox-dot-away { color: #f6d32d; } .tox-dot-off { color: alpha(currentColor, 0.35); }"
+        ".tox-badge { background: #e01b24; color: white; border-radius: 9px; padding: 0 6px; font-weight: 700; }"
+        ".tox-call { padding: 4px 10px; background: alpha(#26a269, 0.30); }"
+        ".tox-call.ringing { background: alpha(#e5a50a, 0.35); }"
+        ".tox-row { padding: 6px 10px; }"
+        ".tox-presence { min-width: 10px; min-height: 10px; border-radius: 9999px; border: 2px solid @theme_bg_color; }"
+        ".tox-presence.on { background: #22C55E; } .tox-presence.away { background: #F59E0B; }"
+        ".tox-presence.busy { background: #EF4444; } .tox-presence.off { background: alpha(currentColor, 0.35); }"
+        ".tox-initial { border-radius: 9999px; color: #FFFFFF; }"
+        ".tox-av0 { background: #0D9488; } .tox-av1 { background: #6366F1; } .tox-av2 { background: #EC4899; } .tox-av3 { background: #D97706; }"
+        ".tox-av4 { background: #059669; } .tox-av5 { background: #3B82F6; } .tox-av6 { background: #8B5CF6; } .tox-av7 { background: #DC2626; }"
+        ".tox-qr { border-radius: 6px; }"
+        ".tox-image { border-radius: 8px; }"
+        ".tox-link-card { background: alpha(#000000, 0.22); border-radius: 8px; margin-top: 6px; }"
+        ".tox-link-body { padding: 8px 10px; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(cp);
+    // the icons (Tabler, as symbolic SVG: they take the colour of the text) are installed with the README
+    GtkIconTheme *th = gtk_icon_theme_get_for_display(gdk_display_get_default());
+#ifdef OPUSFM_DOCDIR
+    gtk_icon_theme_add_search_path(th, OPUSFM_DOCDIR "/icons");
+#endif
+    gtk_icon_theme_add_search_path(th, "/usr/share/opusfm/icons");
+}
+
+// Our own icons (Tabler, opusfm-<name>-symbolic, installed with OpusFM): the same in every theme and in every
+// tab (Tox, Git / GitHub, Torrents, Apps).
+std::string theme_icon(const char *name) { return std::string("opusfm-") + name + "-symbolic"; }
+
+// A flat button with an icon and a tooltip; `text` = also a word next to the icon.
+GtkWidget *icon_button(const char *icon, const char *tip, const char *text = nullptr) {
+    GtkWidget *b = gtk_button_new();
+    std::string name = theme_icon(icon);
+    if (text) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        GtkWidget *img = gtk_image_new_from_icon_name(name.c_str());
+        gtk_box_append(GTK_BOX(row), img);
+        gtk_box_append(GTK_BOX(row), gtk_label_new(text));
+        gtk_button_set_child(GTK_BUTTON(b), row);
+    } else {
+        gtk_button_set_icon_name(GTK_BUTTON(b), name.c_str());
+    }
+    gtk_widget_set_tooltip_text(b, tip);
+    gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+    return b;
+}
+
+GtkWidget *icon(const char *name, int px = 16) {
+    GtkWidget *img = gtk_image_new_from_icon_name(theme_icon(name).c_str());
+    gtk_image_set_pixel_size(GTK_IMAGE(img), px);
+    return img;
+}
+
+// ---- avatars (as in toxchat-gtk): the picture of the contact in a circle, else its initial in a colour ----
+
+// A square cut of the picture at twice the size (sharp on HiDPI) as a cairo surface, cached by path, time and size.
+cairo_surface_t *avatar_surface(const std::string &path, int size) {
+    static std::map<std::string, cairo_surface_t *> cache;
+    GStatBuf st;
+    if (g_stat(path.c_str(), &st) != 0) return nullptr;
+    const std::string key = path + "|" + std::to_string(static_cast<long long>(st.st_mtime)) + "|" + std::to_string(size);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    if (cache.size() > 64) {
+        for (auto &kv : cache) if (kv.second) cairo_surface_destroy(kv.second);
+        cache.clear();
+    }
+    cairo_surface_t *out = nullptr;
+    GdkPixbuf *pix = gdk_pixbuf_new_from_file(path.c_str(), nullptr);
+    if (pix) {
+        const int w = gdk_pixbuf_get_width(pix), h = gdk_pixbuf_get_height(pix), side = std::min(w, h);
+        GdkPixbuf *sq = gdk_pixbuf_new_subpixbuf(pix, (w - side) / 2, (h - side) / 2, side, side);
+        GdkPixbuf *scaled = gdk_pixbuf_scale_simple(sq, size * 2, size * 2, GDK_INTERP_BILINEAR);
+        if (scaled) {
+            const int sw = gdk_pixbuf_get_width(scaled), sh = gdk_pixbuf_get_height(scaled);
+            const int nch = gdk_pixbuf_get_n_channels(scaled), srs = gdk_pixbuf_get_rowstride(scaled);
+            const guchar *src = gdk_pixbuf_read_pixels(scaled);
+            out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw, sh);
+            if (cairo_surface_status(out) == CAIRO_STATUS_SUCCESS) {
+                cairo_surface_flush(out);
+                guchar *dst = cairo_image_surface_get_data(out);
+                const int drs = cairo_image_surface_get_stride(out);
+                for (int y = 0; y < sh; y++) {
+                    const guchar *sp = src + static_cast<ptrdiff_t>(y) * srs;
+                    auto *dp = reinterpret_cast<uint32_t *>(dst + static_cast<ptrdiff_t>(y) * drs);
+                    for (int x = 0; x < sw; x++, sp += nch) {
+                        const uint32_t a = nch == 4 ? sp[3] : 255;
+                        const uint32_t r = sp[0] * a / 255, gg = sp[1] * a / 255, bb = sp[2] * a / 255;
+                        dp[x] = (a << 24) | (r << 16) | (gg << 8) | bb;
+                    }
+                }
+                cairo_surface_mark_dirty(out);
+            } else {
+                cairo_surface_destroy(out);
+                out = nullptr;
+            }
+            g_object_unref(scaled);
+        }
+        g_object_unref(sq);
+        g_object_unref(pix);
+    }
+    cache[key] = out;
+    return out;
+}
+
+void draw_avatar(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer data) {
+    auto *sf = static_cast<cairo_surface_t *>(data);
+    cairo_arc(cr, w / 2.0, h / 2.0, std::min(w, h) / 2.0, 0, 2 * G_PI);
+    cairo_clip(cr);
+    cairo_scale(cr, static_cast<double>(w) / cairo_image_surface_get_width(sf), static_cast<double>(h) / cairo_image_surface_get_height(sf));
+    cairo_set_source_surface(cr, sf, 0, 0);
+    cairo_paint(cr);
+}
+
+// pk "" + is_self = the own avatar. `dot`: the presence dot in the corner.
+GtkWidget *make_avatar(const std::string &pk, const std::string &name, int size, bool dot, bool online = false,
+                       tc::Presence presence = tc::Presence::Online, bool is_self = false) {
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_widget_set_size_request(overlay, size, size);
+    gtk_widget_set_halign(overlay, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(overlay, GTK_ALIGN_CENTER);
+    std::string path;
+    if (S().core) path = is_self ? S().core->self_avatar_path() : S().core->avatar_path(pk);
+    cairo_surface_t *surf = path.empty() ? nullptr : avatar_surface(path, size);
+    GtkWidget *base;
+    if (surf) {
+        base = gtk_drawing_area_new();
+        gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(base), size);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(base), size);
+        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(base), draw_avatar, cairo_surface_reference(surf),
+                                       [](gpointer p) { cairo_surface_destroy(static_cast<cairo_surface_t *>(p)); });
+    } else {                                               // the initial; the colour by the key (the same every run)
+        const std::string &seed = pk.empty() ? name : pk;
+        guint h = 5381;
+        for (unsigned char c : seed) h = h * 33 + c;
+        std::string initial = "?";
+        if (!name.empty()) {
+            gchar *up = g_utf8_strup(name.c_str(), g_utf8_next_char(name.c_str()) - name.c_str());
+            if (up) initial = up;
+            g_free(up);
+        }
+        base = gtk_label_new(initial.c_str());
+        gtk_widget_add_css_class(base, "tox-initial");
+        gtk_widget_add_css_class(base, ("tox-av" + std::to_string(h % 8)).c_str());
+        PangoAttrList *attrs = pango_attr_list_new();
+        pango_attr_list_insert(attrs, pango_attr_size_new(static_cast<int>(size * 0.42 * PANGO_SCALE)));
+        pango_attr_list_insert(attrs, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+        gtk_label_set_attributes(GTK_LABEL(base), attrs);
+        pango_attr_list_unref(attrs);
+    }
+    gtk_widget_set_size_request(base, size, size);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), base);
+    if (dot) {
+        GtkWidget *d = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(d, "tox-presence");
+        gtk_widget_add_css_class(d, !online ? "off" : presence == tc::Presence::Away ? "away"
+                                                   : presence == tc::Presence::Busy ? "busy" : "on");
+        gtk_widget_set_size_request(d, 12, 12);
+        gtk_widget_set_halign(d, GTK_ALIGN_END);
+        gtk_widget_set_valign(d, GTK_ALIGN_END);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), d);
+    }
+    return overlay;
+}
+
+void set_slot(GtkWidget *slot, GtkWidget *child) {
+    if (!slot) return;
+    while (GtkWidget *c = gtk_widget_get_first_child(slot)) gtk_box_remove(GTK_BOX(slot), c);
+    gtk_box_append(GTK_BOX(slot), child);
+}
+
+// ---- the QR code of the own Tox ID (to be scanned by the phone) ----
+
+struct QrData {
+    std::vector<bool> modules;
+    int n = 0;
+};
+
+void draw_qr(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer data) {
+    auto *d = static_cast<QrData *>(data);
+    cairo_set_source_rgb(cr, 1, 1, 1);           // white with a quiet zone: the readers need the contrast
+    cairo_paint(cr);
+    const int quiet = 2;
+    const double cell = static_cast<double>(std::min(w, h)) / (d->n + 2 * quiet);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    for (int y = 0; y < d->n; y++)
+        for (int x = 0; x < d->n; x++)
+            if (d->modules[static_cast<size_t>(y) * d->n + x])
+                cairo_rectangle(cr, (x + quiet) * cell, (y + quiet) * cell, cell + 0.5, cell + 0.5);
+    cairo_fill(cr);
+}
+
+void show_qr(GtkWindow *parent) {
+    if (!S().core) return;
+    const std::string text = "tox:" + S().core->address_hex();
+    GtkWidget *win = gtk_window_new();
+    dlgframe::header(GTK_WINDOW(win), "My Tox ID");
+    if (parent) gtk_window_set_transient_for(GTK_WINDOW(win), parent);
+    gtk_window_set_modal(GTK_WINDOW(win), TRUE);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_start, gtk_widget_set_margin_end}) set(box, 16);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_box_append(GTK_BOX(box), label("Scan it with the Tox app of the phone to add yourself.", "tox-dim", 0.5f));
+    QRcode *q = QRcode_encodeString(text.c_str(), 0, QR_ECLEVEL_M, QR_MODE_8, 1);
+    if (q) {
+        auto *d = new QrData;
+        d->n = q->width;
+        d->modules.resize(static_cast<size_t>(q->width) * q->width);
+        for (int i = 0; i < q->width * q->width; i++) d->modules[static_cast<size_t>(i)] = q->data[i] & 1;
+        QRcode_free(q);
+        GtkWidget *area = gtk_drawing_area_new();
+        gtk_widget_set_size_request(area, 320, 320);
+        gtk_widget_set_halign(area, GTK_ALIGN_CENTER);
+        gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(area), 320);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(area), 320);
+        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), draw_qr, d, [](gpointer p) { delete static_cast<QrData *>(p); });
+        gtk_widget_add_css_class(area, "tox-qr");
+        gtk_widget_set_overflow(area, GTK_OVERFLOW_HIDDEN);
+        gtk_box_append(GTK_BOX(box), area);
+    } else {
+        gtk_box_append(GTK_BOX(box), label("The QR code could not be made.", "tox-dim", 0.5f));
+    }
+    GtkWidget *id = label(S().core->address_hex(), "tox-dim", 0.5f);
+    gtk_label_set_selectable(GTK_LABEL(id), TRUE);
+    gtk_label_set_wrap(GTK_LABEL(id), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(id), PANGO_WRAP_CHAR);
+    gtk_label_set_max_width_chars(GTK_LABEL(id), 40);
+    gtk_widget_add_css_class(id, "monospace");
+    gtk_box_append(GTK_BOX(box), id);
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(outer), box);
+    GtkWidget *row = dlgframe::button_row();
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_destroy), win);
+    gtk_box_append(GTK_BOX(row), close);
+    gtk_box_append(GTK_BOX(outer), row);
+    gtk_window_set_child(GTK_WINDOW(win), outer);
+    gtk_window_present(GTK_WINDOW(win));
+}
+
+// ---- starting Tox ---------------------------------------------------------------------------------
+
+bool name_has_owner(const char *name) {
+    GDBusConnection *c = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!c) return false;
+    GVariant *r = g_dbus_connection_call_sync(c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                              "NameHasOwner", g_variant_new("(s)", name), G_VARIANT_TYPE("(b)"),
+                                              G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr);
+    gboolean has = FALSE;
+    if (r) { g_variant_get(r, "(b)", &has); g_variant_unref(r); }
+    g_object_unref(c);
+    return has;
+}
+
+gboolean tick_cb(gpointer) {
+    Svc &s = S();
+    if (!s.core) { s.tick = 0; return G_SOURCE_REMOVE; }
+    s.core->iterate();
+    s.core->save_if_dirty();
+    s.tick = g_timeout_add(std::max<uint32_t>(5, s.core->interval_ms()), tick_cb, nullptr);
+    return G_SOURCE_REMOVE;          // the next turn is planned with the current interval of toxcore
+}
+
+void on_message(uint32_t id, const std::string &raw);
+void on_receipt(uint32_t id, uint32_t receipt);
+void on_transfer(const tc::Transfer &t);
+void on_typing(uint32_t id, bool typing);
+void on_call_changed();
+void refresh_headers(uint32_t id);
+
+void wire() {
+    tc::Callbacks &cb = S().core->cb;
+    cb.self_connection = [](bool) { refresh_contacts(); };
+    cb.friend_changed = [](uint32_t id) { refresh_contacts(); refresh_headers(id); };
+    cb.message = on_message;
+    cb.read_receipt = on_receipt;
+    cb.typing = on_typing;
+    cb.transfer = on_transfer;
+    cb.avatar_changed = [](uint32_t id) { refresh_contacts(); refresh_headers(id); };
+    cb.request = [](const std::string &pk, const std::string &msg) {
+        if (friend_by_pk(pk, nullptr)) return;
+        if (S().reqs->add(pk, msg)) {
+            refresh_contacts();
+            notify("tox-req-" + pk.substr(0, 8), "Tox: friend request", msg.empty() ? pk.substr(0, 16) + "…" : msg);
+        }
+    };
+    cb.call_changed = on_call_changed;
+    cb.call_audio = [](const int16_t *pcm, size_t n) { if (S().audio) S().audio->play(pcm, n); };
+}
+
+void shutdown_cb(GApplication *, gpointer) {
+    Svc &s = S();
+    if (!s.core) return;
+    if (s.core->call_state() != tc::CallState::Idle) s.core->call_hangup();
+    if (s.audio) { s.audio->stop_ring(); s.audio->stop(); }
+    s.core->save();
+}
+
+bool open_profile(const std::string &pass, GtkWindow *parent);
+
+// The profile has a password (toxencryptsave): ask for it.
+void ask_password(GtkWindow *parent, bool wrong) {
+    Svc &s = S();
+    s.asking = true;
+    GtkWidget *win = gtk_window_new();
+    dlgframe::header(GTK_WINDOW(win), "Tox profile");
+    if (parent) gtk_window_set_transient_for(GTK_WINDOW(win), parent);
+    gtk_window_set_modal(GTK_WINDOW(win), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(win), 420, -1);
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_start, gtk_widget_set_margin_end}) set(box, 14);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_box_append(GTK_BOX(box), label(wrong ? "Wrong password. Password of the Tox profile:" : "Password of the Tox profile:"));
+    GtkWidget *pw = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(pw), TRUE);
+    gtk_box_append(GTK_BOX(box), pw);
+    gtk_box_append(GTK_BOX(outer), box);
+    GtkWidget *row = dlgframe::button_row();
+    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
+    GtkWidget *ok = gtk_button_new_with_label("Unlock");
+    gtk_widget_add_css_class(ok, "suggested-action");
+    gtk_box_append(GTK_BOX(row), cancel);
+    gtk_box_append(GTK_BOX(row), ok);
+    gtk_box_append(GTK_BOX(outer), row);
+    gtk_window_set_child(GTK_WINDOW(win), outer);
+    gtk_window_set_default_widget(GTK_WINDOW(win), ok);
+    g_object_set_data(G_OBJECT(win), "pw", pw);
+    g_signal_connect(pw, "activate", G_CALLBACK(+[](GtkPasswordEntry *, gpointer b) {
+        gtk_widget_activate(GTK_WIDGET(b));
+    }), ok);
+    g_signal_connect(win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) { S().asking = false; }), nullptr);
+    g_signal_connect_swapped(cancel, "clicked", G_CALLBACK(gtk_window_destroy), win);
+    g_signal_connect(ok, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) {
+        GtkWidget *e = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(w), "pw"));
+        std::string pass = gtk_editable_get_text(GTK_EDITABLE(e));
+        GtkWindow *par = gtk_window_get_transient_for(GTK_WINDOW(w));
+        gtk_window_destroy(GTK_WINDOW(w));
+        S().asking = false;
+        if (open_profile(pass, par))
+            for (View *v : std::set<View *>(S().views)) rebuild(v);
+    }), win);
+    gtk_window_present(GTK_WINDOW(win));
+    gtk_widget_grab_focus(pw);
+}
+
+bool open_profile(const std::string &pass, GtkWindow *parent) {
+    Svc &s = S();
+    tc::Options o;
+    o.profile_path = s.dir + "/profile.tox";
+    o.passphrase = pass;
+    auto core = std::make_unique<tc::Core>(o);
+    if (!core->ok()) {
+        if (core->error_kind() == tc::ErrorKind::NeedPassphrase || core->error_kind() == tc::ErrorKind::WrongPassphrase) {
+            ask_password(parent, core->error_kind() == tc::ErrorKind::WrongPassphrase);
+            s.error = "The Tox profile is locked with a password.";
+            return false;
+        }
+        s.error = "Tox could not be started: " + core->error();
+        return false;
+    }
+    s.error.clear();
+    s.core = std::move(core);
+    s.hist = std::make_unique<tc::History>(s.dir + "/history");
+    s.aliases = std::make_unique<tc::Aliases>(s.dir);
+    s.reqs = std::make_unique<tc::PendingRequests>(s.dir);
+    s.settings = std::make_unique<tc::Settings>(s.dir);
+    s.audio = std::make_unique<tc::CallAudio>();
+    if (s.core->name().empty()) {
+        const char *real = g_get_real_name();
+        s.core->set_name(real && *real && std::string(real) != "Unknown" ? real : g_get_user_name());
+    }
+    wire();
+    s.core->bootstrap_default();
+    s.tick = g_timeout_add(20, tick_cb, nullptr);
+    g_timeout_add_seconds(20, [](gpointer) -> gboolean {            // reconnect when the network was gone
+        if (S().core && !S().core->connected()) S().core->bootstrap_default();
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+    g_timeout_add_seconds(60, [](gpointer) -> gboolean {
+        if (S().core) S().core->save();
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+    if (GApplication *app = g_application_get_default())
+        g_signal_connect(app, "shutdown", G_CALLBACK(shutdown_cb), nullptr);
+    return true;
+}
+
+bool start(GtkWindow *parent) {
+    Svc &s = S();
+    if (s.core) return true;
+    if (s.asking) return false;
+    if (s.dir.empty()) {
+        const char *d = g_getenv("TOXCHAT_DIR");
+        s.dir = d && *d ? d : std::string(g_get_user_data_dir()) + "/toxchat-gtk";
+    }
+    if (!g_getenv("TOXCHAT_DIR") && name_has_owner("cz.privatni.ToxChat")) {
+        s.error = "Tox Chat (toxchat-gtk) is running and uses the same profile. Quit it, then try again here.";
+        return false;
+    }
+    return open_profile("", parent);
+}
+
+// ---- the conversation -------------------------------------------------------------------------------
+
+void scroll_bottom(View *v) {
+    if (!v->scroller) return;
+    g_idle_add_full(G_PRIORITY_LOW, [](gpointer p) -> gboolean {
+        auto *sw = static_cast<GtkWidget *>(p);
+        if (gtk_widget_get_parent(sw)) {
+            GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
+            gtk_adjustment_set_value(a, gtk_adjustment_get_upper(a));
+        }
+        g_object_unref(sw);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(v->scroller), nullptr);
+}
+
+void on_reveal_clicked(GtkButton *b, gpointer vp) {
+    auto *v = static_cast<View *>(vp);
+    const char *path = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "path"));
+    if (path && S().reveal) S().reveal(v->panel, path);
+}
+
+void on_cancel_xfer(GtkButton *b, gpointer) {
+    guint64 uid = *static_cast<guint64 *>(g_object_get_data(G_OBJECT(b), "uid"));
+    if (S().core) S().core->cancel_transfer(uid);
+}
+
+// ---- links and their previews (the code of toxchat-gtk) ----
+
+std::string valid_utf8(const std::string &s);
+
+// The text with its http(s) links as <a href>: a click opens them in the browser.
+std::string markup_with_links(const std::string &raw) {
+    const std::string text = valid_utf8(raw);
+    std::string out;
+    size_t pos = 0;
+    for (const auto &u : tc::find_urls(text)) {
+        gchar *pre = g_markup_escape_text(text.substr(pos, u.start - pos).c_str(), -1);
+        gchar *shown = g_markup_escape_text(u.url.c_str(), -1);
+        gchar *href = g_markup_escape_text(tc::url_to_ascii(u.url).c_str(), -1);
+        out += std::string(pre) + "<a href=\"" + href + "\">" + shown + "</a>";
+        g_free(pre);
+        g_free(shown);
+        g_free(href);
+        pos = u.end;
+    }
+    gchar *tail = g_markup_escape_text(text.substr(pos).c_str(), -1);
+    out += tail;
+    g_free(tail);
+    return out;
+}
+
+struct PreviewState {
+    bool done = false, ok = false;
+    tc::LinkPreview p;
+    std::vector<GWeakRef *> waiters;
+};
+std::map<std::string, std::shared_ptr<PreviewState>> g_preview_cache;   // one download per address and run
+
+void open_uri(GtkWidget *from, const std::string &uri) {
+    GtkUriLauncher *l = gtk_uri_launcher_new(uri.c_str());
+    gtk_uri_launcher_launch(l, window_of(from), nullptr, nullptr, nullptr);
+    g_object_unref(l);
+}
+
+void on_card_click(GtkGestureClick *g, int, double, double, gpointer) {
+    GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    open_uri(w, static_cast<const char *>(g_object_get_data(G_OBJECT(g), "url")));
+}
+
+void fill_preview_card(GtkWidget *card, const tc::LinkPreview &p, const std::string &url) {
+    while (GtkWidget *c = gtk_widget_get_first_child(card)) gtk_box_remove(GTK_BOX(card), c);
+    if (p.image) {
+        GError *err = nullptr;
+        GdkTexture *tex = gdk_texture_new_from_bytes(p.image, &err);
+        if (err) g_error_free(err);
+        if (tex) {
+            GtkWidget *pic = gtk_picture_new_for_paintable(GDK_PAINTABLE(tex));
+            gtk_picture_set_content_fit(GTK_PICTURE(pic), GTK_CONTENT_FIT_COVER);
+            gtk_picture_set_can_shrink(GTK_PICTURE(pic), TRUE);
+            gtk_widget_set_size_request(pic, 320, 160);
+            gtk_widget_add_css_class(pic, "tox-link-image");
+            gtk_box_append(GTK_BOX(card), pic);
+            g_object_unref(tex);
+        }
+    }
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_add_css_class(body, "tox-link-body");
+    if (!p.og.site.empty()) gtk_box_append(GTK_BOX(body), label(p.og.site, "tox-dim"));
+    if (!p.og.title.empty()) {
+        GtkWidget *t = label(p.og.title, "tox-title");
+        gtk_label_set_wrap(GTK_LABEL(t), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(t), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_lines(GTK_LABEL(t), 2);
+        gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(t), 44);
+        gtk_box_append(GTK_BOX(body), t);
+    }
+    if (!p.og.description.empty()) {
+        GtkWidget *d = label(p.og.description, "tox-dim");
+        gtk_label_set_wrap(GTK_LABEL(d), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(d), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_lines(GTK_LABEL(d), 3);
+        gtk_label_set_ellipsize(GTK_LABEL(d), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(d), 44);
+        gtk_box_append(GTK_BOX(body), d);
+    }
+    gtk_box_append(GTK_BOX(card), body);
+    gtk_widget_set_visible(card, TRUE);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_object_set_data_full(G_OBJECT(click), "url", g_strdup(url.c_str()), g_free);
+    g_signal_connect(click, "released", G_CALLBACK(on_card_click), nullptr);
+    gtk_widget_add_controller(card, GTK_EVENT_CONTROLLER(click));
+    gtk_widget_set_cursor_from_name(card, "pointer");
+    gtk_widget_set_tooltip_text(card, url.c_str());
+}
+
+// The card is created hidden and filled when the preview is downloaded. A failure = it stays hidden (the link stays).
+void attach_link_preview(GtkWidget *bubble_box, const std::string &text) {
+    if (!S().settings || !S().settings->link_previews()) return;
+    auto urls = tc::find_urls(valid_utf8(text));
+    if (urls.empty()) return;
+    const std::string url = urls[0].url;
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(card, "tox-link-card");
+    gtk_widget_set_overflow(card, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_visible(card, FALSE);
+    gtk_box_append(GTK_BOX(bubble_box), card);
+    auto it = g_preview_cache.find(url);
+    if (it != g_preview_cache.end()) {
+        if (it->second->done) {
+            if (it->second->ok) fill_preview_card(card, it->second->p, url);
+        } else {
+            auto *w = new GWeakRef;
+            g_weak_ref_init(w, card);
+            it->second->waiters.push_back(w);
+        }
+        return;
+    }
+    auto st = std::make_shared<PreviewState>();
+    g_preview_cache[url] = st;
+    auto *w = new GWeakRef;
+    g_weak_ref_init(w, card);
+    st->waiters.push_back(w);
+    tc::fetch_link_preview(url, [st, url](bool ok, tc::LinkPreview p, const std::string &) {
+        st->done = true;
+        st->ok = ok;
+        st->p = p;
+        for (GWeakRef *wr : st->waiters) {
+            if (GtkWidget *c = GTK_WIDGET(g_weak_ref_get(wr))) {
+                if (ok) fill_preview_card(c, st->p, url);
+                g_object_unref(c);
+            }
+            g_weak_ref_clear(wr);
+            delete wr;
+        }
+        st->waiters.clear();
+    });
+}
+
+void on_picture_click(GtkGestureClick *g, int, double, double, gpointer) {
+    GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+    const char *path = static_cast<const char *>(g_object_get_data(G_OBJECT(g), "path"));
+    if (path) imageview::open(window_of(w), path);
+}
+
+// A received / sent picture as a picture (at most 320 px), a click opens the image viewer of OpusFM.
+GtkWidget *picture_of(const std::string &path) {
+    GError *err = nullptr;
+    GdkTexture *tex = gdk_texture_new_from_filename(path.c_str(), &err);
+    if (err) g_error_free(err);
+    if (!tex) return nullptr;
+    int w = gdk_texture_get_width(tex), h = gdk_texture_get_height(tex);
+    double scale = std::min(1.0, 320.0 / std::max(1, std::max(w, h)));
+    GtkWidget *pic = gtk_picture_new_for_paintable(GDK_PAINTABLE(tex));
+    g_object_unref(tex);
+    gtk_picture_set_content_fit(GTK_PICTURE(pic), GTK_CONTENT_FIT_FILL);
+    gtk_picture_set_can_shrink(GTK_PICTURE(pic), TRUE);
+    gtk_widget_set_size_request(pic, std::max(60, static_cast<int>(w * scale)), std::max(40, static_cast<int>(h * scale)));
+    gtk_widget_set_halign(pic, GTK_ALIGN_START);
+    gtk_widget_add_css_class(pic, "tox-image");
+    gtk_widget_set_overflow(pic, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_cursor_from_name(pic, "pointer");
+    gtk_widget_set_tooltip_text(pic, "Open in the image viewer");
+    GtkGesture *click = gtk_gesture_click_new();
+    g_object_set_data_full(G_OBJECT(click), "path", g_strdup(path.c_str()), g_free);
+    g_signal_connect(click, "released", G_CALLBACK(on_picture_click), nullptr);
+    gtk_widget_add_controller(pic, GTK_EVENT_CONTROLLER(click));
+    return pic;
+}
+
+// One message or file as a bubble; `running` = a transfer in progress (done of e.size bytes).
+// `previews`: a link in the text may get its preview card (only the last messages of the history get one).
+GtkWidget *bubble(View *v, const tc::HistoryEntry &e, uint64_t uid = 0, uint64_t done = 0, bool running = false,
+                  bool previews = true) {
+    GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    gtk_widget_add_css_class(b, "tox-bubble");
+    gtk_widget_add_css_class(b, e.outgoing ? "tox-out" : "tox-in");
+    gtk_widget_set_halign(b, e.outgoing ? GTK_ALIGN_END : GTK_ALIGN_START);
+    if (e.kind == tc::HistoryEntry::Kind::Text) {
+        GtkWidget *t = label("");
+        gtk_label_set_markup(GTK_LABEL(t), markup_with_links(e.text).c_str());   // the links can be clicked
+        gtk_label_set_wrap(GTK_LABEL(t), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(t), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(t), 70);
+        gtk_label_set_selectable(GTK_LABEL(t), TRUE);
+        gtk_box_append(GTK_BOX(b), t);
+        if (previews) attach_link_preview(b, e.text);
+    } else {
+        if (e.kind == tc::HistoryEntry::Kind::Image && !running && e.file_state == tc::HistoryEntry::FileState::Ok &&
+            !e.path.empty())
+            if (GtkWidget *pic = picture_of(e.path)) gtk_box_append(GTK_BOX(b), pic);
+        GtkWidget *nrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_box_append(GTK_BOX(nrow), icon(e.kind == tc::HistoryEntry::Kind::Image ? "photo" : "attach"));
+        GtkWidget *n = label(e.text);
+        gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_max_width_chars(GTK_LABEL(n), 60);
+        gtk_box_append(GTK_BOX(nrow), n);
+        if (!running && e.file_state == tc::HistoryEntry::FileState::Ok && !e.path.empty() &&
+            g_file_test(e.path.c_str(), G_FILE_TEST_EXISTS)) {          // a small icon next to the name: show in the lister
+            GtkWidget *show = icon_button("folder-open", "Show in the other lister");
+            gtk_widget_add_css_class(show, "flat");
+            g_object_set_data_full(G_OBJECT(show), "path", g_strdup(e.path.c_str()), g_free);
+            g_signal_connect(show, "clicked", G_CALLBACK(on_reveal_clicked), v);
+            gtk_box_append(GTK_BOX(nrow), show);
+        }
+        gtk_box_append(GTK_BOX(b), nrow);
+        std::string info = fmt_size(e.size);
+        if (running) info = fmt_size(done) + " of " + info;
+        else if (e.file_state == tc::HistoryEntry::FileState::Failed) info += " · failed" + (e.note.empty() ? "" : ": " + e.note);
+        else if (e.file_state == tc::HistoryEntry::FileState::Canceled) info += " · cancelled";
+        gtk_box_append(GTK_BOX(b), label(info, "tox-meta"));
+        if (running) {
+            GtkWidget *bar = gtk_progress_bar_new();
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), e.size ? static_cast<double>(done) / static_cast<double>(e.size) : 0.0);
+            gtk_widget_set_size_request(bar, 240, -1);
+            gtk_box_append(GTK_BOX(b), bar);
+            GtkWidget *c = icon_button("close", "Cancel the transfer", "Cancel");
+            gtk_widget_set_halign(c, GTK_ALIGN_START);
+            auto *u = static_cast<guint64 *>(g_malloc(sizeof(guint64)));
+            *u = uid;
+            g_object_set_data_full(G_OBJECT(c), "uid", u, g_free);
+            g_signal_connect(c, "clicked", G_CALLBACK(on_cancel_xfer), nullptr);
+            gtk_box_append(GTK_BOX(b), c);
+        }
+    }
+    std::string meta = fmt_time(e.ts);
+    if (e.outgoing && e.kind == tc::HistoryEntry::Kind::Text) meta += e.delivered ? "  ✓✓" : "  ✓";
+    GtkWidget *m = label(meta, "tox-meta", e.outgoing ? 1.0f : 0.0f);
+    gtk_box_append(GTK_BOX(b), m);
+    if (e.outgoing && e.mid && !e.delivered) v->ticks[e.mid] = m;
+    return b;
+}
+
+void append(View *v, GtkWidget *w) {
+    gtk_box_append(GTK_BOX(v->msgs), w);
+    scroll_bottom(v);
+}
+
+void set_typing_state(View *v, bool on) {
+    tc::Friend f;
+    if (!S().core || !friend_by_pk(v->pk, &f)) return;
+    if (v->typing_sent == on) return;
+    v->typing_sent = on;
+    S().core->set_typing(f.id, on);
+}
+
+void send_text(View *v) {
+    tc::Friend f;
+    if (!S().core || !friend_by_pk(v->pk, &f)) return;
+    std::string text = gtk_editable_get_text(GTK_EDITABLE(v->entry));
+    while (!text.empty() && g_ascii_isspace(text.back())) text.pop_back();
+    if (text.empty()) return;
+    uint32_t receipt = 0;
+    std::string err = S().core->send_message(f.id, text, &receipt);
+    if (!err.empty()) {
+        gtk_label_set_text(GTK_LABEL(v->sub), err.c_str());
+        return;
+    }
+    tc::HistoryEntry e;
+    e.ts = static_cast<int64_t>(time(nullptr));
+    e.outgoing = true;
+    e.text = text;
+    e.mid = static_cast<uint64_t>(g_get_real_time() / 1000);
+    S().receipt_to_mid[{f.id, receipt}] = e.mid;
+    S().hist->append(v->pk, e);
+    for (View *o : S().views)                            // the same chat may be open in both listers
+        if (o->pk == v->pk && o->msgs) append(o, bubble(o, e));
+    gtk_editable_set_text(GTK_EDITABLE(v->entry), "");
+    set_typing_state(v, false);
+}
+
+void update_header(View *v) {
+    if (!v->title) return;
+    tc::Friend f;
+    if (!friend_by_pk(v->pk, &f)) {
+        gtk_label_set_text(GTK_LABEL(v->title), "Unknown contact");
+        return;
+    }
+    std::string nm = name_of(f);
+    gtk_label_set_text(GTK_LABEL(v->title), nm.c_str());
+    set_slot(v->av_slot, make_avatar(f.pk_hex, nm, 36, true, f.online, f.presence));
+    std::string sub = !f.online ? "offline" : f.presence == tc::Presence::Away ? "away" : f.presence == tc::Presence::Busy ? "busy" : "online";
+    if (S().typing[f.id]) sub = "typing…";
+    else if (!f.status_message.empty()) sub += " · " + f.status_message;
+    gtk_label_set_text(GTK_LABEL(v->sub), sub.c_str());
+    if (v->call_btn) gtk_widget_set_sensitive(v->call_btn, f.online && S().core->av_available() &&
+                                              S().core->call_state() == tc::CallState::Idle);
+    v->panel->set_chat_title("Tox: " + nm);
+}
+
+void refresh_headers(uint32_t id) {
+    if (!S().core) return;
+    std::string pk = pk_of(id);
+    for (View *v : S().views)
+        if (v->pk == pk) update_header(v);
+}
+
+void on_entry_changed(GtkEditable *e, gpointer vp) {
+    auto *v = static_cast<View *>(vp);
+    bool any = gtk_editable_get_text(e)[0] != '\0';
+    set_typing_state(v, any);
+    if (v->typing_off) g_source_remove(v->typing_off);
+    v->typing_off = any ? g_timeout_add_seconds(4, [](gpointer p) -> gboolean {
+        auto *vv = static_cast<View *>(p);
+        vv->typing_off = 0;
+        set_typing_state(vv, false);
+        return G_SOURCE_REMOVE;
+    }, v) : 0;
+}
+
+void on_back(GtkButton *, gpointer vp) { static_cast<View *>(vp)->panel->open_chat(""); }
+void on_folder(GtkButton *, gpointer vp) { static_cast<View *>(vp)->panel->close_chat(); }
+void on_send(GtkWidget *, gpointer vp) { send_text(static_cast<View *>(vp)); }
+void on_call(GtkButton *, gpointer vp) {
+    auto *v = static_cast<View *>(vp);
+    tc::Friend f;
+    if (!S().core || !friend_by_pk(v->pk, &f)) return;
+    S().local_action = true;
+    std::string err = S().core->call(f.id);
+    if (!err.empty()) gtk_label_set_text(GTK_LABEL(v->sub), err.c_str());
+}
+
+GtkWidget *header_button(const char *ic, const char *tip, GCallback cb, View *v) {
+    GtkWidget *b = icon_button(ic, tip);
+    gtk_widget_add_css_class(b, "flat");
+    g_signal_connect(b, "clicked", cb, v);
+    return b;
+}
+
+// Clear history: the conversation with this contact is deleted from the history (asks first).
+void on_clear(GtkButton *, gpointer vp) {
+    auto *v = static_cast<View *>(vp);
+    std::string pk = v->pk;
+    fileops::ask(window_of(v->root), "Clear history", "Delete the whole conversation with this contact from the history?\n"
+                 "Received files stay where they are.", {"Cancel", "Clear"}, 0, 0, [pk](int idx) {
+        if (idx != 1 || !S().hist) return;
+        S().hist->remove(pk);
+        for (View *o : std::set<View *>(S().views))
+            if (o->pk == pk) rebuild(o);
+        refresh_contacts();
+    });
+}
+
+void build_chat(View *v) {
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(head, "tox-head");
+    gtk_box_append(GTK_BOX(head), header_button("contacts", "Contacts", G_CALLBACK(on_back), v));
+    v->av_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(head), v->av_slot);
+    GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(titles, TRUE);
+    v->title = label("", "tox-title");
+    v->sub = label("", "tox-dim");
+    gtk_label_set_ellipsize(GTK_LABEL(v->sub), PANGO_ELLIPSIZE_END);
+    gtk_box_append(GTK_BOX(titles), v->title);
+    gtk_box_append(GTK_BOX(titles), v->sub);
+    gtk_box_append(GTK_BOX(head), titles);
+    v->call_btn = header_button("call", "Voice call", G_CALLBACK(on_call), v);
+    gtk_box_append(GTK_BOX(head), v->call_btn);
+    gtk_box_append(GTK_BOX(head), header_button("trash", "Clear history", G_CALLBACK(on_clear), v));
+    gtk_box_append(GTK_BOX(head), header_button("folder", "Close the chat: this tab shows a folder again", G_CALLBACK(on_folder), v));
+    gtk_box_append(GTK_BOX(v->root), head);
+
+    v->msgs = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_valign(v->msgs, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(v->msgs, 6);
+    gtk_widget_set_margin_bottom(v->msgs, 6);
+    v->scroller = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(v->scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->scroller), v->msgs);
+    gtk_widget_set_vexpand(v->scroller, TRUE);
+    gtk_box_append(GTK_BOX(v->root), v->scroller);
+
+    v->typing = label("typing…", "tox-dim");
+    gtk_widget_set_margin_start(v->typing, 12);
+    gtk_widget_set_visible(v->typing, FALSE);
+    gtk_box_append(GTK_BOX(v->root), v->typing);
+
+    GtkWidget *in = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_add_css_class(in, "tox-input");
+    v->entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(v->entry), "Message (Enter sends) · F5 in the other lister sends the selected files here");
+    gtk_widget_set_hexpand(v->entry, TRUE);
+    g_signal_connect(v->entry, "activate", G_CALLBACK(on_send), v);
+    g_signal_connect(v->entry, "changed", G_CALLBACK(on_entry_changed), v);
+    gtk_box_append(GTK_BOX(in), v->entry);
+    GtkWidget *send = icon_button("send", "Send (Enter)");
+    gtk_widget_add_css_class(send, "suggested-action");
+    g_signal_connect(send, "clicked", G_CALLBACK(on_send), v);
+    gtk_box_append(GTK_BOX(in), send);
+    gtk_box_append(GTK_BOX(v->root), in);
+    g_object_set_data(G_OBJECT(v->root), "focus", v->entry);
+
+    {
+        std::vector<tc::HistoryEntry> hist = S().hist->load(v->pk, 200);
+        for (size_t i = 0; i < hist.size(); ++i)   // link previews only for the last ~20 messages (as toxchat-gtk)
+            gtk_box_append(GTK_BOX(v->msgs), bubble(v, hist[i], 0, 0, false, i + 20 >= hist.size()));
+    }
+    tc::Friend f;
+    if (friend_by_pk(v->pk, &f)) {
+        S().unread[f.id] = 0;
+        gtk_widget_set_visible(v->typing, S().typing[f.id]);
+    }
+    update_header(v);
+    scroll_bottom(v);
+}
+
+// ---- the contacts ------------------------------------------------------------------------------------
+
+void on_contact(GtkListBox *, GtkListBoxRow *row, gpointer vp) {
+    const char *pk = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "pk"));
+    if (pk) static_cast<View *>(vp)->panel->open_chat(pk);
+}
+
+void on_copy_id(GtkButton *b, gpointer) {
+    if (!S().core) return;
+    gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(b)), S().core->address_hex().c_str());
+    gtk_widget_set_tooltip_text(GTK_WIDGET(b), "Copied to the clipboard");
+}
+
+void on_add(GtkButton *b, gpointer) {
+    GtkWindow *w = window_of(GTK_WIDGET(b));
+    fileops::prompt_text(w, "Add a contact", "Tox ID of the contact (76 characters):", "", [w](const std::string &id) {
+        std::string clean;
+        for (char c : id) if (g_ascii_isxdigit(c)) clean += c;
+        std::string err = S().core ? S().core->add_friend(clean, "Hi, it's me (OpusFM).") : "Tox is not running.";
+        if (!err.empty()) fileops::show_message(w, "Add a contact", err);
+        else S().core->save();
+        refresh_contacts();
+    });
+}
+
+void on_accept_req(GtkButton *b, gpointer) {
+    const char *pk = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "pk"));
+    if (!pk || !S().core) return;
+    std::string err = S().core->accept_request(pk);
+    if (err.empty()) { S().reqs->remove(pk); S().core->save(); }
+    else fileops::show_message(window_of(GTK_WIDGET(b)), "Friend request", err);
+    refresh_contacts();
+}
+
+void on_decline_req(GtkButton *b, gpointer) {
+    const char *pk = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "pk"));
+    if (pk) S().reqs->remove(pk);
+    refresh_contacts();
+}
+
+void fill_contacts(View *v) {
+    Svc &s = S();
+    if (!v->list) return;
+    std::string self = s.core->name() + (s.core->connected() ? " · online" : " · connecting…");
+    gtk_label_set_text(GTK_LABEL(v->self_line), self.c_str());
+    set_slot(v->av_slot, make_avatar("", s.core->name(), 36, true, s.core->connected(), s.core->presence(), true));
+
+    while (GtkWidget *c = gtk_widget_get_first_child(v->reqs)) gtk_box_remove(GTK_BOX(v->reqs), c);
+    for (const auto &r : s.reqs->list()) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_add_css_class(row, "tox-row");
+        GtkWidget *t = label("Friend request: " + (r.msg.empty() ? r.pk.substr(0, 16) + "…" : r.msg));
+        gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(t, TRUE);
+        gtk_box_append(GTK_BOX(row), t);
+        GtkWidget *no = gtk_button_new_with_label("Decline");
+        GtkWidget *yes = gtk_button_new_with_label("Accept");
+        gtk_widget_add_css_class(yes, "suggested-action");
+        for (GtkWidget *bt : {no, yes}) g_object_set_data_full(G_OBJECT(bt), "pk", g_strdup(r.pk.c_str()), g_free);
+        g_signal_connect(no, "clicked", G_CALLBACK(on_decline_req), nullptr);
+        g_signal_connect(yes, "clicked", G_CALLBACK(on_accept_req), nullptr);
+        gtk_box_append(GTK_BOX(row), no);
+        gtk_box_append(GTK_BOX(row), yes);
+        gtk_box_append(GTK_BOX(v->reqs), row);
+    }
+
+    gtk_list_box_remove_all(GTK_LIST_BOX(v->list));
+    std::vector<tc::Friend> fr = s.core->friends();
+    std::stable_sort(fr.begin(), fr.end(), [](const tc::Friend &a, const tc::Friend &b) {
+        if (a.online != b.online) return a.online;
+        return g_utf8_collate(name_of(a).c_str(), name_of(b).c_str()) < 0;
+    });
+    for (const tc::Friend &f : fr) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_add_css_class(row, "tox-row");
+        gtk_box_append(GTK_BOX(row), make_avatar(f.pk_hex, name_of(f), 36, true, f.online, f.presence));
+        GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_hexpand(col, TRUE);
+        gtk_box_append(GTK_BOX(col), label(name_of(f), "tox-title"));
+        std::string sub = s.typing[f.id] ? "typing…" : f.status_message;
+        tc::HistoryEntry last;
+        if (sub.empty() && s.hist->last(f.pk_hex, &last))
+            sub = (last.outgoing ? "You: " : "") + (last.kind == tc::HistoryEntry::Kind::Text ? last.text : "File: " + last.text);
+        GtkWidget *sl = label(sub, "tox-dim");
+        gtk_label_set_ellipsize(GTK_LABEL(sl), PANGO_ELLIPSIZE_END);
+        gtk_label_set_single_line_mode(GTK_LABEL(sl), TRUE);
+        gtk_box_append(GTK_BOX(col), sl);
+        gtk_box_append(GTK_BOX(row), col);
+        if (int n = s.unread[f.id]) {
+            GtkWidget *bd = label(std::to_string(n), "tox-badge");
+            gtk_widget_set_valign(bd, GTK_ALIGN_CENTER);
+            gtk_box_append(GTK_BOX(row), bd);
+        }
+        GtkWidget *lr = gtk_list_box_row_new();
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(lr), row);
+        g_object_set_data_full(G_OBJECT(lr), "pk", g_strdup(f.pk_hex.c_str()), g_free);
+        gtk_list_box_append(GTK_LIST_BOX(v->list), lr);
+    }
+    if (fr.empty())
+        gtk_list_box_append(GTK_LIST_BOX(v->list), label("No contacts yet. Add one with its Tox ID.", "tox-dim", 0.5f));
+}
+
+void on_previews_toggled(GtkCheckButton *b, gpointer) {
+    if (!S().settings) return;
+    S().settings->set_link_previews(gtk_check_button_get_active(b));
+    for (View *o : std::set<View *>(S().views))       // the open chats show (or hide) the cards
+        if (!o->pk.empty()) rebuild(o);
+}
+
+void build_contacts(View *v) {
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(head, "tox-head");
+    GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(titles, TRUE);
+    v->av_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(head), v->av_slot);
+    gtk_box_append(GTK_BOX(titles), label("Tox contacts", "tox-title"));
+    v->self_line = label("", "tox-dim");
+    gtk_box_append(GTK_BOX(titles), v->self_line);
+    gtk_box_append(GTK_BOX(head), titles);
+    GtkWidget *copy = icon_button("copy", "Copy my Tox ID", "My Tox ID");
+    gtk_widget_add_css_class(copy, "flat");
+    g_signal_connect(copy, "clicked", G_CALLBACK(on_copy_id), nullptr);
+    gtk_box_append(GTK_BOX(head), copy);
+    GtkWidget *qr = icon_button("qrcode", "My Tox ID as a QR code (to scan with the phone)");
+    gtk_widget_add_css_class(qr, "flat");
+    g_signal_connect(qr, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) { show_qr(window_of(GTK_WIDGET(b))); }), nullptr);
+    gtk_box_append(GTK_BOX(head), qr);
+    GtkWidget *lp = gtk_check_button_new_with_label("Link previews");
+    gtk_widget_set_tooltip_text(lp, "Show a preview (title, picture) of links in messages.\n"
+                                    "The web site then sees your IP address. The same switch as in toxchat-gtk.");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(lp), S().settings && S().settings->link_previews());
+    gtk_widget_set_valign(lp, GTK_ALIGN_CENTER);
+    g_signal_connect(lp, "toggled", G_CALLBACK(on_previews_toggled), nullptr);
+    gtk_box_append(GTK_BOX(head), lp);
+    GtkWidget *add = icon_button("user-plus", "Add a contact by its Tox ID");
+    gtk_widget_add_css_class(add, "flat");
+    g_signal_connect(add, "clicked", G_CALLBACK(on_add), nullptr);
+    gtk_box_append(GTK_BOX(head), add);
+    gtk_box_append(GTK_BOX(head), header_button("folder", "Close the contacts: this tab shows a folder again", G_CALLBACK(on_folder), v));
+    gtk_box_append(GTK_BOX(v->root), head);
+
+    v->reqs = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(v->root), v->reqs);
+    v->list = gtk_list_box_new();
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->list), TRUE);
+    g_signal_connect(v->list, "row-activated", G_CALLBACK(on_contact), v);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), v->list);
+    gtk_widget_set_vexpand(sw, TRUE);
+    gtk_box_append(GTK_BOX(v->root), sw);
+    g_object_set_data(G_OBJECT(v->root), "focus", v->list);
+    v->panel->set_chat_title("Tox");
+    fill_contacts(v);
+}
+
+void refresh_contacts() {
+    if (!S().core) return;
+    for (View *v : S().views)
+        if (v->pk.empty()) fill_contacts(v);
+}
+
+void on_retry(GtkButton *, gpointer vp) {
+    auto *v = static_cast<View *>(vp);
+    if (start(window_of(v->root)))
+        for (View *o : std::set<View *>(S().views)) rebuild(o);
+    else
+        rebuild(v);
+}
+
+// The content of a view by the state of Tox: not running (why + "Try again"), contacts or a conversation.
+void rebuild(View *v) {
+    while (GtkWidget *c = gtk_widget_get_first_child(v->root)) gtk_box_remove(GTK_BOX(v->root), c);
+    v->list = v->self_line = v->reqs = v->title = v->sub = v->call_btn = v->msgs = v->scroller = v->typing = v->entry = nullptr;
+    v->av_slot = nullptr;
+    v->xfer.clear();
+    v->ticks.clear();
+    g_object_set_data(G_OBJECT(v->root), "focus", nullptr);
+    if (!S().core) {
+        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+        gtk_widget_set_vexpand(box, TRUE);
+        GtkWidget *l = label(S().asking ? "Waiting for the password of the Tox profile…"
+                                        : S().error.empty() ? "Tox is not running." : S().error, nullptr, 0.5f);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_box_append(GTK_BOX(box), l);
+        GtkWidget *b = gtk_button_new_with_label("Try again");
+        gtk_widget_set_halign(b, GTK_ALIGN_CENTER);
+        g_signal_connect(b, "clicked", G_CALLBACK(on_retry), v);
+        gtk_box_append(GTK_BOX(box), b);
+        gtk_box_append(GTK_BOX(v->root), box);
+        v->panel->set_chat_title("Tox");
+        return;
+    }
+    if (v->pk.empty()) build_contacts(v);
+    else build_chat(v);
+}
+
+// ---- events from Tox ---------------------------------------------------------------------------------
+
+std::string valid_utf8(const std::string &s) {
+    gchar *v = g_utf8_make_valid(s.c_str(), static_cast<gssize>(s.size()));
+    std::string r = v;
+    g_free(v);
+    return r;
+}
+
+void on_message(uint32_t id, const std::string &raw) {
+    Svc &s = S();
+    tc::HistoryEntry e;
+    e.ts = static_cast<int64_t>(time(nullptr));
+    e.text = valid_utf8(raw);
+    std::string pk = pk_of(id);
+    s.hist->append(pk, e);
+    s.typing[id] = false;
+    for (View *v : s.views)
+        if (v->pk == pk && v->msgs) {
+            append(v, bubble(v, e));
+            gtk_widget_set_visible(v->typing, FALSE);
+            update_header(v);
+        }
+    if (!watching(id)) {
+        s.unread[id]++;
+        notify("tox-msg-" + std::to_string(id), name_of(s.core->friend_info(id)), e.text);
+    }
+    refresh_contacts();
+}
+
+void on_receipt(uint32_t id, uint32_t receipt) {
+    Svc &s = S();
+    auto it = s.receipt_to_mid.find({id, receipt});
+    if (it == s.receipt_to_mid.end()) return;
+    uint64_t mid = it->second;
+    s.receipt_to_mid.erase(it);
+    s.hist->mark_delivered(pk_of(id), mid);
+    for (View *v : s.views) {
+        auto t = v->ticks.find(mid);
+        if (t == v->ticks.end()) continue;
+        std::string txt = gtk_label_get_text(GTK_LABEL(t->second));
+        size_t at = txt.rfind("✓");
+        if (at != std::string::npos) txt = txt.substr(0, at) + "✓✓";
+        gtk_label_set_text(GTK_LABEL(t->second), txt.c_str());
+        v->ticks.erase(t);
+    }
+}
+
+void on_typing(uint32_t id, bool typing) {
+    S().typing[id] = typing;
+    std::string pk = pk_of(id);
+    for (View *v : S().views)
+        if (v->pk == pk && v->typing) gtk_widget_set_visible(v->typing, typing);
+    refresh_contacts();
+}
+
+void on_transfer(const tc::Transfer &t) {
+    Svc &s = S();
+    tc::HistoryEntry e;
+    e.ts = static_cast<int64_t>(time(nullptr));
+    e.outgoing = t.outgoing;
+    e.kind = t.image ? tc::HistoryEntry::Kind::Image : tc::HistoryEntry::Kind::File;
+    e.text = t.name;
+    e.path = t.path;
+    e.size = t.size;
+    e.note = t.note;
+    e.file_state = t.state == tc::Transfer::State::Failed     ? tc::HistoryEntry::FileState::Failed
+                   : t.state == tc::Transfer::State::Canceled ? tc::HistoryEntry::FileState::Canceled
+                                                              : tc::HistoryEntry::FileState::Ok;
+    bool running = t.state == tc::Transfer::State::Running;
+    if (!running) s.hist->append(t.pk_hex, e);           // the end of a transfer goes to the history
+    for (View *v : s.views) {
+        if (v->pk != t.pk_hex || !v->msgs) continue;
+        GtkWidget *fresh = bubble(v, e, t.uid, t.done, running);
+        auto old = v->xfer.find(t.uid);
+        if (old != v->xfer.end()) {
+            gtk_box_insert_child_after(GTK_BOX(v->msgs), fresh, old->second);
+            gtk_box_remove(GTK_BOX(v->msgs), old->second);
+        } else {
+            append(v, fresh);
+        }
+        if (running) v->xfer[t.uid] = fresh;
+        else v->xfer.erase(t.uid);
+    }
+    if (!running && !t.outgoing && t.state == tc::Transfer::State::Finished && !watching(t.friend_id)) {
+        s.unread[t.friend_id]++;
+        notify("tox-file-" + std::to_string(t.uid), name_of(s.core->friend_info(t.friend_id)), "File: " + t.name);
+        refresh_contacts();
+    }
+}
+
+// ---- the call strip ---------------------------------------------------------------------------------
+
+std::string elapsed() {
+    int64_t secs = (g_get_monotonic_time() / 1000 - S().call_started_ms) / 1000;
+    char buf[16];
+    g_snprintf(buf, sizeof buf, "%02d:%02d", static_cast<int>(secs / 60), static_cast<int>(secs % 60));
+    return buf;
+}
+
+void stop_call_timers() {
+    Svc &s = S();
+    if (s.clock) { g_source_remove(s.clock); s.clock = 0; }
+    if (s.pump) { g_source_remove(s.pump); s.pump = 0; }
+}
+
+void on_answer(GtkButton *, gpointer) {
+    S().local_action = true;
+    std::string err = S().core->call_answer();
+    if (!err.empty()) notify("tox-call-err", "Tox call", err);
+}
+void on_hangup(GtkButton *, gpointer) {
+    S().local_action = true;
+    S().core->call_hangup();
+}
+void rebuild_bar();
+void on_mute(GtkButton *, gpointer) {
+    S().audio->set_muted(!S().audio->muted());
+    g_idle_add_once([](gpointer) { rebuild_bar(); }, nullptr);   // the button shows the new state (built anew)
+}
+
+void rebuild_bar() {
+    Svc &s = S();
+    if (!s.bar) return;
+    while (GtkWidget *c = gtk_widget_get_first_child(s.bar)) gtk_box_remove(GTK_BOX(s.bar), c);
+    s.clock_label = nullptr;
+    tc::CallState st = s.core ? s.core->call_state() : tc::CallState::Idle;
+    gtk_widget_set_visible(s.bar, st != tc::CallState::Idle);
+    if (st == tc::CallState::Idle) return;
+    if (st == tc::CallState::Active) gtk_widget_remove_css_class(s.bar, "ringing");
+    else gtk_widget_add_css_class(s.bar, "ringing");
+    tc::Friend f = s.core->friend_info(static_cast<uint32_t>(s.core->call_friend()));
+    gtk_box_append(GTK_BOX(s.bar), make_avatar(f.pk_hex, name_of(f), 28, false));
+    GtkWidget *nm = label(name_of(f), "tox-title");
+    gtk_box_append(GTK_BOX(s.bar), nm);
+    s.clock_label = label(st == tc::CallState::Incoming ? "incoming call…" : st == tc::CallState::Outgoing ? "calling…" : elapsed(), "tox-dim");
+    gtk_widget_set_hexpand(s.clock_label, TRUE);
+    gtk_box_append(GTK_BOX(s.bar), s.clock_label);
+    auto btn = [&](const char *ic, const char *t, GCallback cb, const char *css) {
+        GtkWidget *b = icon_button(ic, t, t);
+        if (css) gtk_widget_add_css_class(b, css);
+        g_signal_connect(b, "clicked", cb, nullptr);
+        gtk_box_append(GTK_BOX(s.bar), b);
+    };
+    if (st == tc::CallState::Incoming) {
+        btn("call-end", "Decline", G_CALLBACK(on_hangup), "destructive-action");
+        btn("call", "Answer", G_CALLBACK(on_answer), "suggested-action");
+    } else if (st == tc::CallState::Outgoing) {
+        btn("call-end", "Cancel", G_CALLBACK(on_hangup), "destructive-action");
+    } else {
+        btn(s.audio->muted() ? "mic-off" : "mic", s.audio->muted() ? "Muted" : "Mute", G_CALLBACK(on_mute), nullptr);
+        btn("call-end", "Hang up", G_CALLBACK(on_hangup), "destructive-action");
+    }
+}
+
+void on_call_changed() {
+    Svc &s = S();
+    tc::CallState st = s.core->call_state();
+    if (st == s.prev) return;
+    tc::CallState prev = s.prev;
+    s.prev = st;
+    switch (st) {
+    case tc::CallState::Incoming: {
+        s.local_action = false;
+        s.audio->start_ring();
+        if (s.raise) s.raise();
+        notify("tox-call", name_of(s.core->friend_info(static_cast<uint32_t>(s.core->call_friend()))),
+               "Incoming voice call (OpusFM)", true);
+        break;
+    }
+    case tc::CallState::Outgoing:
+        s.audio->start_ring();                       // the ringing tone
+        break;
+    case tc::CallState::Active: {
+        s.audio->stop_ring();
+        if (GApplication *app = g_application_get_default()) g_application_withdraw_notification(app, "tox-call");
+        s.call_started_ms = g_get_monotonic_time() / 1000;
+        std::string err = s.audio->start();
+        if (!err.empty()) notify("tox-call-err", "Tox call: sound", err);
+        stop_call_timers();
+        s.clock = g_timeout_add_seconds(1, [](gpointer) -> gboolean {
+            if (S().clock_label) gtk_label_set_text(GTK_LABEL(S().clock_label), elapsed().c_str());
+            return G_SOURCE_CONTINUE;
+        }, nullptr);
+        s.pump = g_timeout_add(10, [](gpointer) -> gboolean {        // the microphone → Tox
+            int16_t buf[tc::kAudioFrame];
+            while (S().audio->pop_frame(buf)) S().core->call_send_audio(buf, tc::kAudioFrame);
+            return G_SOURCE_CONTINUE;
+        }, nullptr);
+        break;
+    }
+    case tc::CallState::Idle:
+        s.audio->stop_ring();
+        s.audio->stop();
+        stop_call_timers();
+        if (GApplication *app = g_application_get_default()) g_application_withdraw_notification(app, "tox-call");
+        if (prev == tc::CallState::Incoming && !s.local_action)
+            notify("tox-call-missed", "Tox: missed call", name_of(s.core->friend_info(static_cast<uint32_t>(s.core->call_friend()))));
+        s.local_action = false;
+        break;
+    }
+    rebuild_bar();
+    for (View *v : s.views) update_header(v);
+}
+
+}  // namespace
+
+bool available() { return true; }
+
+void setup(std::function<void(FilePanel *, const std::string &)> reveal, std::function<void()> raise) {
+    S().reveal = std::move(reveal);
+    S().raise = std::move(raise);
+}
+
+GtkWidget *call_bar() {
+    ensure_css();
+    Svc &s = S();
+    if (!s.bar) {
+        s.bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_add_css_class(s.bar, "tox-call");
+        gtk_widget_set_visible(s.bar, FALSE);
+    }
+    return s.bar;
+}
+
+GtkWidget *create(FilePanel *panel, const std::string &pk) {
+    ensure_css();
+    auto *v = new View;
+    v->panel = panel;
+    v->pk = pk;
+    v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(v->root, "tox-pane");
+    S().views.insert(v);
+    g_signal_connect(v->root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) {
+        auto *vv = static_cast<View *>(p);
+        if (vv->typing_off) g_source_remove(vv->typing_off);
+        S().views.erase(vv);
+        delete vv;
+    }), v);
+    // When a chat is looked at, its unread messages are read.
+    g_signal_connect(v->root, "map", G_CALLBACK(+[](GtkWidget *, gpointer p) {
+        auto *vv = static_cast<View *>(p);
+        tc::Friend f;
+        if (!vv->pk.empty() && friend_by_pk(vv->pk, &f) && S().unread[f.id]) {
+            S().unread[f.id] = 0;
+            refresh_contacts();
+        }
+    }), v);
+    start(window_of(panel->widget()));
+    rebuild(v);
+    return v->root;
+}
+
+void send_files(FilePanel *chat, const std::vector<std::string> &paths, GtkWindow *parent) {
+    Svc &s = S();
+    if (!s.core) { fileops::show_message(parent, "Tox", s.error.empty() ? "Tox is not running." : s.error); return; }
+    tc::Friend f;
+    if (chat->chat_pk().empty() || !friend_by_pk(chat->chat_pk(), &f)) {
+        fileops::show_message(parent, "Tox", "Open a conversation in that tab first (click a contact), then copy into it.");
+        return;
+    }
+    std::string why;
+    int sent = 0, skipped = 0;
+    for (const std::string &p : paths) {
+        if (g_file_test(p.c_str(), G_FILE_TEST_IS_DIR)) { ++skipped; continue; }
+        tc::Transfer t;
+        std::string err = s.core->send_file(f.id, p, &t);
+        if (err.empty()) ++sent;
+        else if (why.empty()) {
+            gchar *b = g_path_get_basename(p.c_str());
+            why = std::string(b) + ": " + err;
+            g_free(b);
+        }
+    }
+    if (!why.empty() || skipped) {
+        std::string msg = sent ? std::to_string(sent) + " file(s) sent.\n" : std::string();   // "0 sent" says nothing
+        if (!why.empty()) msg += why + "\n";
+        if (skipped) msg += "Folders are not sent (pack them first).";
+        while (!msg.empty() && msg.back() == '\n') msg.pop_back();
+        fileops::show_message(parent, "Tox: " + name_of(f), msg);
+    }
+}
+
+}  // namespace toxpane
+
+#endif  // HAVE_TOX

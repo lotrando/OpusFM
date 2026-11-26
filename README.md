@@ -1,0 +1,537 @@
+# OpusFM
+
+A modern dual-panel file manager for Linux, written in GTK 4 and C++17, inspired by **Directory Opus**
+(the Amiga classic). Two listers side by side, each with tabs, and a button bar you can
+configure completely. Built in: text viewer and editor, picture viewer, video and music player (mpv),
+Markdown viewer, preview window, archives as folders, servers (SFTP, FTP, SMB, WebDAV), batch rename,
+Git and GitHub, Transmission torrents, Tox chat and an application launcher.
+
+*Česká dokumentace: [README.cs.md](README.cs.md).*
+
+![Two listers, the path column and the button bar](docs/screenshots/lists.png)
+
+| | |
+|---|---|
+| ![Grid of thumbnails with a preview in the other lister](docs/screenshots/grid-preview.png) | ![The built-in player](docs/screenshots/player.png) |
+| Grid of thumbnails, the picture in the other lister | The built-in player (libmpv) |
+
+> The documentation matches version 0.8.x (`opusfm --version`). In the program it opens with the
+> *Documentation* function (F1); the file is installed to `/usr/share/opusfm/README.md`.
+
+## Contents
+
+1. [Installation](#installation)
+2. [Starting](#starting)
+3. [Listers and keys](#listers-and-keys)
+4. [File operations](#file-operations)
+5. [Thumbnails and Git status](#thumbnails-and-git-status)
+6. [Comparing folders and files](#comparing-folders-and-files)
+7. [Archives (AVFS)](#archives-avfs)
+8. [Servers: SFTP, FTP, SMB, WebDAV](#servers-sftp-ftp-smb-webdav)
+9. [Built-in tools](#built-in-tools)
+10. [Terminal, command line, SSH](#terminal-command-line-ssh)
+11. [Applications (Apps tab)](#applications-apps-tab)
+12. [Torrents (Torrents tab)](#torrents-torrents-tab)
+13. [Git and GitHub](#git-and-github)
+14. [Tox chat](#tox-chat)
+15. [Batch rename](#batch-rename)
+16. [The button bar](#the-button-bar)
+17. [File types](#file-types)
+18. [Disks and media](#disks-and-media)
+19. [Running as root](#running-as-root)
+20. [Configuration files and variables](#configuration-files-and-variables)
+21. [Architecture](#architecture)
+22. [Status and plans](#status-and-plans)
+23. [Troubleshooting](#troubleshooting)
+24. [Authors](#authors)
+
+## Installation
+
+### From source
+
+    meson setup build && ninja -C build
+    ./build/opusfm [left_folder] [right_folder]
+    sudo ninja -C build install        # optional
+
+Needs **GTK ≥ 4.12** and meson. Every optional part is a meson feature (`auto` by default: built when its
+libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them OpusFM works, only with less.
+
+| Meson option | What it brings | Needs |
+|---|---|---|
+| `mpv` | built-in player | libmpv |
+| `sourceview` | syntax highlighting in the viewer and editor | GtkSourceView 5 |
+| `libsecret` | passwords and tokens in the system keyring | libsecret |
+| `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
+| `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
+| `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
+
+### Gentoo
+
+An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags: `avfs`, `mpv`, `sourceview`, `libsecret`,
+`github`, `torrent` (on by default) and `tox` (off by default).
+
+For SFTP, FTP and SMB you need `gnome-base/gvfs` with `USE=fuse` (and `sftp` / `samba`).
+
+### Libraries and external programs
+
+Settings → About shows their versions and which programs are missing.
+
+| Library | For |
+|---|---|
+| GTK 4, GLib / GIO, Pango, Cairo, gdk-pixbuf | windows, lists, files, networks (GVfs), D-Bus (tray icon), pictures |
+| libmpv (optional) | the built-in player |
+| GtkSourceView 5 (optional) | syntax colours in the editor |
+| libsecret (optional) | server passwords and tokens in the keyring |
+| libsoup 3, json-glib (optional) | the GitHub and Torrents tabs |
+| toxcore, PipeWire, qrencode (optional) | Tox chat, its calls and the QR code of your Tox ID |
+
+| External program | For |
+|---|---|
+| `mpv` | a player outside OpusFM (without libmpv) |
+| `yt-dlp` | YouTube (search, play, download) |
+| `avfsd` | archives as folders (AVFS) |
+| `kitty` (or foot, alacritty, …) | terminal |
+| `ssh`, `git` | SSH, SFTP; Git functions and cloning |
+| `sudo` | OpusFM as root, mounting SMB over CIFS |
+| `mount.cifs` | SMB through the kernel (CIFS) |
+| `udisksctl` | mounting disks and USB sticks |
+| `xdg-open` | the system's default applications |
+| `qfile` (Gentoo `portage-utils`) | *Version*: which package a file belongs to |
+| `7z`, `zip`, `rar`, `tar`, `xz`, `zstd`, `lha` | buttons that pack and unpack archives |
+| `transmission-daemon` / `-qt` / `-gtk` | the Torrents tab |
+
+## Starting
+
+    opusfm [left_folder] [right_folder]
+    opusfm --version
+    opusfm --askpass [question]      # graphical password window (sudo -A, SSH_ASKPASS)
+
+A folder given on the command line wins over the saved tabs of that lister.
+
+## Listers and keys
+
+| Key / action | What it does |
+|---|---|
+| Tab | switches the active lister |
+| Enter, double click | enters a folder, or opens a file according to the [file types](#file-types) |
+| Left arrow | one folder up |
+| Right arrow | enters the folder (or archive) under the cursor |
+| Backspace, Alt+Up | one folder up, the cursor on the folder you came from |
+| the `..` row | one folder up (always the first row) |
+| typing | jumps to the first name that starts with what you type |
+| Insert, Space | selects the row under the cursor and moves on |
+| Ctrl+H | shows / hides hidden files |
+| Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |
+| click on a column header | sorting (folders stay on top) |
+| Ctrl+T / Ctrl+W | new / close tab |
+| Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
+| Ctrl+, | settings |
+| F1 | this documentation |
+
+**Tabs:** every lister has its own; they all have the same width, `+` adds one, `×` closes. Tabs are
+remembered and can be reordered by dragging. **Ctrl + drag** of a tab to a lister makes a **copy** of it.
+
+**Copy of a whole lister:** *Copy this lister (all tabs) to the other side* (**Ctrl+Shift+D**) makes the other
+lister a copy of the active one (tabs, folders, hidden files); *Copy the other lister here* does the opposite.
+
+**The parent strip:** the narrow strip next to the list works like the parent gadget of Directory Opus:
+left click = one folder up, right click = back to the previous folder.
+
+**Selection** is separate from the cursor. With the right mouse button: press and drag selects
+rows (or unselects them, if the first one was selected); a plain right click toggles one row.
+*Select all / none / invert* exist for the active and the other lister.
+
+**Status line** of a lister: number of folders and files with their total size, the selection and its size,
+free space of the disk, hidden items, and in a Git repository the branch (`⎇ main ↑2 ↓1`).
+
+**Bottom bar:** date and time, free disk space, RAM, CPU load and the kernel. It also shows **commands
+running** from buttons (`Running: zip`); both listers reload when they end.
+
+## File operations
+
+| Key | Action |
+|---|---|
+| F5 | copy the selection into the other lister |
+| F6 | move the selection into the other lister |
+| F2 | rename one file |
+| Shift+F6 | [batch rename](#batch-rename) |
+| F7 | new folder (functions `new_file` / `new_file_edit` make a new file) |
+| F8, Shift+Delete | delete for good (always asks) |
+| Delete | move to the trash (asks); `empty_trash` empties it |
+
+Operations run in the background with a progress window and Cancel; several copies wait in a queue.
+On a conflict you are asked (Overwrite / Skip / Overwrite all / Skip all / Cancel). Folders are copied
+recursively, symlinks stay symlinks, attributes are kept. Afterwards the listers read their folders again and
+the cursor stays where it was. A right click on an operation's button does the opposite direction.
+
+## Thumbnails and Git status
+
+**Thumbnails** (Settings → Look → Columns):
+- *Mini thumbnails of pictures in the list*: a 16 px thumbnail instead of the icon,
+- **`view_grid`** (button *Grid / List*) switches the active lister to a **grid of thumbnails** and back
+  (remembered per lister). Size: *Small / Medium / Large*. Selection, cursor, Enter, F5 … work as in the list.
+
+Thumbnails are made in the background and stored in the shared cache `~/.cache/thumbnails` (used by Nautilus,
+Dolphin, Thunar …), so they are instant the next time. Phone photos are turned by their EXIF data. Inside
+archives they work too.
+
+**Git column** (*Git status*, separately for the left and the right lister): **M** modified, **A** added,
+**D** deleted, **R** renamed, **U** conflict, **?** untracked, **!** ignored (in colour). A folder shows the most
+important letter of its contents. It refreshes shortly after a change; outside a repository it is empty.
+
+## Comparing folders and files
+
+**`compare`** compares the folders of both listers **including subfolders** (in the background) by name,
+time and size, not content. Then it selects in both listers what is **only on that side or newer**; Copy (F5)
+then evens them out. The same time with a different size: selected on both sides.
+
+**`diff`** shows the **differences of two text files** (`diff -u`): added lines green, removed red, hunks blue,
+a summary on top. Which files: two selected in the active lister, one here and one selected in the other
+lister, or a file of the same name in the other lister's folder.
+
+**`checksum`**: MD5, SHA-1, SHA-256 and SHA-512 of the selected files, with a field to compare a given sum.
+
+## Archives (AVFS)
+
+Enter on an archive (tar, tar.gz, tar.bz2, tar.xz, zip, rar, 7z, deb, rpm …) opens it as a folder. The path
+reads `/path/file.tar.gz#/folder` and the path field gets an orange frame; `..` from the archive's root returns to
+the real folder. **Copying out works; writing in (move, delete, rename, new folder) is blocked.**
+
+OpusFM mounts the FUSE daemon `avfsd` on `~/.avfs` itself when it is in `PATH` (otherwise run `mountavfs`).
+`OPUSFM_AVFS` changes the mount point, `OPUSFM_AVFSD` the program; unmount with `fusermount -u ~/.avfs`.
+
+## Servers: SFTP, FTP, SMB, WebDAV
+
+Servers go through GVfs, as in GNOME's file managers, mounted as folders over GVfs FUSE, so copying,
+deleting, the viewer, the editor and the player work as on a local disk.
+
+**In the path field** (Ctrl+L) type an address and press Enter:
+
+    sftp://user@server/folder
+    sftp://user@server:2222/folder      (another port)
+    ssh://user@server/                  (same as sftp)
+    ftp://server/
+    smb://server/share
+    dav://server/path   davs://server/path
+
+A GTK window asks for the password (SFTP also uses your SSH key and agent). The server then shows in the
+column of media (⏏ = unmount).
+
+**Connections** (`connect`, Ctrl+Shift+K) is a list of saved servers: name, **group**, protocol, host, port,
+user, start folder and **password**.
+- **Passwords** go only into the system keyring (libsecret; needs a running keyring service such as
+  gnome-keyring or KeePassXC), never into a file.
+- **The list of servers** is in the keyring too, encrypted (“OpusFM: saved servers”); `connections.conf` only
+  says so. Without libsecret the file stays readable only by you (0600).
+- **SSH keys:** *Import ssh config* turns `~/.ssh/config` into SFTP entries; `ssh` takes the key, port, user
+  and ProxyJump from the config.
+
+## Built-in tools
+
+### Text viewer and editor
+
+*View* (read only, F3) and *Edit* (F4) open a file in its own window. With GtkSourceView 5 the syntax is
+highlighted (language from the extension, the content type and the `#!` line), with the One Dark theme or
+your terminal's colours (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
+Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file.
+
+### Picture viewer
+
+*View picture* (`@image`): zoom, drag, rotate, full screen, previous / next picture of the folder. Delete moves
+the picture to the trash (asks).
+
+### Player (mpv)
+
+*Play* (`@play`) uses **libmpv** inside OpusFM with your `~/.config/mpv` (`mpv.conf`, `input.conf`, scripts).
+- The controls hide themselves after a moment without the mouse, in full screen too.
+- The files of the folder form the playlist. **Esc** closes (leaves full screen first).
+- **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
+- **Dock / Undock:** the audio player folds into a strip at the bottom of the main window (cover, title,
+  controls, playlist) and the music plays on. Multimedia keys and MPRIS work.
+- In videos: **Audio track** and **Subtitles** lists. Decoding on the GPU where possible (`hwdec=auto-safe`).
+
+### Markdown viewer
+
+`.md` files open formatted (*Markdown viewer*, `@markdown`): headings, bold, italics, strike-through, code
+(in the code font), lists and check lists, quotes, rules, links and tables. Links to headings scroll, links to
+files open next to the shown file, web links in the browser.
+
+### Preview window
+
+*Preview window* (Ctrl+P) follows the cursor of the active lister: a picture, the beginning of a text, the
+contents of a folder or information about the file.
+
+### Others
+
+**Find files** (Ctrl+F), **Permissions and owner** (Alt+Enter), **Version** (package / `$VER:` / library /
+`--version`), **Comment** (a file note like on the Amiga, stored as an extended attribute), **Directory sizes**,
+**YouTube viewer** (search, play, download audio / video with `yt-dlp`, no account needed).
+
+## Terminal, command line, SSH
+
+| Function | Key | What it does |
+|---|---|---|
+| Terminal in the current folder | Ctrl+Shift+T | a terminal in the active lister's folder (your `$SHELL`) |
+| Command line | Ctrl+Shift+C | asks for a command, runs it in your shell in the current folder |
+| SSH session | | `ssh …` in a terminal window |
+
+The terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
+alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the window class
+**`opusfm-terminal`**, so a tiling window manager can float them. Hyprland:
+
+    windowrule = float on, match:class ^(opusfm-terminal)$
+    windowrule = size 1000 600, match:class ^(opusfm-terminal)$
+    windowrule = center on, match:class ^(opusfm-terminal)$
+
+## Applications (Apps tab)
+
+**`apps`** opens a tab with the **installed applications** (from the same `.desktop` files as your menu):
+categories as folders on top, then all applications. Typing jumps, **Enter** starts one.
+
+**F5 into the Apps tab** opens the files selected in the other lister **in the application under the cursor**:
+select photos, put the cursor on GIMP, F5, and they open in GIMP.
+
+## Torrents (Torrents tab)
+
+**`torrents`** opens a tab with the torrents of **Transmission**: `transmission-daemon`, or transmission-qt /
+-gtk with remote access on (*Preferences → Remote → Allow remote access*). OpusFM does not download anything
+itself; it shows and controls what Transmission does (its RPC over HTTP).
+
+- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state.
+- **Space** pauses / resumes, **Delete / F8** removes (with or without the data), **Enter** opens the torrent's
+  folder in the other lister. **+** adds a magnet link.
+- **F5 into the Torrents tab** adds the `.torrent` files selected in the other lister (also to a daemon on
+  another computer: the file is sent over the network).
+
+Address, user and password: **Settings → Services** (default `http://localhost:9091`; the password goes to the
+keyring). When OpusFM cannot connect, the tab says why (address, 401 = wrong password, 403 = `rpc-whitelist`).
+
+## Git and GitHub
+
+The **Git column** shows the state of the files and the **status line** the branch with ↑ (commits ahead) and
+↓ (behind). Functions for buttons, working on the repository of the active lister:
+
+| Function | What it does |
+|---|---|
+| `git_pull` | `git pull --ff-only` |
+| `git_push` | `git push` (all commits not on the server yet) |
+| `git_commit` | asks for a message and commits the **selected files** (none selected = all changes, new and deleted files too) |
+| `git_log` | the history (graph, branches, authors) in a window |
+| `git_diff` | changes of the selected files (or of the folder) against the last commit, in colour |
+| `git_publish` | puts the folder on GitHub: `git init`, everything added, first commit, a new repository with the folder's name (private / public asked), `origin`, push |
+
+A passphrase of your SSH key is asked in a window (`opusfm-askpass`) when ssh-agent does not hold the key;
+a server seen for the first time is accepted (`StrictHostKeyChecking=accept-new`).
+
+**GitHub tab** (`github`): your repositories with description, language, stars and the date of the last push.
+Typing filters; **Enter clones the repository into the other lister's folder** (SSH with your key, or HTTPS) with
+a progress bar and Cancel, and opens it; already cloned = just opened. **Mine / All of GitHub** searches the whole
+GitHub (`file manager language:c++ stars:>100`). **+** creates a new repository (name, description, private / public; with a README) and clones it; **F2** changes
+the description of a repository;
+**F8 / Delete** deletes a repository on GitHub after you type its full name (`user/name`), as on the website.
+
+User and token: **Settings → Services**. Without a token you see public repositories; a token (github.com →
+Settings → Developer settings → Personal access tokens) shows the private ones and allows creating and deleting
+(classic: scopes `repo`, `delete_repo`; fine-grained: *Administration: Read and write*). The token goes to the
+keyring. When GitHub refuses your SSH key, the clone is repeated over HTTPS with the token (not written to
+`.git/config`).
+
+## Tox chat
+
+With Tox built in (meson `-Dtox=enabled`), **`tox`** opens a tab with your **contacts**; a click opens the
+**conversation**.
+- **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown.
+- **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
+- **Pictures** show as previews; **links** can be clicked, optional link previews (off by default: the page
+  would see your IP address).
+- **Calls** (voice, over PipeWire), with a call bar that stays while you work.
+- Avatars, presence, *Add contact*, *Copy my Tox ID* and a **QR code** of your Tox ID for a phone.
+
+The profile is shared with toxchat-gtk (`~/.local/share/toxchat-gtk`); the two must
+not run at the same time.
+
+## Batch rename
+
+Select files and press **Shift+F6**: search / replace (optionally regular expressions), a name template with
+`{name}` and `{n}` (counter: start, step, digits) and letter case. The extension is kept. A **live preview** shows
+old → new and marks `[invalid name]`, `[duplicate]` and `[already exists]`; names are swapped safely in two steps.
+
+## The button bar
+
+Below the listers is a grid of buttons (rows × columns), with several **banks** (pages). Next to it is the
+**path column**: HOME, DOWNLOADS …, mounted disks on top, optional system folders (`/boot`, `/etc` …).
+Every path button has a **lister icon** on each side: the left one opens the folder in the left lister, the right
+one in the right lister; the name itself does the same with the left / right mouse button.
+
+### How a button works
+
+- **Every button has two functions**: one for the **left click**, one for the **right click**. A button with a
+  second function has a **folded corner** in that function's colour; while you hold the right button, the button
+  shows the right function's label and colours.
+- Functions work on the **active lister** (the one with the coloured frame), with the **other lister** as the target.
+- With nothing selected, most functions take the file **under the cursor**.
+- Every function can have a **shortcut**, which wins over the built-in keys.
+
+### Settings → Buttons
+
+Click a button in the preview and edit its **left** and **right** function: label, text and background colour,
+function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
+*Restore original* resets a button.
+
+| Function type | What it does | Example |
+|---|---|---|
+| **Internal command** | a built-in function | `copy`, `view`, `checksum`, `git_commit` |
+| **Custom command** | a shell command with placeholders | `xdg-open {F}` |
+| **Shell script (sh)** | runs an sh script with arguments | `~/bin/pack.sh {A}` |
+
+### Placeholders
+
+Names are quoted automatically, so spaces and accents are fine.
+
+| Placeholder | Value |
+|---|---|
+| `{f}` / `{F}` | name / full path of the first selected file |
+| `{a}` / `{A}` | names / full paths of **all** selected files |
+| `{p}` | folder of the active lister |
+| `{op}` | folder of the **other** lister (the target) |
+| `{lp}` / `{rp}` | folder of the left / right lister |
+| `{of}`, `{oF}`, `{oa}`, `{oA}` | the same for the **other** lister's selection |
+| `{fE}`, `{aE}` … | without the extension |
+| `{uf}`, `{ua}` … | the selection **stays** after the command |
+| `{vHOME}` | an environment variable |
+| `{Rs{question}{default}}` | **asks** for a text before running (inserted as typed: put it in single quotes) |
+
+**Prefixes:** `progress:` runs in the background with a small progress window (`yt-dlp`, `rsync
+--info=progress2`, `ffmpeg` …); `terminalwait:` (or `terminal:`) runs in a terminal window.
+
+    Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
+    Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+
+Everything is stored in `~/.config/opusfm/buttons.conf`, which can be edited by hand:
+
+```
+[layout]
+rows=7
+cols=8
+banks=1
+
+[b0.2]            # bank 0, button 2 (counted by rows from the left)
+key=F5
+label=F5 - Copy
+fg=rgb(0,0,0)
+bg=rgb(246,211,45)
+left=copy
+right_label=Copy As
+right=copy_as
+
+[b1000.0]         # 1000 = the path column
+label=HOME
+left=goto ~
+right=goto_other ~
+```
+
+## File types
+
+**Settings → File types** is a list of rules; the first match wins. A rule matches a folder, a file, an
+executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask (`*.log`) or a MIME type
+(`video/*`). It sets the **text and background colour** of the row and **what opens the file**:
+
+| `open` | Opens |
+|---|---|
+| (empty) | the system's default application (pictures, video, audio and Markdown have built-in ones) |
+| `@view` / `@edit` | the built-in text viewer / editor |
+| `@image` | the picture viewer |
+| `@play` | the player |
+| `@markdown` | the Markdown viewer |
+| any other text | your command, e.g. `mpv {F}` |
+
+## Disks and media
+
+Mounted disks, USB sticks and servers appear **at the top of the path column** and go away when unmounted.
+A media button is split: the name opens the medium, **⏏** unmounts it. **Settings → Disks and media** sets
+their colours, moves and removes path buttons, adds your folders and offers **system folders** to tick
+(`/boot`, `/etc`, `/var` …, shown in capitals with one colour of their own).
+
+## Running as root
+
+*Open OpusFM as root* (or `opusfm-root`) starts a second instance through `sudo`, with a **graphical password
+window**. It has its own colours (red selection and frame) and takes over the user's settings on its first start.
+It gets only the Wayland socket, not the user's runtime folder or session bus, so it cannot change the user's
+desktop settings.
+
+## Configuration files and variables
+
+Everything is in `~/.config/opusfm/` (`$XDG_CONFIG_HOME` is respected):
+
+| File | Contents | Variable |
+|---|---|---|
+| `state.conf` | window, tabs, column widths, hidden files, the active lister and bank | `OPUSFM_STATE` |
+| `buttons.conf` | buttons, layout, colours, fonts and the options of Settings (`[ui]`) | `OPUSFM_BUTTONS` |
+| `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
+| `connections.conf` | saved servers (in the keyring when possible) | |
+| `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |
+
+**Settings** has the pages General, Look, Player, Buttons, File types, Disks and media, Services and About:
+fonts (lists, buttons, tabs, status line, code), colours, columns per lister and their order, start folders,
+window sizes of the viewer / editor / picture viewer / Markdown, and the accounts of the services.
+
+Other variables: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archives), `OPUSFM_DOC` (the documentation file).
+
+## Architecture
+
+    GtkDirectoryList (async, monitored)
+      → GtkFilterListModel (hidden files)
+      → GtkSortListModel (folders first + the column)
+      → GtkFlattenListModel [the ".." row + the list]
+      → GtkMultiSelection → GtkColumnView (or GtkGridView for thumbnails)
+
+The model is lazy, so big folders stay smooth. Everything is event driven: an idle OpusFM uses no CPU.
+The binary holds only OpusFM's own code (about 2.5 MB); GTK, libmpv, GtkSourceView, GVfs and the rest are
+shared libraries.
+
+| Files | Role |
+|---|---|
+| `main.cc` | the application, functions of the buttons, keys, settings, status bar |
+| `filepanel.*` | a lister: list / grid, tabs, selection, Git column |
+| `buttonbar.*`, `buttoncfg.*`, `buttoned.*` | the button bar, its file and its editor |
+| `filetypes.*`, `ftedit.*` | file types and their editor |
+| `fileops.*` | copy, move, delete, the queue, progress |
+| `avfs.*`, `thumbs.*` | archives, thumbnails |
+| `textedit.*`, `imageview.*`, `mpvview.*`, `mdview.*`, `preview.*`, `diffview.*` | built-in tools |
+| `connections.*`, `batchrename.*`, `dircompare.*`, `checksum.*` | servers, batch rename, compare, checksums |
+| `appspane.*`, `torrentpane.*`, `githubpane.*`, `gitops.*`, `toxpane.*`, `tox/` | the Apps, Torrents, GitHub and Tox tabs, Git |
+| `shellcmd.*` | commands of buttons and file types (placeholders, progress, terminal) |
+
+## Status and plans
+
+**Ideas waiting their turn:**
+- **Check Fit** (as in Directory Opus on the Amiga): will the selection fit on the target disk?
+- Undo of the last operation; folder bookmarks and folder synchronisation.
+- Torrents of several computers (one tab per Transmission server).
+
+**Known:** AV1 is decoded in software when the graphics card cannot do it.
+
+## Troubleshooting
+
+- **A server does not connect / no files:** check `gvfs` with FUSE and try `gio mount sftp://user@server/`.
+- **An archive does not open:** you need `avfs` and access to `/dev/fuse`.
+- **WebP pictures do not open:** the gdk-pixbuf loader for WebP is missing (restart OpusFM after installing it).
+- **Videos open in an external mpv:** OpusFM was built without libmpv.
+- **No syntax highlighting:** built without GtkSourceView 5.
+- **Something does not work:** `~/.config/opusfm/debug.log` records what the program does.
+
+## Authors
+
+OpusFM was designed, directed and tested by **Klika Miroslav**, who decides what gets built and how it should
+behave, and tries every version on a real system (Gentoo, Hyprland).
+The code was written by **Claude** (an AI by Anthropic) from his instructions. *Opus written by Opus.*
+
+Icons: [Tabler Icons](https://tabler.io/icons) (MIT). Code colour theme after One Dark.
+
+## License
+
+GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE).
+
+---
+
+*OpusFM is an independent project and uses no code of Directory Opus.*

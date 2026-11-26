@@ -1,0 +1,13 @@
+# meson build directories
+build/
+builddir/
+_build/
+*.o
+*.a
+*.so
+compile_commands.json
+# editors
+*.swp
+*~
+.vscode/
+.idea/
