@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 namespace buttoned {
 namespace {
@@ -17,6 +18,7 @@ struct SideForm {
 
 struct Editor {
     Host host;
+    std::vector<GtkWidget *> cells[2];             // the buttons of the grids (relabelled while dragging)
     GtkWidget *root = nullptr, *bank_label = nullptr, *grid[2] = {nullptr, nullptr}, *status = nullptr;
     GtkWidget *rows_spin = nullptr, *cols_spin = nullptr, *copy_check = nullptr;
     SideForm form[2];
@@ -83,10 +85,32 @@ Look look_of(const ButtonSpec &e, int side) {
             !e.right_bg.empty() ? e.right_bg : e.bg, true};
 }
 
-struct Drop { int from, fside, to, tside; bool copy; };
+int g_drag_bank = -1;            // the bank the dragged button comes from (-1 = no drag)
+guint g_spring = 0;              // the timer that turns the bank while a dragged button hovers over ◂ / ▸
+
+void refresh_grids();
+void relabel_grids();
+
+void spring_stop() {
+    if (g_spring) g_source_remove(g_spring);
+    g_spring = 0;
+}
+
+struct Drop { int from, fside, to, tside; bool copy; int fbank = -1, tbank = -1; };
 
 void do_drop(const Drop &d) {
-    if (d.from == d.to && d.fside == d.tside) return;
+    if (d.fbank >= 0 && d.tbank >= 0 && d.fbank != d.tbank) {   // into another bank (turned while dragging)
+        ed->host.make_owned();
+        if (d.copy) ed->host.config->copy_across(d.fbank, d.from, d.tbank, d.to);
+        else ed->host.config->swap_across(d.fbank, d.from, d.tbank, d.to);
+        std::string err;
+        bool ok = ed->host.apply(&err);
+        select_slot(d.to);
+        std::string bank = std::to_string(d.tbank + 1);
+        say(ok ? (d.copy ? "Button copied to bank " + bank + "." : "Button moved to bank " + bank + ".") : "Cannot save: " + err);
+        return;
+    }
+    if (d.from == d.to && d.fside == d.tside) { refresh_grids(); return; }
     ed->host.make_owned();
     if (d.fside != d.tside) {
         // Dragged between the left and the right grid: touch only those two sides.
@@ -106,7 +130,9 @@ gboolean on_drop(GtkDropTarget *t, const GValue *v, double, double, gpointer to_
     bool ctrl = ev && (gdk_event_get_modifier_state(ev) & GDK_CONTROL_MASK);
     int src = g_value_get_int(v), dst = GPOINTER_TO_INT(to_slot);
     auto *d = new Drop{src % 100000, src / 100000, dst % 100000, dst / 100000,
-                       ctrl || gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->copy_check))};
+                       ctrl || gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->copy_check)),
+                       g_drag_bank, is_path() ? -1 : ed->bank};
+    spring_stop();
     // Rebuilding the grids destroys the widget that is still handling this drop: do it from an idle.
     g_idle_add(+[](gpointer p) -> gboolean {
         std::unique_ptr<Drop> dd(static_cast<Drop *>(p));
@@ -114,6 +140,36 @@ gboolean on_drop(GtkDropTarget *t, const GValue *v, double, double, gpointer to_
         return G_SOURCE_REMOVE;
     }, d);
     return TRUE;
+}
+
+// ---- dragging between banks: hold a dragged button over ◂ / ▸ and the bank turns (the grids are only
+// relabelled, so the dragged button stays alive); drop it on any button of that bank.
+
+gboolean spring_tick(gpointer dir) {
+    if (!ed || g_drag_bank < 0 || ed->host.banks() < 2) { g_spring = 0; return G_SOURCE_REMOVE; }
+    int banks = ed->host.banks();
+    ed->bank = (ed->bank + GPOINTER_TO_INT(dir) + banks) % banks;   // the path column is skipped
+    ed->slot = -1;
+    relabel_grids();
+    return G_SOURCE_CONTINUE;                                    // hovering longer turns further
+}
+
+
+void bank_drop_target(GtkWidget *arrow, int dir) {
+    GtkDropTarget *tgt = gtk_drop_target_new(G_TYPE_INT, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
+    g_signal_connect(tgt, "enter", G_CALLBACK(+[](GtkDropTarget *, double, double, gpointer d) -> GdkDragAction {
+        spring_stop();
+        if (g_drag_bank >= 0) g_spring = g_timeout_add(600, spring_tick, d);
+        return GDK_ACTION_MOVE;
+    }), GINT_TO_POINTER(dir));
+    g_signal_connect(tgt, "leave", G_CALLBACK(+[](GtkDropTarget *, gpointer) { spring_stop(); }), nullptr);
+    g_signal_connect(tgt, "drop", G_CALLBACK(+[](GtkDropTarget *, const GValue *, double, double, gpointer) -> gboolean {
+        spring_stop();
+        return FALSE;                                            // dropped on the arrow itself: nothing
+    }), nullptr);
+    gtk_widget_add_controller(arrow, GTK_EVENT_CONTROLLER(tgt));
+    gtk_widget_set_tooltip_text(arrow, dir < 0 ? "Previous bank (hold a dragged button here to go to the previous bank)"
+                                               : "Next bank (hold a dragged button here to go to the next bank)");
 }
 
 void make_draggable(GtkWidget *b, int slot, int side) {
@@ -129,10 +185,21 @@ void make_draggable(GtkWidget *b, int slot, int side) {
         return p;
     }), GINT_TO_POINTER(slot));
     g_signal_connect(src, "drag-begin", G_CALLBACK(+[](GtkDragSource *s, GdkDrag *, gpointer w) {
-        GdkPaintable *pa = gtk_widget_paintable_new(GTK_WIDGET(w));
+        // a still picture of the button: the grid shows another bank while dragging, the icon must not follow it
+        GdkPaintable *live = gtk_widget_paintable_new(GTK_WIDGET(w));
+        GdkPaintable *pa = gdk_paintable_get_current_image(live);
         gtk_drag_source_set_icon(s, pa, 0, 0);
         g_object_unref(pa);
+        g_object_unref(live);
+        g_drag_bank = ed && !is_path() ? ed->bank : -1;
     }), b);
+    g_signal_connect(src, "drag-end", G_CALLBACK(+[](GtkDragSource *, GdkDrag *, gboolean, gpointer) {
+        spring_stop();
+        bool turned = ed && g_drag_bank >= 0 && g_drag_bank != ed->bank;
+        g_drag_bank = -1;
+        // no drop after the bank turned (cancelled): the grids are built again for the bank now shown
+        if (turned) g_idle_add_once([](gpointer) { if (ed) refresh_grids(); }, nullptr);
+    }), nullptr);
     gtk_widget_add_controller(b, GTK_EVENT_CONTROLLER(src));
 
     GtkDropTarget *tgt = gtk_drop_target_new(G_TYPE_INT, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
@@ -145,6 +212,7 @@ void refresh_grids() {
     for (int side = 0; side < 2; ++side) {
         GtkWidget *grid = ed->grid[side];
         while (GtkWidget *c = gtk_widget_get_first_child(grid)) gtk_grid_remove(GTK_GRID(grid), c);
+        ed->cells[side].clear();
 
         for (int i = 0; i < nslots(); ++i) {
             ButtonSpec e = ed->host.effective(key(), i);
@@ -159,7 +227,7 @@ void refresh_grids() {
             }
             const std::string &title = side == 0 ? e.left_title : e.right_title;
             std::string tip = lk.text + (title.empty() ? (side == 0 || e.on_right ? "\n(built-in function)" : "") : "\n" + title);
-            tip += "\nDrag onto another button to swap, Ctrl+drag to copy";
+            tip += "\nDrag onto another button to swap, Ctrl+drag to copy; hold it over ◂ / ▸ to reach another bank";
             gtk_widget_set_tooltip_text(b, tip.c_str());
 
             std::string cls = std::string("edc") + (side == 0 ? "L-" : "R-") + std::to_string(i);
@@ -173,6 +241,7 @@ void refresh_grids() {
             if (i == ed->slot) gtk_widget_add_css_class(b, "ed-selected");
             g_signal_connect(b, "clicked", G_CALLBACK(on_cell), GINT_TO_POINTER(i));
             make_draggable(b, i, side);
+            ed->cells[side].push_back(b);
             gtk_grid_attach(GTK_GRID(grid), b, i % ncols(), i / ncols(), 1, 1);
         }
     }
@@ -188,6 +257,35 @@ void refresh_grids() {
     ed->updating = false;
 }
 
+// The same buttons show another bank (labels, tooltips, colours): used while a button is dragged.
+void relabel_grids() {
+    std::string css;
+    for (int side = 0; side < 2; ++side)
+        for (int i = 0; i < static_cast<int>(ed->cells[side].size()); ++i) {
+            GtkWidget *b = ed->cells[side][i];
+            ButtonSpec e = ed->host.effective(key(), i);
+            Look lk = look_of(e, side);
+            gtk_button_set_label(GTK_BUTTON(b), lk.text.c_str());
+            if (GtkWidget *child = gtk_button_get_child(GTK_BUTTON(b)); child && GTK_IS_LABEL(child)) {
+                gtk_label_set_ellipsize(GTK_LABEL(child), PANGO_ELLIPSIZE_END);
+                gtk_label_set_width_chars(GTK_LABEL(child), 5);
+            }
+            gtk_widget_set_tooltip_text(b, lk.text.c_str());
+            gtk_widget_remove_css_class(b, "ed-selected");
+            std::string cls = std::string("edc") + (side == 0 ? "L-" : "R-") + std::to_string(i);
+            if (lk.shown && (!lk.fg.empty() || !lk.bg.empty())) {
+                css += "button." + cls + " {";
+                if (!lk.bg.empty()) css += " background: " + lk.bg + ";";
+                if (!lk.fg.empty()) css += " color: " + lk.fg + ";";
+                css += " }\n";
+            }
+        }
+    css += "button.ed-selected { outline: 3px solid #e5a50a; outline-offset: -1px; }\n";
+    gtk_css_provider_load_from_string(ed->css, css.c_str());
+    std::string t = "Bank " + std::to_string(ed->bank + 1) + "/" + std::to_string(ed->host.banks());
+    gtk_label_set_text(GTK_LABEL(ed->bank_label), t.c_str());
+}
+
 // ---- form <-> button -------------------------------------------------------
 
 void update_side_state(int side) {
@@ -201,7 +299,7 @@ void update_side_state(int side) {
     if (type == Custom)
         gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), "The whole command: program and parameters, e.g. subl {F}");
     else if (type == Script)
-        gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), "Path of the sh script and parameters, e.g. ~/bin/pack.sh {A}");
+        gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), "Path of the sh script and parameters, e.g. ~/bin/pack.sh {A} (empty = run the selected file)");
     else
         gtk_entry_set_placeholder_text(GTK_ENTRY(f.arg), type == System && c ? c->arg_label.c_str() : "");
     if (!needs_arg) gtk_editable_set_text(GTK_EDITABLE(f.arg), "");
@@ -288,12 +386,12 @@ bool read_side(int side, const ButtonSpec &base, bcfg::Side &n) {
         if (blank) { say(std::string(name) + ": enter the program and its parameters."); return false; }
         n.func = {"shell", arg};
     } else if (type == Script) {
-        if (blank) { say(std::string(name) + ": enter the path of the script."); return false; }
-        n.func = {"script", arg};
+        n.func = {"script", blank ? "" : arg};             // empty: the selected file is run (in a terminal)
     } else if (type == System) {
         const CommandInfo *c = command_at(static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(f.func))));
         if (!c) { n.has_func = false; return true; }
-        if (!c->arg_label.empty() && blank) {
+        bool optional = c->arg_label.find("(empty") != std::string::npos;   // e.g. web: "(empty = type it in the tab)"
+        if (!c->arg_label.empty() && blank && !optional) {
             say(std::string(name) + ": \"" + c->title + "\" needs: " + c->arg_label);
             return false;
         }
@@ -516,6 +614,8 @@ GtkWidget *build(const Host &host) {
     gtk_widget_set_size_request(ed->bank_label, 90, -1);
     g_signal_connect(prev, "clicked", G_CALLBACK(on_bank), GINT_TO_POINTER(-1));
     g_signal_connect(next, "clicked", G_CALLBACK(on_bank), GINT_TO_POINTER(1));
+    bank_drop_target(prev, -1);
+    bank_drop_target(next, 1);
     gtk_box_append(GTK_BOX(nav), prev);
     gtk_box_append(GTK_BOX(nav), ed->bank_label);
     gtk_box_append(GTK_BOX(nav), next);

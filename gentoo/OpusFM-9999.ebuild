@@ -1,0 +1,56 @@
+# Copyright 2026 Klika Miroslav
+# The live ebuild: always the newest commit of github.com/lotrando/OpusFM (emerge =app-misc/OpusFM-9999)
+# Distributed under the terms of the GNU General Public License v2
+
+EAPI=8
+
+inherit git-r3 meson xdg
+
+DESCRIPTION="Modern GTK dual-panel file manager inspired by Directory Opus"
+HOMEPAGE="https://github.com/lotrando/OpusFM"
+EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
+
+LICENSE="GPL-2+"
+SLOT="0"
+KEYWORDS=""
+IUSE="+avfs avif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox +webp +yt-dlp"
+
+RDEPEND="
+	>=gui-libs/gtk-4.12:4
+	avfs? ( sys-fs/avfs )
+	avif? ( media-libs/libavif[gdk-pixbuf] )
+	heif? ( media-libs/libheif[gdk-pixbuf] )
+	jxl? ( media-libs/libjxl[gdk-pixbuf] )
+	libsecret? ( app-crypt/libsecret )
+	mpv? ( media-video/mpv[libmpv(-)] )
+	sourceview? ( gui-libs/gtksourceview:5 )
+	svg? ( gnome-base/librsvg )
+	tox? (
+		net-libs/tox[av]
+		>=media-video/pipewire-0.3.50
+		net-libs/libsoup:3.0
+		media-gfx/qrencode
+	)
+	github? (
+		net-libs/libsoup:3.0
+		>=dev-libs/json-glib-1.6
+		dev-vcs/git
+	)
+	torrent? (
+		net-libs/libsoup:3.0
+		>=dev-libs/json-glib-1.6
+	)
+	webp? ( gui-libs/gdk-pixbuf-loader-webp )
+	yt-dlp? ( net-misc/yt-dlp )
+"
+DEPEND="${RDEPEND}"
+BDEPEND="virtual/pkgconfig"
+
+src_configure() {
+	local emesonargs=( $(meson_feature libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) )
+	meson_src_configure
+}
+
+pkg_postinst() {
+	xdg_pkg_postinst
+}

@@ -209,6 +209,21 @@ void Lister::new_tab(GFile *dir) {
     grab_list_focus();
 }
 
+bool Lister::has_chat_tab(const std::string &pk) const {
+    for (const Tab &t : tabs_)
+        if (t.panel && t.panel->is_chat() && t.panel->chat_pk() == pk) return true;
+    return false;
+}
+
+bool Lister::close_chat_tab(const std::string &pk) {
+    for (const Tab &t : tabs_)
+        if (t.panel && t.panel->is_chat() && t.panel->chat_pk() == pk) {
+            close_panel(t.panel.get());
+            return true;
+        }
+    return false;
+}
+
 void Lister::close_panel(FilePanel *p) {
     if (tabs_.size() <= 1) return;
     int i = index_of(p);

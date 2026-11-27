@@ -1,6 +1,7 @@
 // torrentpane – see torrentpane.hh. Transmission RPC: POST JSON to the address, the daemon answers 409 with
 // X-Transmission-Session-Id first; the request is then sent again with that header.
 #include "torrentpane.hh"
+#include "stripes.hh"
 #include "sizefmt.hh"
 
 #include "fileops.hh"
@@ -50,6 +51,13 @@ void add_files(FilePanel *, const std::vector<std::string> &, GtkWindow *parent)
     fileops::show_message(parent, "Torrents", "This OpusFM was built without torrents (USE flag \"torrent\").");
 }
 void remove_selected(FilePanel *) {}
+void add_link(const std::string &, std::function<void(bool, const std::string &)> done) {
+    if (done) done(false, "This OpusFM was built without torrents (USE flag \"torrent\").");
+}
+bool add_link_sync(const std::string &, std::string *msg) {
+    if (msg) *msg = "This OpusFM was built without torrents (USE flag \"torrent\").";
+    return false;
+}
 
 #else
 
@@ -321,6 +329,7 @@ void update(View *v, JsonObject *args) {
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(r.bar), pct < 0 ? 0 : pct > 1 ? 1 : pct);
+        stripes::set(r.bar, r.status == 4 && pct < 1.0 && !error);   // moving only while it downloads
         std::string info = std::to_string(static_cast<int>(pct * 100)) + " % of " + size_text(size);
         if (rd > 0) info += "  ·  ↓ " + size_text(rd) + "/s";
         if (ru > 0) info += "  ·  ↑ " + size_text(ru) + "/s";
@@ -436,9 +445,29 @@ void open_selected(View *v) {
     g_open_dir(v->panel, path);
 }
 
+void ask_magnet(View *v, const std::string &initial);
+
+// + : a magnet link in the clipboard is offered in the field (Enter adds it)
 void add_magnet(View *v) {
     ++v->pending;
-    fileops::prompt_text(v->panel->window(), "Add torrent", "Magnet link or address of a .torrent file:", "",
+    GdkClipboard *cb = gdk_display_get_clipboard(gdk_display_get_default());
+    gdk_clipboard_read_text_async(cb, nullptr, [](GObject *src, GAsyncResult *res, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        gchar *t = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(src), res, nullptr);
+        std::string s = t ? t : "";
+        g_free(t);
+        while (!s.empty() && g_ascii_isspace(s.back())) s.pop_back();
+        while (!s.empty() && g_ascii_isspace(s.front())) s.erase(0, 1);
+        bool link = g_str_has_prefix(s.c_str(), "magnet:") ||
+                    ((g_str_has_prefix(s.c_str(), "http://") || g_str_has_prefix(s.c_str(), "https://")) &&
+                     g_str_has_suffix(s.c_str(), ".torrent"));
+        if (v->dead) { --v->pending; release(v); return; }
+        ask_magnet(v, link ? s : "");
+    }, v);
+}
+
+void ask_magnet(View *v, const std::string &initial) {
+    fileops::prompt_text(v->panel->window(), "Add torrent", "Magnet link or address of a .torrent file:", initial.c_str(),
                          [v](const std::string &link) {
                              if (!v->dead && !link.empty()) {
                                  std::string body = request("torrent-add", [&](JsonBuilder *b) {
@@ -603,6 +632,136 @@ void add_files(FilePanel *tab, const std::vector<std::string> &paths, GtkWindow 
     }
     if (skipped)
         fileops::show_message(parent, "Torrents", std::to_string(skipped) + " file(s) skipped: only .torrent files can be added.");
+}
+
+// ---- a link without a tab
+
+namespace {
+
+SoupMessage *link_message(const std::string &body) {
+    SoupMessage *msg = soup_message_new("POST", g_url.c_str());
+    if (!msg) return nullptr;
+    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
+    if (!g_session_id.empty()) soup_message_headers_replace(h, "X-Transmission-Session-Id", g_session_id.c_str());
+    if (!g_user.empty() || !g_pass.empty()) {
+        std::string up = g_user + ":" + g_pass;
+        gchar *b64 = g_base64_encode(reinterpret_cast<const guchar *>(up.data()), up.size());
+        soup_message_headers_replace(h, "Authorization", (std::string("Basic ") + b64).c_str());
+        g_free(b64);
+    }
+    GBytes *b = g_bytes_new(body.data(), body.size());
+    soup_message_set_request_body_from_bytes(msg, "application/json", b);
+    g_bytes_unref(b);
+    return msg;
+}
+
+std::string link_body(const std::string &link) {
+    return request("torrent-add", [&](JsonBuilder *b) {
+        json_builder_set_member_name(b, "filename");
+        json_builder_add_string_value(b, link.c_str());
+    });
+}
+
+// The answer of torrent-add: ok + "Added: name" / "Already there: name", or why not.
+bool link_result(guint code, GBytes *reply, std::string *msg) {
+    if (code == 401) { *msg = "Transmission refused the password (Settings → Services)."; return false; }
+    if (code != 200 || !reply) { *msg = "Transmission did not answer (is it running? Settings → Services)."; return false; }
+    JsonParser *p = json_parser_new();
+    bool ok = false;
+    gsize n = 0;
+    const char *data = static_cast<const char *>(g_bytes_get_data(reply, &n));
+    if (json_parser_load_from_data(p, data, static_cast<gssize>(n), nullptr)) {
+        JsonObject *o = json_node_get_object(json_parser_get_root(p));
+        const char *res = o && json_object_has_member(o, "result") ? json_object_get_string_member(o, "result") : nullptr;
+        if (res && g_strcmp0(res, "success") == 0) {
+            ok = true;
+            JsonObject *a = json_object_has_member(o, "arguments") ? json_object_get_object_member(o, "arguments") : nullptr;
+            const char *key = a && json_object_has_member(a, "torrent-added") ? "torrent-added"
+                            : a && json_object_has_member(a, "torrent-duplicate") ? "torrent-duplicate" : nullptr;
+            std::string name;
+            if (key) {
+                JsonObject *t = json_object_get_object_member(a, key);
+                if (t && json_object_has_member(t, "name")) name = json_object_get_string_member(t, "name");
+            }
+            *msg = std::string(key && g_str_equal(key, "torrent-duplicate") ? "Already in Transmission" : "Added to Transmission") +
+                   (name.empty() ? "." : ": " + name);
+        } else {
+            *msg = std::string("Transmission: ") + (res ? res : "no answer");
+        }
+    } else {
+        *msg = "Transmission gave an answer that is not JSON.";
+    }
+    g_object_unref(p);
+    return ok;
+}
+
+struct LinkReq {
+    std::string body;
+    std::function<void(bool, const std::string &)> done;
+    SoupMessage *msg = nullptr;
+    bool retried = false;
+};
+
+void link_send(LinkReq *r);
+
+void link_reply(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *r = static_cast<LinkReq *>(p);
+    GBytes *reply = soup_session_send_and_read_finish(SOUP_SESSION(src), res, nullptr);
+    guint code = soup_message_get_status(r->msg);
+    if (code == 409 && !r->retried) {                     // the session id first, then the same again
+        const char *id = soup_message_headers_get_one(soup_message_get_response_headers(r->msg), "X-Transmission-Session-Id");
+        if (id) g_session_id = id;
+        if (reply) g_bytes_unref(reply);
+        g_object_unref(r->msg);
+        r->retried = true;
+        link_send(r);
+        return;
+    }
+    std::string m;
+    bool ok = link_result(code, reply, &m);
+    if (reply) g_bytes_unref(reply);
+    g_object_unref(r->msg);
+    if (r->done) r->done(ok, m);
+    delete r;
+}
+
+void link_send(LinkReq *r) {
+    r->msg = link_message(r->body);
+    if (!r->msg) {
+        if (r->done) r->done(false, "Not a valid address of Transmission (Settings → Services).");
+        delete r;
+        return;
+    }
+    soup_session_send_and_read_async(session(), r->msg, G_PRIORITY_DEFAULT, nullptr, link_reply, r);
+}
+
+}  // namespace
+
+void add_link(const std::string &link, std::function<void(bool, const std::string &)> done) {
+    link_send(new LinkReq{link_body(link), std::move(done)});
+}
+
+bool add_link_sync(const std::string &link, std::string *msg) {
+    std::string body = link_body(link);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        SoupMessage *m = link_message(body);
+        if (!m) { *msg = "Not a valid address of Transmission (Settings → Services)."; return false; }
+        GBytes *reply = soup_session_send_and_read(session(), m, nullptr, nullptr);
+        guint code = soup_message_get_status(m);
+        if (code == 409 && attempt == 0) {
+            const char *id = soup_message_headers_get_one(soup_message_get_response_headers(m), "X-Transmission-Session-Id");
+            if (id) g_session_id = id;
+            if (reply) g_bytes_unref(reply);
+            g_object_unref(m);
+            continue;
+        }
+        bool ok = link_result(code, reply, msg);
+        if (reply) g_bytes_unref(reply);
+        g_object_unref(m);
+        return ok;
+    }
+    *msg = "Transmission did not accept the session.";
+    return false;
 }
 
 #endif  // HAVE_TORRENT

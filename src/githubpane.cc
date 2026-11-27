@@ -1,5 +1,6 @@
 // githubpane – see githubpane.hh.
 #include "githubpane.hh"
+#include "stripes.hh"
 
 #include "filepanel.hh"
 #include "gitops.hh"
@@ -452,6 +453,7 @@ void api(const char *method, const std::string &url, const std::string &body,
 void show_progress(View *v, bool on) {
     gtk_widget_set_visible(v->progress, on);
     if (on) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(v->bar), 0.0);
+    stripes::set(v->bar, on);
 }
 
 // "Receiving objects:  45% (1200/2650), 3.20 MiB | 1.10 MiB/s" -> the bar (receiving = 0–90 %, the rest after)

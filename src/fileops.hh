@@ -35,7 +35,8 @@ void set_dialog_closed_hook(std::function<void()> hook);
 
 // Asks for a line of text; `cb` runs only when the user confirms a non-empty answer (allow_empty: also an empty one).
 void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
-                 std::function<void(const std::string &)> cb, bool allow_empty = false);
+                 std::function<void(const std::string &)> cb, bool allow_empty = false,
+                 const std::string &history = "");   // history: remembers the answers (↑ ↓, ▾); "" = no
 
 void show_message(GtkWindow *parent, const std::string &title, const std::string &detail);
 

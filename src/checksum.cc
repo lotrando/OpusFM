@@ -172,6 +172,91 @@ void copy_sums(Dlg *d) {
     gtk_label_set_text(GTK_LABEL(d->status), s.c_str());
 }
 
+// ---- saving: SHA256SUMS (MD5SUMS …) next to the files, or a file of your choice; the format of sha256sum
+
+const char *const kSumsFile[] = {"MD5SUMS", "SHA1SUMS", "SHA256SUMS", "SHA512SUMS"};
+
+std::string sums_text(Dlg *d) {
+    std::string text;
+    for (const Row &r : d->rows)
+        if (!r.sum.empty()) text += r.sum + "  " + r.name + "\n";
+    return text;
+}
+
+guint algo_of(Dlg *d) { return std::min<guint>(gtk_drop_down_get_selected(GTK_DROP_DOWN(d->algo)), 3); }
+
+std::string files_dir(Dlg *d) {
+    if (d->rows.empty()) return "";
+    gchar *dir = g_path_get_dirname(d->rows.front().path.c_str());
+    std::string s = dir;
+    g_free(dir);
+    return s;
+}
+
+void write_sums(Dlg *d, const std::string &path) {
+    std::string text = sums_text(d);
+    GError *e = nullptr;
+    std::string s;
+    if (g_file_set_contents(path.c_str(), text.c_str(), static_cast<gssize>(text.size()), &e)) {
+        s = "Saved: " + path + "   (check: " + kTools[algo_of(d)] + " -c in the folder of the files)";
+    } else {
+        s = std::string("Not saved: ") + (e ? e->message : "?");
+        if (e) g_error_free(e);
+    }
+    gtk_label_set_text(GTK_LABEL(d->status), s.c_str());
+}
+
+bool nothing_yet(Dlg *d) {
+    if (!sums_text(d).empty()) return false;
+    gtk_label_set_text(GTK_LABEL(d->status), "No sums yet (the files are still being read).");
+    return true;
+}
+
+// Next to the files (the folder of the first one); an existing file is replaced only after asking.
+void save_here(Dlg *d) {
+    if (nothing_yet(d)) return;
+    std::string dir = files_dir(d);
+    gchar *p = g_build_filename(dir.c_str(), kSumsFile[algo_of(d)], nullptr);
+    std::string path = p;
+    g_free(p);
+    if (!g_file_test(path.c_str(), G_FILE_TEST_EXISTS)) { write_sums(d, path); return; }
+    GtkAlertDialog *a = gtk_alert_dialog_new("%s already exists", kSumsFile[algo_of(d)]);
+    gtk_alert_dialog_set_detail(a, ("Replace " + path + "?").c_str());
+    const char *buttons[] = {"Cancel", "Replace", nullptr};
+    gtk_alert_dialog_set_buttons(a, buttons);
+    gtk_alert_dialog_set_cancel_button(a, 0);
+    gtk_alert_dialog_set_default_button(a, 1);
+    struct Ask { Dlg *d; std::string path; };
+    gtk_alert_dialog_choose(a, GTK_WINDOW(d->win), nullptr, [](GObject *src, GAsyncResult *res, gpointer q) {
+        auto *ask = static_cast<Ask *>(q);
+        int b = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(src), res, nullptr);
+        if (b == 1) write_sums(ask->d, ask->path);
+        delete ask;
+    }, new Ask{d, path});
+    g_object_unref(a);
+}
+
+// A file of your choice (the dialog starts in the folder of the files, with the usual name).
+void save_as(Dlg *d) {
+    if (nothing_yet(d)) return;
+    GtkFileDialog *fd = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(fd, "Save the checksums");
+    gtk_file_dialog_set_initial_name(fd, kSumsFile[algo_of(d)]);
+    GFile *dir = g_file_new_for_path(files_dir(d).c_str());
+    gtk_file_dialog_set_initial_folder(fd, dir);
+    g_object_unref(dir);
+    gtk_file_dialog_save(fd, GTK_WINDOW(d->win), nullptr, [](GObject *src, GAsyncResult *res, gpointer q) {
+        GFile *f = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(src), res, nullptr);
+        if (!f) return;                                   // cancelled
+        if (char *p = g_file_get_path(f)) {
+            write_sums(static_cast<Dlg *>(q), p);
+            g_free(p);
+        }
+        g_object_unref(f);
+    }, d);
+    g_object_unref(fd);
+}
+
 GtkWidget *cell(const std::string &text, bool dim, bool expand, PangoEllipsizeMode ell = PANGO_ELLIPSIZE_END) {
     GtkWidget *l = gtk_label_new(text.c_str());
     gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
@@ -284,8 +369,16 @@ void open(GtkWindow *parent, const std::vector<std::string> &paths) {
     d->copy = gtk_button_new_with_label("Copy the sums");
     gtk_widget_set_tooltip_text(d->copy, "To the clipboard as \"sum  name\" lines (like sha256sum)");
     gtk_widget_add_css_class(d->copy, "suggested-action");
+    GtkWidget *save = gtk_button_new_with_label("Save next to files");
+    gtk_widget_set_tooltip_text(save, "SHA256SUMS (MD5SUMS …) in the folder of the files, for sha256sum -c");
+    GtkWidget *save_as_btn = gtk_button_new_with_label("Save as…");
+    gtk_widget_set_tooltip_text(save_as_btn, "Choose where and under which name");
     gtk_box_append(GTK_BOX(row), close);
+    gtk_box_append(GTK_BOX(row), save_as_btn);
+    gtk_box_append(GTK_BOX(row), save);
     gtk_box_append(GTK_BOX(row), d->copy);
+    g_signal_connect(save, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) { save_here(static_cast<Dlg *>(p)); }), d);
+    g_signal_connect(save_as_btn, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) { save_as(static_cast<Dlg *>(p)); }), d);
     gtk_box_append(GTK_BOX(outer), row);
     gtk_window_set_child(GTK_WINDOW(d->win), outer);
 

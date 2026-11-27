@@ -1,6 +1,7 @@
 // toxpane – see toxpane.hh. Everything runs in the GTK main thread: toxcore is turned by a g_timeout (as in
 // toxchat-gtk), the audio of a call has its own PipeWire threads that never touch Tox.
 #include "toxpane.hh"
+#include "stripes.hh"
 #include "sizefmt.hh"
 
 #ifndef HAVE_TOX
@@ -584,8 +585,34 @@ bool start(GtkWindow *parent) {
 
 // ---- the conversation -------------------------------------------------------------------------------
 
+// The conversation stays at its end while new bubbles get their size (a bubble, a link preview or a picture
+// grows the list only after the next layout): every growth within 1.5 s scrolls down again.
+void stick_bottom(View *v) {
+    if (!v->scroller) return;
+    GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(v->scroller));
+    gulong id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(a), "opusfm-stick"));
+    if (!id) {
+        id = g_signal_connect(a, "changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {
+            if (g_object_get_data(G_OBJECT(adj), "opusfm-stick-on"))
+                gtk_adjustment_set_value(adj, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+        }), nullptr);
+        g_object_set_data(G_OBJECT(a), "opusfm-stick", GSIZE_TO_POINTER(id));
+    }
+    g_object_set_data(G_OBJECT(a), "opusfm-stick-on", GINT_TO_POINTER(1));
+    guint old = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(a), "opusfm-stick-timer"));
+    if (old) g_source_remove(old);
+    guint t = g_timeout_add_full(G_PRIORITY_DEFAULT, 1500, [](gpointer p) -> gboolean {
+        auto *adj = G_OBJECT(p);
+        g_object_set_data(adj, "opusfm-stick-on", nullptr);
+        g_object_set_data(adj, "opusfm-stick-timer", nullptr);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(a), g_object_unref);
+    g_object_set_data(G_OBJECT(a), "opusfm-stick-timer", GUINT_TO_POINTER(t));
+}
+
 void scroll_bottom(View *v) {
     if (!v->scroller) return;
+    stick_bottom(v);
     g_idle_add_full(G_PRIORITY_LOW, [](gpointer p) -> gboolean {
         auto *sw = static_cast<GtkWidget *>(p);
         if (gtk_widget_get_parent(sw)) {
@@ -817,6 +844,7 @@ GtkWidget *bubble(View *v, const tc::HistoryEntry &e, uint64_t uid = 0, uint64_t
             GtkWidget *bar = gtk_progress_bar_new();
             gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), e.size ? static_cast<double>(done) / static_cast<double>(e.size) : 0.0);
             gtk_widget_set_size_request(bar, 240, -1);
+            stripes::set(bar, true);                  // only running transfers have a bar
             gtk_box_append(GTK_BOX(b), bar);
             GtkWidget *c = icon_button("close", "Cancel the transfer", "Cancel");
             gtk_widget_set_halign(c, GTK_ALIGN_START);

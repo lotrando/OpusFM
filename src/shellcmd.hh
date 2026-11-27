@@ -21,6 +21,8 @@ struct Env {
     std::function<void(const std::string &, const std::string &)> info;   // title, text
     std::function<void(const std::string &path)> open_file;               // rule-aware "open" (optional)
     std::function<void(const std::string &name, bool started)> command_state;   // a started command runs / has ended (optional)
+    // "tab: cmd": the command in a terminal tab of OpusFM (VTE); false = not possible (then an outside terminal)
+    std::function<bool(const std::string &cmd, const std::string &workdir)> run_in_tab;
 };
 
 // An action that runs a shell command template with the {F} {f} {a} {A} ... placeholders. Returns an empty function and sets *why for unsupported placeholders.

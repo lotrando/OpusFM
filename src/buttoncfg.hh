@@ -84,6 +84,8 @@ struct Config {
     std::string mpv_hwdec;                         // "auto-safe" (default) or "no"
     std::string up_width;                          // px, width of the ".." button (rows and strip), default 36
     std::string path_width;                        // px, width of the path / disks column, default 210
+    std::string path_icon_dev;                     // "1" = icons of the devices on the path column (USB, CD, disk, FTP …)
+    std::string path_icon_dir;                     // "1" = folder icons on the directory buttons of the path column
     std::string path_arrows;                       // "0" = path buttons without the ◀ ▶ parts (default on)
     std::string preview_mode;                      // "lister" (default: in place of the other lister) / "window"
     std::string preview_size;                      // "WxH": the size of the preview window
@@ -98,6 +100,9 @@ struct Config {
     std::string torrent_pass;                          // only without a keyring (otherwise the keyring keeps it)
     std::string github_user, github_token;             // GitHub tab (the token only without a keyring)
     std::string github_https;                          // "1" = clone with https:// (default: SSH, your key)
+    std::string web_adblock;                           // "0" = no blocking of ads in the web views (default: on)
+    std::string web_force_dark;                        // "1" = every page dark (colours inverted, pictures kept)
+    std::string web_filters;                           // addresses of WebKit content blocker lists, one per line ("" = EasyList)
     std::string torrent_open;                          // Enter on a torrent: "0" = show it in its folder, else open its folder
     std::string sysdir_fg, sysdir_bg;                  // look of the system directory buttons (/boot, /etc …; empty = default)
     int path_rows = 0;                                 // rows of the path column (0 = same as rows)
@@ -119,6 +124,8 @@ struct Config {
     void remove_bank(int bank);                        // later banks move down by one
     void set_banks(int n);                             // drops the buttons of banks that no longer exist
     void swap_slots(int bank, int a, int b);
+    void swap_across(int bank_a, int a, int bank_b, int b);   // a button of one bank <-> a button of another
+    void copy_across(int bank_from, int from, int bank_to, int to);
     void copy_slot(int bank, int from, int to);
     // Move/copy only one side (0 = left click, 1 = right click) between slots, also across sides.
     void swap_side(int bank, int a, int sa, int b, int sb);

@@ -13,6 +13,7 @@
 
 struct ButtonSpec {
     std::string label;              // empty label + no action = empty slot
+    std::string icon;               // a small symbolic icon before the label (g_icon_to_string form), "" = none
     std::string tooltip;
     std::string fg, bg;             // CSS colours, "" = theme default
     std::string css_class;          // extra style class (e.g. "unsupported")

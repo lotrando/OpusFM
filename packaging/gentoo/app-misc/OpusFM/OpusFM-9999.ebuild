@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox +webp +yt-dlp"
+IUSE="+avfs avif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox webkit +webp +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -40,14 +40,24 @@ RDEPEND="
 		net-libs/libsoup:3.0
 		>=dev-libs/json-glib-1.6
 	)
+	webkit? (
+		net-libs/webkit-gtk:6[gstreamer]
+		net-libs/libsoup:3.0
+		media-libs/gst-plugins-good
+	)
 	webp? ( gui-libs/gdk-pixbuf-loader-webp )
 	yt-dlp? ( net-misc/yt-dlp )
 "
 DEPEND="${RDEPEND}"
+# emoji in Tox chats and in web pages (run time only)
+RDEPEND+="
+	tox? ( media-fonts/noto-emoji )
+	webkit? ( media-fonts/noto-emoji )
+"
 BDEPEND="virtual/pkgconfig"
 
 src_configure() {
-	local emesonargs=( $(meson_feature libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) )
+	local emesonargs=( $(meson_feature libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature webkit) )
 	meson_src_configure
 }
 

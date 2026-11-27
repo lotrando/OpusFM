@@ -1,10 +1,13 @@
 #include "fileops.hh"
+#include "undo.hh"
+#include "stripes.hh"
 #include "sizefmt.hh"
 #include "filepanel.hh"
 #include <utility>
 #include "dlgframe.hh"
 
 #include <algorithm>
+#include <vector>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -160,13 +163,71 @@ struct TextDialog {
     GtkWidget *entry = nullptr;
     std::function<void(const std::string &)> cb;
     bool allow_empty = false;            // an empty answer is an answer too (e.g. "remove the comment")
+    std::string hkey;                    // the history of this question ("" = none)
+    std::vector<std::string> hist;       // its earlier answers, newest first
+    int hpos = -1;                       // ↑ / ↓: where in hist (-1 = what was typed)
 };
 
+// ---- earlier answers of a question (~/.local/share/opusfm/answers.ini, the last 8 of each)
+
+constexpr int kHistMax = 8;
+
+std::string hist_file() {
+    gchar *d = g_build_filename(g_get_user_data_dir(), "opusfm", nullptr);
+    g_mkdir_with_parents(d, 0700);
+    gchar *f = g_build_filename(d, "answers.ini", nullptr);
+    std::string s = f;
+    g_free(d);
+    g_free(f);
+    return s;
+}
+
+std::string hist_id(const std::string &key) {
+    gchar *h = g_compute_checksum_for_string(G_CHECKSUM_SHA1, key.c_str(), -1);
+    std::string s = h;
+    g_free(h);
+    return s;
+}
+
+std::vector<std::string> hist_load(const std::string &key) {
+    std::vector<std::string> out;
+    GKeyFile *kf = g_key_file_new();
+    if (g_key_file_load_from_file(kf, hist_file().c_str(), G_KEY_FILE_NONE, nullptr)) {
+        gsize n = 0;
+        gchar **v = g_key_file_get_string_list(kf, "answers", hist_id(key).c_str(), &n, nullptr);
+        for (gsize i = 0; v && i < n; ++i) out.push_back(v[i]);
+        g_strfreev(v);
+    }
+    g_key_file_free(kf);
+    return out;
+}
+
+void hist_save(const std::string &key, const std::string &answer) {
+    std::vector<std::string> h = hist_load(key);
+    h.erase(std::remove(h.begin(), h.end(), answer), h.end());
+    h.insert(h.begin(), answer);
+    if (h.size() > static_cast<size_t>(kHistMax)) h.resize(kHistMax);
+    GKeyFile *kf = g_key_file_new();
+    std::string file = hist_file();
+    g_key_file_load_from_file(kf, file.c_str(), G_KEY_FILE_NONE, nullptr);
+    std::vector<const gchar *> v;
+    for (const auto &s : h) v.push_back(s.c_str());
+    g_key_file_set_string_list(kf, "answers", hist_id(key).c_str(), v.data(), v.size());
+    g_key_file_save_to_file(kf, file.c_str(), nullptr);
+    g_key_file_free(kf);
+}
+
 void ask_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
-              std::function<void(const std::string &)> cb, bool allow_empty = false) {
+              std::function<void(const std::string &)> cb, bool allow_empty = false, const std::string &history = "") {
     auto *dlg = new TextDialog;
     dlg->cb = std::move(cb);
     dlg->allow_empty = allow_empty;
+    dlg->hkey = history;
+    if (!history.empty()) {
+        dlg->hist = hist_load(history);
+        if ((!initial || !*initial) && !dlg->hist.empty()) initial = nullptr;   // the last answer is offered
+    }
+    std::string init_text = initial ? initial : (dlg->hist.empty() ? "" : dlg->hist.front());
 
     dlg->win = gtk_window_new();
     dlgframe::header(GTK_WINDOW(dlg->win), title);
@@ -186,8 +247,53 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
     GtkWidget *label = gtk_label_new(prompt);
     gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
     dlg->entry = gtk_entry_new();
-    gtk_editable_set_text(GTK_EDITABLE(dlg->entry), initial);
+    gtk_editable_set_text(GTK_EDITABLE(dlg->entry), init_text.c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(dlg->entry), TRUE);
+    GtkWidget *hist_btn = nullptr;
+    if (!dlg->hist.empty()) {
+        dlg->hpos = init_text == dlg->hist.front() ? 0 : -1;      // the shown text is the newest answer
+        gtk_entry_set_placeholder_text(GTK_ENTRY(dlg->entry), "↑ ↓ = earlier answers");
+        // ↑ / ↓ go through the earlier answers
+        GtkEventController *k = gtk_event_controller_key_new();
+        g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType, gpointer p) -> gboolean {
+            auto *d = static_cast<TextDialog *>(p);
+            int n = static_cast<int>(d->hist.size());
+            if (kv == GDK_KEY_Up) d->hpos = std::min(d->hpos + 1, n - 1);
+            else if (kv == GDK_KEY_Down) d->hpos = std::max(d->hpos - 1, -1);
+            else return FALSE;
+            gtk_editable_set_text(GTK_EDITABLE(d->entry), d->hpos >= 0 ? d->hist[d->hpos].c_str() : "");
+            gtk_editable_set_position(GTK_EDITABLE(d->entry), -1);
+            return TRUE;
+        }), dlg);
+        gtk_widget_add_controller(dlg->entry, k);
+        // ▾: the earlier answers as a list to click
+        hist_btn = gtk_menu_button_new();
+        gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(hist_btn), "pan-down-symbolic");
+        gtk_widget_set_tooltip_text(hist_btn, "Earlier answers (also ↑ / ↓)");
+        GtkWidget *pop = gtk_popover_new();
+        GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        for (const auto &h : dlg->hist) {
+            GtkWidget *b = gtk_button_new_with_label(h.empty() ? "(empty)" : h.c_str());
+            gtk_widget_add_css_class(b, "flat");
+            if (GtkWidget *l = gtk_button_get_child(GTK_BUTTON(b)); l && GTK_IS_LABEL(l)) {
+                gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+                gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+                gtk_label_set_max_width_chars(GTK_LABEL(l), 60);
+            }
+            g_object_set_data_full(G_OBJECT(b), "answer", g_strdup(h.c_str()), g_free);
+            g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer p) {
+                auto *d = static_cast<TextDialog *>(p);
+                const char *a = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "answer"));
+                gtk_editable_set_text(GTK_EDITABLE(d->entry), a ? a : "");
+                if (GtkWidget *po = gtk_widget_get_ancestor(GTK_WIDGET(btn), GTK_TYPE_POPOVER)) gtk_popover_popdown(GTK_POPOVER(po));
+                gtk_widget_grab_focus(d->entry);
+                gtk_editable_set_position(GTK_EDITABLE(d->entry), -1);
+            }), dlg);
+            gtk_box_append(GTK_BOX(list), b);
+        }
+        gtk_popover_set_child(GTK_POPOVER(pop), list);
+        gtk_menu_button_set_popover(GTK_MENU_BUTTON(hist_btn), pop);
+    }
 
     GtkWidget *row = dlgframe::button_row();
     GtkWidget *cancel = gtk_button_new_with_label("Cancel");
@@ -197,7 +303,15 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
     gtk_box_append(GTK_BOX(row), ok);
 
     gtk_box_append(GTK_BOX(box), label);
-    gtk_box_append(GTK_BOX(box), dlg->entry);
+    if (hist_btn) {                                            // the field and ▾ side by side
+        GtkWidget *er = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_widget_set_hexpand(dlg->entry, TRUE);
+        gtk_box_append(GTK_BOX(er), dlg->entry);
+        gtk_box_append(GTK_BOX(er), hist_btn);
+        gtk_box_append(GTK_BOX(box), er);
+    } else {
+        gtk_box_append(GTK_BOX(box), dlg->entry);
+    }
     gtk_box_append(GTK_BOX(outer), box);
     gtk_box_append(GTK_BOX(outer), row);
     gtk_window_set_child(GTK_WINDOW(dlg->win), outer);
@@ -217,6 +331,7 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
         std::string text = gtk_editable_get_text(GTK_EDITABLE(d->entry));
         auto cb = d->cb;                 // d dies with the window
         bool any = d->allow_empty;
+        if (!d->hkey.empty() && (any || !text.empty())) hist_save(d->hkey, text);
         gtk_window_destroy(GTK_WINDOW(d->win));
         after_dialog();
         if (any || !text.empty()) cb(text);
@@ -225,9 +340,9 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
     gtk_window_present(GTK_WINDOW(dlg->win));
     gtk_widget_grab_focus(dlg->entry);
     // Select the base name only (not the extension), like most file managers.
-    std::string init = initial;
+    std::string init = init_text;
     size_t dot = init.rfind('.');
-    if (allow_empty)                       // not a file name: the whole text
+    if (allow_empty || !dlg->hkey.empty())   // not a file name (or an earlier answer): the whole text
         gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, -1);
     else if (dot != std::string::npos && dot > 0)
         gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, static_cast<int>(g_utf8_strlen(init.c_str(), dot)));
@@ -439,6 +554,7 @@ struct Job {
     std::atomic<bool> scanning{true}, finished{false};
     std::vector<guint64> item_size;
     std::string target_name;       // Copy As: the name of the (single) copy; empty = keep the names
+    std::vector<std::pair<std::string, std::string>> undo_items;   // what can be taken back (undo.hh), worker
 
     std::mutex mu;
     std::condition_variable cv;
@@ -731,7 +847,13 @@ void Job::run_delete() {
         if (kind == Kind::Trash) {
             set_current(f);
             GError *err = nullptr;
-            if (!g_file_trash(f, cancel, &err) && !handle_error(f, err)) break;
+            if (g_file_trash(f, cancel, &err)) {
+                gchar *u = g_file_get_uri(f);
+                undo_items.push_back({u, ""});
+                g_free(u);
+            } else if (!handle_error(f, err)) {
+                break;
+            }
             ++done;
         } else if (!delete_item(f, true)) {
             break;
@@ -801,7 +923,18 @@ void Job::run_copy_move() {
         set_current(sources[i]);
         GFile *dst = g_file_get_child(dest, (!target_name.empty() && sources.size() == 1) ? target_name.c_str() : bn);
         g_free(bn);
+        bool existed = g_file_query_file_type(dst, kNoFollow, nullptr) != G_FILE_TYPE_UNKNOWN;
         process_one(sources[i], dst);
+        // Undo: only what came new (an overwritten or merged target cannot be given back)
+        if (!existed && g_file_query_file_type(dst, kNoFollow, nullptr) != G_FILE_TYPE_UNKNOWN) {
+            gchar *su = g_file_get_uri(sources[i]);
+            gchar *du = g_file_get_uri(dst);
+            bool gone = g_file_query_file_type(sources[i], kNoFollow, nullptr) == G_FILE_TYPE_UNKNOWN;
+            if (kind == Kind::Copy) undo_items.push_back({"", du});
+            else if (gone) undo_items.push_back({su, du});
+            g_free(su);
+            g_free(du);
+        }
         g_object_unref(dst);
         acc += item_size[i];
         acc_items += item_cnt[i];
@@ -898,6 +1031,7 @@ void Job::launch() {
         *bar_out = gtk_progress_bar_new();            // the percentage is the text in the middle of the bar
         gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(*bar_out), TRUE);
         gtk_widget_add_css_class(*bar_out, "job-bar");
+        stripes::set(*bar_out, true);                 // the window lives only while the job runs
         gtk_widget_set_hexpand(*bar_out, TRUE);
         *pct_out = nullptr;
         return *bar_out;
@@ -1042,6 +1176,13 @@ void Job::finish() {
         }
     }
 
+    {   // Undo (Ctrl+Z): what this job did
+        undo::Op op{undo::Type::Copy, std::move(undo_items)};
+        if (kind == Kind::Move) op.type = undo::Type::Move;
+        else if (kind == Kind::Trash) op.type = undo::Type::Trash;
+        else if (kind == Kind::Delete) op.type = undo::Type::Delete;
+        undo::push(std::move(op));
+    }
     GtkWindow *p = parent;
     std::function<void()> fin = on_finished;
     std::string detail;
@@ -1062,8 +1203,8 @@ void Job::finish() {
 // ---------------------------------------------------------------------------
 
 void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
-                 std::function<void(const std::string &)> cb, bool allow_empty) {
-    ask_text(parent, title, prompt, initial, std::move(cb), allow_empty);
+                 std::function<void(const std::string &)> cb, bool allow_empty, const std::string &history) {
+    ask_text(parent, title, prompt, initial, std::move(cb), allow_empty, history);
 }
 
 void set_dialog_closed_hook(std::function<void()> hook) { g_dialog_closed = std::move(hook); }
@@ -1146,8 +1287,13 @@ void make_directory(GFile *parent_dir, GtkWindow *parent, std::function<void()> 
         }
         GFile *child = g_file_get_child_for_display_name(hold.get(), name.c_str(), nullptr);
         GError *err = nullptr;
-        if (!child || !g_file_make_directory(child, nullptr, &err))
+        if (!child || !g_file_make_directory(child, nullptr, &err)) {
             show_message(parent, "Cannot create directory", err ? err->message : "Invalid name");
+        } else {
+            gchar *u = g_file_get_uri(child);
+            undo::push({undo::Type::Mkdir, {{"", u}}});
+            g_free(u);
+        }
         g_clear_error(&err);
         g_clear_object(&child);
         if (on_done) on_done();
@@ -1164,8 +1310,16 @@ void rename_file(GFile *file, GtkWindow *parent, std::function<void()> on_done) 
             return;
         }
         GError *err = nullptr;
+        gchar *before = g_file_get_uri(hold.get());
         GFile *res = g_file_set_display_name(hold.get(), name.c_str(), nullptr, &err);
-        if (!res) show_message(parent, "Cannot rename", err ? err->message : "Unknown error");
+        if (!res) {
+            show_message(parent, "Cannot rename", err ? err->message : "Unknown error");
+        } else if (!g_file_equal(res, hold.get())) {
+            gchar *after = g_file_get_uri(res);
+            undo::push({undo::Type::Rename, {{before, after}}});
+            g_free(after);
+        }
+        g_free(before);
         g_clear_error(&err);
         g_clear_object(&res);
         if (on_done) on_done();

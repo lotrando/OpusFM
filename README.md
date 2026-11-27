@@ -1,7 +1,7 @@
 # OpusFM
 
-A modern dual-panel file manager for Linux, written in GTK 4 and C++17, inspired by **Directory Opus**
-(the Amiga classic). Two listers side by side, each with tabs, and a button bar you can
+A modern dual-panel file manager for Linux, written in GTK 4 and C++17, inspired by **Amiga Directory Opus
+4.17**. Two listers side by side, each with tabs, and a button bar you can
 configure completely. Built in: text viewer and editor, picture viewer, video and music player (mpv),
 Markdown viewer, preview window, archives as folders, servers (SFTP, FTP, SMB, WebDAV), batch rename,
 Git and GitHub, Transmission torrents, Tox chat and an application launcher.
@@ -63,6 +63,7 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 | `libsecret` | passwords and tokens in the system keyring | libsecret |
 | `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
+| `webkit` | HTML pages live in the preview and the HTML viewer | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
 
 ### Gentoo
@@ -83,6 +84,7 @@ Settings → About shows their versions and which programs are missing.
 | GtkSourceView 5 (optional) | syntax colours in the editor |
 | libsecret (optional) | server passwords and tokens in the keyring |
 | libsoup 3, json-glib (optional) | the GitHub and Torrents tabs |
+| WebKitGTK 6 (optional) | HTML pages live in the preview and the HTML viewer |
 | toxcore, PipeWire, qrencode (optional) | Tox chat, its calls and the QR code of your Tox ID |
 
 | External program | For |
@@ -256,10 +258,31 @@ the picture to the trash (asks).
 (in the code font), lists and check lists, quotes, rules, links and tables. Links to headings scroll, links to
 files open next to the shown file, web links in the browser.
 
+### HTML page viewer
+
+With WebKitGTK (`webkit`), HTML pages are shown live, with their CSS, JavaScript and pictures: in the preview
+(it follows the cursor) and in a window of their own (*HTML page viewer*, `@html` in a file type). Links to
+other local files are followed in place, web links open in your browser. The page **reloads by itself** when you save it, or a file in its
+folder or the folders right under it (CSS, scripts, pictures). Esc closes the window, F5 reloads
+the page, Ctrl + / Ctrl − / Ctrl 0 zoom. Double-click on an `.html` still opens your browser, unless
+its file type says `@html`.
+
+**Web pages in a tab:** the function *Web page in a new tab* (`web`) opens a small browser as a tab of the
+lister, with an address line, Back, Forward and Reload. Its argument is the address to open (e.g.
+`https://klikadesigns.cz`); empty, you type it in the tab. Words without a dot search with DuckDuckGo.
+Ctrl+L = the address line, Ctrl+R = reload, Alt+Left / Alt+Right = back / forward, Ctrl + / − / 0 = zoom.
+Cookies (logins) stay after a restart, separate from your browser (`~/.local/share/opusfm/web`); the function
+*Clear web data* (`web_clear`) deletes them with the cache. **Ads and trackers are blocked** with WebKit content
+blocker lists, like in GNOME Web (EasyList by default, downloaded once a day; Settings → Services → Web pages,
+where you can turn it off or add other lists in the JSON format of WebKit / Safari). Pages follow the dark mode
+of the system (`color-scheme` 'prefer-dark' or a dark theme); *Force dark pages* in the same place makes every
+page dark (colours inverted, pictures kept).
+
 ### Preview window
 
 *Preview window* (Ctrl+P) follows the cursor of the active lister: a picture, the beginning of a text, the
-contents of a folder or information about the file.
+contents of a folder or information about the file. It opens as a **tab of the other lister** (or in a window:
+Settings → Preview); Ctrl+P again, or closing the tab, ends it.
 
 ### Others
 
@@ -267,7 +290,28 @@ contents of a folder or information about the file.
 `--version`), **Comment** (a file note like on the Amiga, stored as an extended attribute), **Directory sizes**,
 **YouTube viewer** (search, play, download audio / video with `yt-dlp`, no account needed).
 
+### Magnet links
+
+The **+** of the Torrents tab adds a magnet link (one in the clipboard is already in the field). A magnet clicked
+in a web page of OpusFM goes straight to Transmission. *Open magnet links with OpusFM* (Settings → Services →
+Torrents) makes OpusFM the program of the system for magnet links: one clicked in Firefox, Tox … is added to
+Transmission without a window (a desktop notification says what happened; `notify-send`).
+
+## Undo
+
+**Ctrl+Z** (or the function *Undo*, `undo`) takes back the last file operation; OpusFM remembers the last 3 while
+it runs. It asks first. Copy: the new copies go to the trash; move and rename: back to where and what they were;
+trash: the items come back from the trash; a new folder or file: removed while it is still empty. Only what came
+new can be taken back (an overwritten file is gone), nothing is ever overwritten by Undo, and a permanent delete
+(Shift+Delete) cannot be undone: Undo says so.
+
 ## Terminal, command line, SSH
+
+**Run Script** (`script` without a parameter) runs the selected file, **Run as root** (`script_sudo`) runs it with
+sudo; both ask for its parameters first (the last 8 are remembered per script: ↑ ↓ or ▾). The script runs in your
+terminal, started like *Terminal Here* (`$TERMINAL`, konsole, kitty, foot …; kitty / alacritty with the class
+`opusfm-terminal`, foot with the app-id `opusfm-terminal`, for the window rules of your compositor), which stays
+open at the end so that the output can be read.
 
 | Function | Key | What it does |
 |---|---|---|
@@ -443,6 +487,7 @@ executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask 
 | `@image` | the picture viewer |
 | `@play` | the player |
 | `@markdown` | the Markdown viewer |
+| `@html` | the HTML page viewer (WebKitGTK) |
 | any other text | your command, e.g. `mpv {F}` |
 
 ## Disks and media

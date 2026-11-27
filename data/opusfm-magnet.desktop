@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpusFM (magnet links)
+Comment=Adds a magnet link to Transmission
+Comment[cs]=Přidá magnet link do Transmission
+Exec=opusfm %u
+Icon=opusfm
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/magnet;
+Categories=Network;FileTransfer;P2P;

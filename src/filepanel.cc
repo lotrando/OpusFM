@@ -456,17 +456,17 @@ std::string FilePanel::rule_colour(GFileInfo *info) {
 
 // Order of the three rows: [path] [status] list [status] [path], by the two settings.
 void FilePanel::relayout() {
-    if (!path_entry_ || !status_ || !list_row_ || !root_) return;
+    if (!path_row_ || !status_ || !list_row_ || !root_) return;
     GtkWidget *prev = nullptr;
     auto put = [&](GtkWidget *w) {
         gtk_box_reorder_child_after(GTK_BOX(root_), w, prev);
         prev = w;
     };
-    if (!path_at_bottom_) put(path_entry_);
+    if (!path_at_bottom_) put(path_row_);
     if (!status_at_bottom_) put(status_);
     put(list_row_);
     if (status_at_bottom_) put(status_);
-    if (path_at_bottom_) put(path_entry_);
+    if (path_at_bottom_) put(path_row_);
     // Between two rows the box spacing is the gap (the same above and below); only as the last row of the panel
     // does the status line keep its own gap at the bottom.
     gtk_widget_set_margin_bottom(status_, gtk_widget_get_next_sibling(status_) ? 0 : 6);
@@ -495,13 +495,43 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
         auto *p = static_cast<FilePanel *>(self);
         GtkWidget *hit = gtk_widget_pick(p->root_, x, y, GTK_PICK_DEFAULT);
         if (hit && (hit == p->path_entry_ || gtk_widget_is_ancestor(hit, p->path_entry_))) return;   // typing in the path
+        if (hit && p->chat_) {                           // a click into a text field of a tab (the Tox message):
+            GtkWidget *e = hit;                          // it is focused by that click, nothing is selected for it
+            while (e && !GTK_IS_EDITABLE(e)) e = gtk_widget_get_parent(e);
+            if (e) return;
+        }
         if (!p->list_has_focus()) p->grab_list_focus();
     }), this);
     gtk_widget_add_controller(root_, GTK_EVENT_CONTROLLER(anyclick));
 
     path_entry_ = gtk_entry_new();
     gtk_widget_add_css_class(path_entry_, "path-entry");
-    gtk_box_append(GTK_BOX(root_), path_entry_);                 // the final order: relayout()
+    gtk_widget_set_hexpand(path_entry_, TRUE);
+    // ◀ ▶ in front of the path: back and forward through the folders of this tab (a wrong click undone)
+    path_row_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    nav_back_ = gtk_button_new_from_icon_name("go-previous-symbolic");
+    nav_fwd_ = gtk_button_new_from_icon_name("go-next-symbolic");
+    for (GtkWidget *b : {nav_back_, nav_fwd_}) {
+        gtk_widget_add_css_class(b, "flat");
+        gtk_widget_add_css_class(b, "path-nav");
+        gtk_widget_set_focusable(b, FALSE);
+        gtk_widget_set_focus_on_click(b, FALSE);
+        gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(path_row_), b);
+    }
+    g_signal_connect(nav_back_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer s) {
+        auto *p = static_cast<FilePanel *>(s);
+        p->go_back();
+        p->grab_list_focus();
+    }), this);
+    g_signal_connect(nav_fwd_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer s) {
+        auto *p = static_cast<FilePanel *>(s);
+        p->go_forward();
+        p->grab_list_focus();
+    }), this);
+    gtk_box_append(GTK_BOX(path_row_), path_entry_);
+    gtk_box_append(GTK_BOX(root_), path_row_);                   // the final order: relayout()
+    update_nav();
     g_signal_connect(path_entry_, "activate", G_CALLBACK(on_path_entered), this);
 
     // Status line above the list: folders and files, selection, free space, hidden entries.
@@ -862,6 +892,12 @@ void FilePanel::install_shortcuts() {
     add("BackSpace", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // typing in the chat
         static_cast<FilePanel *>(self)->go_up(); return TRUE; });
+    add("<Alt>Left", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
+        if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // e.g. Back in the web tab
+        static_cast<FilePanel *>(self)->go_back(); return TRUE; });
+    add("<Alt>Right", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
+        if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;
+        static_cast<FilePanel *>(self)->go_forward(); return TRUE; });
     add("<Alt>Up", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // typing in the chat
         static_cast<FilePanel *>(self)->go_up(); return TRUE; });
@@ -979,6 +1015,8 @@ void FilePanel::reveal(GFile *file) {
     char *name = g_file_get_basename(file);
     pending_select_ = name ? name : "";
     g_free(name);
+    // A server (FTP, SFTP, SMB …) has no change monitor: the same folder is read again, or the new file is not seen.
+    if (cur_ && g_file_equal(parent, cur_) && !g_file_is_native(parent)) gtk_directory_list_set_file(dir_list_, nullptr);
     load(parent);                                      // keeps pending_select_
     g_object_unref(parent);
 }
@@ -1226,6 +1264,7 @@ void FilePanel::load(GFile *dir) {
                 if (back_stack_.size() > 200) back_stack_.erase(back_stack_.begin());
             }
             g_free(old);
+            if (!going_forward_) fwd_stack_.clear();         // a new way: no "forward" any more
         }
         g_clear_object(&cur_);
         cur_ = G_FILE(g_object_ref(dir));
@@ -1249,6 +1288,7 @@ void FilePanel::load(GFile *dir) {
         gtk_directory_list_set_file(dir_list_, cur_);
         if (!gtk_directory_list_is_loading(dir_list_)) update_status();   // already read (nothing to wait for)
     }
+    update_nav();
     if (on_dir_changed_) on_dir_changed_(this);
 }
 
@@ -1860,7 +1900,7 @@ void FilePanel::open_chat(const std::string &pk) {
     gtk_box_append(GTK_BOX(root_), chat_);
     gtk_widget_set_visible(list_row_, FALSE);
     gtk_widget_set_visible(status_, FALSE);
-    gtk_widget_set_visible(path_entry_, FALSE);
+    gtk_widget_set_visible(path_row_, FALSE);
     if (on_dir_changed_) on_dir_changed_(this);          // the tab title
     grab_list_focus();
 }
@@ -1873,7 +1913,7 @@ void FilePanel::close_chat() {
     chat_title_.clear();
     gtk_widget_set_visible(list_row_, TRUE);
     gtk_widget_set_visible(status_, TRUE);
-    gtk_widget_set_visible(path_entry_, TRUE);
+    gtk_widget_set_visible(path_row_, TRUE);
     if (on_dir_changed_) on_dir_changed_(this);
 }
 
@@ -1885,7 +1925,10 @@ void FilePanel::set_chat_title(const std::string &t) {
 void FilePanel::grab_list_focus() {
     if (chat_) {                                         // the chat: its text field (or the list of contacts)
         auto *f = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(chat_), "focus"));
-        gtk_widget_grab_focus(f ? f : chat_);
+        // a text field gets the focus without selecting its text: a click into it would otherwise grab the whole
+        // selection and drag it away
+        if (f && GTK_IS_ENTRY(f)) gtk_entry_grab_focus_without_selecting(GTK_ENTRY(f));
+        else gtk_widget_grab_focus(f ? f : chat_);
         return;
     }
     if (grid_mode_) {
@@ -2087,6 +2130,11 @@ void FilePanel::go_back() {
     if (back_stack_.empty()) return;
     std::string prev = back_stack_.back();
     back_stack_.pop_back();
+    if (cur_) {                                          // ▶ comes back here
+        char *here = g_file_get_path(cur_);
+        if (here) fwd_stack_.push_back(here);
+        g_free(here);
+    }
 
     char *base = g_file_get_basename(cur_);
     pending_select_ = base ? base : "";
@@ -2097,6 +2145,27 @@ void FilePanel::go_back() {
     load(f);
     going_back_ = false;
     g_object_unref(f);
+}
+
+void FilePanel::go_forward() {
+    if (fwd_stack_.empty()) return;
+    std::string next = fwd_stack_.back();
+    fwd_stack_.pop_back();
+    GFile *f = g_file_new_for_path(next.c_str());
+    going_forward_ = true;                               // load() keeps the rest of the forward way
+    load(f);
+    going_forward_ = false;
+    g_object_unref(f);
+}
+
+void FilePanel::update_nav() {
+    if (!nav_back_ || !nav_fwd_) return;
+    gtk_widget_set_sensitive(nav_back_, !back_stack_.empty());
+    gtk_widget_set_sensitive(nav_fwd_, !fwd_stack_.empty());
+    std::string tb = back_stack_.empty() ? "Back" : "Back to " + back_stack_.back() + "\n(Alt+Left; right click on .. too)";
+    std::string tf = fwd_stack_.empty() ? "Forward" : "Forward to " + fwd_stack_.back() + "\n(Alt+Right)";
+    gtk_widget_set_tooltip_text(nav_back_, tb.c_str());
+    gtk_widget_set_tooltip_text(nav_fwd_, tf.c_str());
 }
 
 void FilePanel::focus_path_entry() { gtk_widget_grab_focus(path_entry_); }

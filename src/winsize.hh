@@ -9,8 +9,8 @@ namespace winsize {
 
 enum Kind { Editor = 0, Viewer, Image, Markdown, Count };
 
-inline int g_w[Count] = {0, 0, 0, 0};
-inline int g_h[Count] = {0, 0, 0, 0};
+inline int g_w[Count] = {};
+inline int g_h[Count] = {};
 
 // "1400x900" -> sets the size of `k`; anything else (empty, "0x0") -> back to the default.
 inline void set(Kind k, const std::string &wxh) {

@@ -2,8 +2,8 @@
 
 *English documentation: [README.md](README.md).*
 
-Moderní dvoupanelový správce souborů pro Linux v GTK4 (C++17), inspirovaný Directory Opus
-(klasikou z Amigy). Pracuje se dvěma listery vedle sebe, každý má záložky; lišta
+Moderní dvoupanelový správce souborů pro Linux v GTK4 (C++17), inspirovaný **Directory Opus 4.17**
+na Amize. Pracuje se dvěma listery vedle sebe, každý má záložky; lišta
 s tlačítky se dá celá nastavit. K tomu má vestavěný prohlížeč a editor textu, prohlížeč obrázků,
 přehrávač (mpv), Markdown viewer, náhledové okno, terminál, připojení k serverům (SFTP, FTP, SMB,
 WebDAV) a hromadné přejmenování.
@@ -50,6 +50,7 @@ USE flagy:
 | `sourceview` | zapnuto | zvýrazňování syntaxe ve vieweru a editoru | `gui-libs/gtksourceview:5` |
 | `github` | zapnuto | záložka GitHub (repozitáře, klonování) | `net-libs/libsoup:3.0`, `dev-libs/json-glib`, `dev-vcs/git` |
 | `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
+| `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
 
 Pro SFTP, FTP a SMB je potřeba `gnome-base/gvfs` s `USE=fuse` (a `sftp`, resp. `samba`).
 
@@ -267,12 +268,53 @@ ukážou jako `[image: popis]`. Tabulky, bloky kódu a citace jsou v rámečcíc
 na začátku) posunou text a odkazy na soubory se hledají vedle otevřeného souboru (další `.md` se otevře
 v novém okně). Okno se otevírá na 70 % šířky a 85 % výšky monitoru. Esc okno zavře.
 
+### HTML viewer
+
+S WebKitGTK (USE `webkit`) se HTML stránky ukazují živě, i s CSS, JavaScriptem a obrázky: v náhledu (sleduje
+kurzor) a ve vlastním okně (funkce *HTML page viewer*, `@html` v typu souboru). Odkazy na další místní soubory
+se otevřou přímo v okně, webové odkazy ve tvém prohlížeči. Stránka se **sama znovu načte**, když ji uložíš, nebo když uložíš
+soubor v její složce či ve složkách přímo pod ní (CSS, skripty, obrázky). Esc okno zavře, F5 stránku znovu načte,
+Ctrl + / Ctrl − / Ctrl 0 mění zvětšení. Dvojklik na `.html` dál otevírá prohlížeč, pokud typ souboru nemá `@html`.
+
+**Webové stránky v záložce:** funkce *Web page in a new tab* (`web`) otevře v listeru malý prohlížeč jako
+záložku, s řádkem adresy a tlačítky Zpět, Vpřed a Obnovit. Parametr je adresa, která se otevře (např.
+`https://klikadesigns.cz`); když je prázdný, adresu napíšeš v záložce. Slova bez tečky se hledají přes DuckDuckGo.
+Ctrl+L = řádek adresy, Ctrl+R = obnovit, Alt+← / Alt+→ = zpět / vpřed, Ctrl + / − / 0 = zvětšení.
+Cookies (přihlášení) vydrží i po restartu, odděleně od tvého prohlížeče (`~/.local/share/opusfm/web`); funkce
+*Clear web data* (`web_clear`) je smaže i s cache. **Reklamy a sledovače se blokují** seznamy pro WebKit, stejně
+jako v GNOME Web (výchozí EasyList, stahuje se jednou denně; Settings → Services → Web pages, kde jde blokování
+vypnout nebo přidat další seznamy ve formátu JSON pro WebKit / Safari). Stránky se řídí tmavým režimem systému
+(`color-scheme` 'prefer-dark' nebo tmavé téma); volba *Force dark pages* na stejném místě udělá tmavou každou
+stránku (barvy se převrátí, obrázky zůstanou).
+
 ### Náhledové okno
 
 *Preview window* (Ctrl+P) otevře okno, které **sleduje kurzor** v aktivním panelu: ukáže obrázek, začátek
-textu, obsah složky nebo informace o souboru. Esc ho zavře, klávesnice zůstává v hlavním okně.
+textu, obsah složky nebo informace o souboru. Otevře se jako **záložka druhého listeru** (nebo v okně, podle
+nastavení); znovu Ctrl+P nebo zavření záložky ho ukončí. Klávesnice zůstává v hlavním okně.
+
+### Magnet linky
+
+Tlačítko **+** v záložce Torrents přidá magnet link (ten ze schránky je už v poli). Magnet, na který klikneš na
+webové stránce v OpusFM, jde rovnou do Transmission. Volba *Open magnet links with OpusFM* (Settings → Services →
+Torrents) udělá z OpusFM program systému pro magnet linky: magnet kliknutý ve Firefoxu, v Toxu … se přidá do
+Transmission bez okna (co se stalo, řekne upozornění na ploše; `notify-send`).
+
+## Undo (zpět)
+
+**Ctrl+Z** (nebo funkce *Undo*, `undo`) vrátí poslední operaci se soubory; OpusFM si pamatuje poslední 3, dokud
+běží. Vždy se nejdřív zeptá. Kopírování: nové kopie jdou do koše; přesun a přejmenování: zpět, kde a jak byly;
+koš: položky se vrátí z koše; nová složka nebo soubor: odstraní se, pokud jsou pořád prázdné. Vrátit jde jen to,
+co vzniklo nově (přepsaný soubor je pryč), Undo nikdy nic nepřepíše a trvalé smazání (Shift+Delete) vrátit nejde:
+Undo to řekne.
 
 ## Terminál, příkazová řádka, SSH
+
+**Run Script** (`script` bez parametru) spustí označený soubor, **Run as root** (`script_sudo`) ho spustí přes sudo;
+obě se nejdřív zeptají na parametry (posledních 8 si pamatují pro každý skript: ↑ ↓ nebo ▾). Skript běží ve tvém
+terminálu, spuštěném stejně jako *Terminal Here* (`$TERMINAL`, konsole, kitty, foot …; kitty / alacritty s třídou
+`opusfm-terminal`, foot s app-id `opusfm-terminal`, pro pravidla oken tvého kompozitoru); terminál po skončení
+zůstane otevřený, aby šel přečíst výpis.
 
 | Funkce | Klávesa | Co dělá |
 |---|---|---|
@@ -521,6 +563,7 @@ MIME typ (`video/*`). Nastavuje **barvu textu a pozadí celého řádku** a to, 
 | `@image` | prohlížeč obrázků |
 | `@play` | přehrávač mpv |
 | `@markdown` | Markdown viewer |
+| `@html` | HTML viewer (WebKitGTK) |
 | jiný příkaz | tvůj příkaz, např. `mpv {F}` |
 
 ## Disky a média

@@ -1,5 +1,7 @@
 #include <sys/wait.h>
 #include "dlgframe.hh"
+#include "termwin.hh"
+#include "stripes.hh"
 #include "shellcmd.hh"
 #include "debuglog.hh"
 
@@ -67,32 +69,6 @@ std::string quote(const std::string &s) {
     std::string r = q;
     g_free(q);
     return r;
-}
-
-std::string expand_path(const std::string &in) {
-    std::string p = in;
-    if (!p.empty() && p[0] == '~') p = std::string(g_get_home_dir()) + p.substr(1);
-    std::string out;
-    for (size_t i = 0; i < p.size();) {
-        if (p[i] != '$') { out += p[i++]; continue; }
-        size_t j = i + 1;
-        bool braces = j < p.size() && p[j] == '{';
-        if (braces) ++j;
-        size_t k = j;
-        while (k < p.size() && (std::isalnum(static_cast<unsigned char>(p[k])) || p[k] == '_')) ++k;
-        std::string name = p.substr(j, k - j);
-        if (braces && k < p.size() && p[k] == '}') ++k;
-        const char *v = name.empty() ? nullptr : g_getenv(name.c_str());
-        out += v ? v : "";
-        i = k;
-    }
-    return out;
-}
-
-void goto_path(FilePanel &p, const std::string &path) {
-    GFile *f = g_file_new_for_path(path.c_str());
-    p.set_directory(f);
-    g_object_unref(f);
 }
 
 // All {token} placeholders of a template (base name only: "Rs{..}{..}" -> "Rs").
@@ -301,6 +277,7 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
     gtk_widget_set_valign(j->bar, GTK_ALIGN_CENTER);
     gtk_widget_set_hexpand(j->bar, TRUE);
     gtk_widget_set_size_request(j->bar, -1, 14);            // the percentage is beside the bar, not on it
+    stripes::set(j->bar, true);                              // the window lives only while the command runs
     j->pct = gtk_label_new("");
     gtk_widget_add_css_class(j->pct, "monospace");
     gtk_label_set_width_chars(GTK_LABEL(j->pct), 7);
@@ -391,12 +368,19 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
     }, new JobP(j));
 }
 
-void spawn_shell(const CtxP &ctx, const std::string &cmd, std::string workdir, const std::string &start) {
+void spawn_shell(const CtxP &ctx, const std::string &cmd, std::string workdir, std::string start) {
+    if (start == "tab") {                                // a terminal tab of OpusFM, or else an outside terminal
+        std::string wd = workdir;
+        if (avfs::is_virtual_path(wd) || !g_file_test(wd.c_str(), G_FILE_TEST_IS_DIR)) wd = g_get_home_dir();
+        if (ctx->env.run_in_tab && ctx->env.run_in_tab(cmd, wd)) return;
+        start = "terminalwait";
+    }
     std::string full = cmd;
     if (start == "terminalwait")
         full = cmd + "; echo; printf '%s' '[Press Enter to close]'; read _unused";
     if (start == "terminal" || start == "terminalwait") {
-        std::string t = ctx->terminal.empty() ? "xterm -e %s" : ctx->terminal;
+        std::string t = ctx->terminal.empty() ? termwin::command_template() : ctx->terminal;   // your terminal (foot, kitty …)
+        if (t.empty()) t = "xterm -e %s";
         std::string inner = "/bin/sh -c " + quote(full);
         size_t pos = t.find("%s");
         if (pos != std::string::npos) t.replace(pos, 2, inner);
@@ -565,11 +549,15 @@ void run_own(const CtxP &ctx, const std::string &com, bool separate, bool takedi
         Sides tmp = sd;
         std::string def = expand(prompts[i].def, tmp, false);
         auto next = step;
+        bool may_be_empty = info.find("(empty") != std::string::npos;   // e.g. the parameters of Run Script
+        // the answers are remembered per question, and per script for the parameters of Run Script
+        std::string hkey = "rs:" + prompts[i].info;
+        if (info.find("for the script") != std::string::npos && !sd.act.empty()) hkey += "|" + sd.act[0].path;
         fileops::prompt_text(ctx->env.active().window(), "Input", info.c_str(), def.c_str(),
                              [answers, next, i](const std::string &text) {
                                  answers->push_back(text);
                                  if (*next) (*next)(i + 1);
-                             });
+                             }, may_be_empty, hkey);
     };
     (*step)(0);
 }
@@ -582,7 +570,7 @@ std::function<void()> shell_action(const Env &env, const std::string &command_in
                                    const std::string &terminal, std::string *why) {
     // "terminalwait: cmd" / "terminal: cmd" run the command in a terminal window (progress is visible)
     std::string command = command_in, start = "normal";
-    for (const char *pre : {"terminalwait:", "terminal:", "progress:"}) {
+    for (const char *pre : {"terminalwait:", "terminal:", "progress:", "tab:"}) {
         size_t n = std::strlen(pre);
         if (command.compare(0, n, pre) == 0) {
             start = std::string(pre).substr(0, n - 1);

@@ -108,6 +108,7 @@ public:
     void enter_cursor_dir();                      // enter the directory (or archive) under the cursor
     GFile *cursor_dir() const;                    // directory under the cursor (new ref) or nullptr
     void go_back();                               // previous directory in this lister's history
+    void go_forward();                            // … and forward again (after go_back)
     void focus_path_entry();
     std::string dir_name() const;                 // short name for tab titles
     void set_dir_changed_callback(std::function<void(FilePanel *)> cb) { on_dir_changed_ = std::move(cb); }
@@ -178,6 +179,8 @@ private:
 
     GtkWidget *root_        = nullptr;  // vertical box: path | status | list
     GtkWidget *path_entry_  = nullptr;
+    GtkWidget *path_row_ = nullptr, *nav_back_ = nullptr, *nav_fwd_ = nullptr;   // ◀ ▶ + the path line
+    void update_nav();                            // ◀ ▶ usable or not, their tooltips
     GtkWidget *list_        = nullptr;  // GtkColumnView
     GtkColumnViewColumn *col_[kColumns] = {};    // Size … Type (owned by the column view)
     GtkColumnViewColumn *name_col_ = nullptr;
@@ -220,6 +223,8 @@ private:
     guint        cursor_ = 0;                  // keyboard cursor (row index)
     std::vector<std::string> back_stack_;
     bool         going_back_ = false;
+    std::vector<std::string> fwd_stack_;          // where go_back came from (cleared by a new way)
+    bool         going_forward_ = false;
     std::function<void(FilePanel *)> on_dir_changed_;
     static inline bool separate_cursor_ = false;
     // The "parent directory" button: one segment per row (column ".."), one strip along the lister, or none.

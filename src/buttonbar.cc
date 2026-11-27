@@ -28,6 +28,25 @@ ButtonBar::~ButtonBar() { g_object_unref(css_provider_); }
 // can have rounded corners of its own: the uncovered part (colour `back`) is the triangle at the corner of
 // the button, the flap is its mirror image - the folded corner of the button, so its tip is rounded like the
 // button's corner. The outer corner follows the rounding of the button.
+// The text of a button (a label that shrinks instead of widening the column), with an icon before it when given.
+static void put_text(GtkWidget *btn, const std::string &text, const std::string &icon) {
+    GtkWidget *label = gtk_label_new(text.c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(label), 1);
+    GIcon *gi = icon.empty() ? nullptr : g_icon_new_for_string(icon.c_str(), nullptr);
+    if (!gi) {
+        gtk_button_set_child(GTK_BUTTON(btn), label);
+        return;
+    }
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+    GtkWidget *img = gtk_image_new_from_gicon(gi);
+    g_object_unref(gi);
+    gtk_box_append(GTK_BOX(box), img);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_button_set_child(GTK_BUTTON(btn), box);
+}
+
 static std::string fold_gradient(const std::string &back) {
     return "linear-gradient(to bottom left, " + back + " 0%, " + back + " 49%, rgba(0,0,0,0.5) 49%,"
            " rgba(40,46,54,0.95) 52%, rgba(135,135,135,0.95) 100%)";
@@ -107,16 +126,13 @@ int ButtonBar::add_bank(const std::vector<ButtonSpec> &specs) {
             continue;
         }
 
-        GtkWidget *btn = gtk_button_new_with_label(spec.label.c_str());
+        GtkWidget *btn = gtk_button_new();
         // Keep keyboard focus in the file lister while using the mouse.
         gtk_widget_set_focus_on_click(btn, FALSE);
         gtk_widget_set_focusable(btn, FALSE);
         gtk_widget_set_hexpand(btn, TRUE);
-        // Let long titles shrink instead of forcing the window to grow.
-        if (GtkWidget *child = gtk_button_get_child(GTK_BUTTON(btn)); child && GTK_IS_LABEL(child)) {
-            gtk_label_set_ellipsize(GTK_LABEL(child), PANGO_ELLIPSIZE_END);
-            gtk_label_set_width_chars(GTK_LABEL(child), 1);
-        }
+        // Long titles shrink instead of forcing the window to grow; the icon (path column) before the text.
+        put_text(btn, spec.label, spec.icon);
 
         GtkWidget *fold = nullptr;            // the folded corner (buttons with a second function)
         std::string colour_cls;               // the colour class of this button (the arrows share it)
@@ -292,13 +308,8 @@ void ButtonBar::show_right(Slot *slot, bool on) {
     if (!slot->btn) return;
     const ButtonSpec &s = slot->spec;
     if (!s.right_label.empty()) {
-        gtk_button_set_label(GTK_BUTTON(slot->btn), on ? s.right_label.c_str() : s.label.c_str());
-        // set_label creates a new label child: give it the same shrinking behaviour as the original,
-        // otherwise a longer text widens the button (and its whole column) while pressed.
-        if (GtkWidget *child = gtk_button_get_child(GTK_BUTTON(slot->btn)); child && GTK_IS_LABEL(child)) {
-            gtk_label_set_ellipsize(GTK_LABEL(child), PANGO_ELLIPSIZE_END);
-            gtk_label_set_width_chars(GTK_LABEL(child), 1);
-        }
+        // the same shrinking label (and icon) as the original: a longer text must not widen the column while pressed
+        put_text(slot->btn, on ? s.right_label : s.label, s.icon);
     }
     if (!slot->right_class.empty()) {
         if (on) gtk_widget_add_css_class(slot->btn, slot->right_class.c_str());

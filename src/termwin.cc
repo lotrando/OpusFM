@@ -15,6 +15,17 @@ namespace {
 
 // ---- external terminal emulator ----
 
+std::string find_terminal() {
+    std::vector<std::string> candidates;
+    if (const char *t = g_getenv("TERMINAL")) if (*t) candidates.push_back(t);
+    for (const char *t : {"x-terminal-emulator", "konsole", "gnome-terminal", "xfce4-terminal", "mate-terminal",
+                          "alacritty", "kitty", "foot", "wezterm", "lxterminal", "xterm"})
+        candidates.push_back(t);
+    for (const auto &c : candidates)
+        if (gchar *path = g_find_program_in_path(c.c_str())) { g_free(path); return c; }
+    return "";
+}
+
 void spawn_external(const std::string &workdir, const std::vector<std::string> &argv, bool keep_open) {
     std::vector<std::string> candidates;
     if (const char *t = g_getenv("TERMINAL")) if (*t) candidates.push_back(t);
@@ -67,6 +78,25 @@ void spawn_external(const std::string &workdir, const std::vector<std::string> &
 }
 
 }  // namespace
+
+std::string command_template() {
+    std::string term = find_terminal();
+    if (term.empty()) return "";
+    gchar *base = g_path_get_basename(term.c_str());
+    std::string name = base;
+    g_free(base);
+    gchar *q = g_shell_quote(term.c_str());
+    std::string t = q;
+    g_free(q);
+    if (name == "gnome-terminal") return t + " -- %s";
+    if (name == "xfce4-terminal" || name == "mate-terminal") return t + " -x %s";
+    if (name == "wezterm") return t + " start %s";
+    // the same class / app-id as Terminal Here: the window rules of the compositor apply to these windows too
+    if (name == "kitty") return t + " --class=opusfm-terminal %s";
+    if (name == "foot") return t + " --app-id=opusfm-terminal %s";
+    if (name == "alacritty") return t + " --class=opusfm-terminal -e %s";
+    return t + " -e %s";
+}
 
 bool embedded() { return false; }
 

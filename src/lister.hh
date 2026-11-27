@@ -23,6 +23,8 @@ public:
 
     void new_tab(GFile *dir = nullptr);    // default: duplicate the current directory
     void close_tab();
+    bool close_chat_tab(const std::string &pk);
+    bool has_chat_tab(const std::string &pk) const;  // a special tab with this pk is open here  // closes the special tab with this pk (e.g. "@preview"); false = none
     static inline bool tabs_expand_ = true;      // tabs share the width of the lister
     void apply_tabs_expand();                   // after a change of tabs_expand_
     void next_tab();

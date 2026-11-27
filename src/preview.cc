@@ -2,6 +2,7 @@
 #include "sizefmt.hh"
 #include "syntaxtheme.hh"
 #include "mdview.hh"
+#include "webview.hh"
 #include "avfs.hh"
 
 #include <algorithm>
@@ -26,6 +27,7 @@ struct Preview {
     GtkWidget *win = nullptr, *stack = nullptr, *pic = nullptr, *text = nullptr;
     GtkWidget *content = nullptr, *title = nullptr;   // in a lister: the whole preview and its name line
     GtkWidget *slot = nullptr;                         // in a lister: the GtkStack it was added to
+    GtkWidget *web = nullptr;                          // the live HTML page of the stack (WebKitGTK), made on the first .html
     GtkWidget *md = nullptr;                           // the formatted Markdown page of the stack (the last .md shown)
     std::function<void()> on_closed;
     std::function<void(int, int)> save_size;
@@ -228,6 +230,15 @@ void show(Preview *p, const std::string &path) {
         } else {
             set_text(p, info_text(path, info) + "\n\n(" + why + ")");
         }
+    } else if (webview::is_html(path) && webview::available()) { // HTML: the live page
+        if (!p->web) {
+            p->web = webview::widget();
+            gtk_stack_add_named(GTK_STACK(p->stack), p->web, "web");
+        }
+        // shown once loaded: no flash of the previous page
+        webview::load(p->web, path, [p, path] {
+            if (g_preview == p && p->shown == path) gtk_stack_set_visible_child_name(GTK_STACK(p->stack), "web");
+        });
     } else if (mdview::is_markdown(path)) {                      // Markdown: formatted, like the Markdown viewer
         if (p->md) gtk_stack_remove(GTK_STACK(p->stack), p->md);
         p->md = mdview::widget(path);

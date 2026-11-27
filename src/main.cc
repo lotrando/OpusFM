@@ -39,6 +39,8 @@
 #include "ytview.hh"
 #include "connections.hh"
 #include "mdview.hh"
+#include "webview.hh"
+#include "undo.hh"
 #include "preview.hh"
 #include "termwin.hh"
 #include "textedit.hh"
@@ -94,14 +96,11 @@ void update_tray_icon();
 FilePanel &active_panel() { return g_state.lister[g_state.active]->current(); }
 FilePanel &other_panel()  { return g_state.lister[1 - g_state.active]->current(); }
 
-// Each lister sits in a stack: the page "lister", and the page "preview" while the preview is shown in its place.
-GtkWidget *g_side_stack[2] = {nullptr, nullptr};
-int g_preview_side = -1;
+// The preview in a lister is a tab of the other lister (pk "@preview"); it follows the cursor of the lister
+// whose current tab is not the preview.
+constexpr const char *kPreviewPk = "@preview";
 
 void mark_active(Lister *which) {
-    // The lister under the preview becomes active (Tab): the preview goes away, the lister is back.
-    for (int i = 0; i < 2; ++i)
-        if (g_state.lister[i].get() == which && i == g_preview_side && preview::is_in_lister()) preview::close();
     for (int i = 0; i < 2; ++i) {
         bool on = g_state.lister[i].get() == which;
         g_state.lister[i]->set_active(on);
@@ -368,6 +367,9 @@ void op_new_file(FilePanel &p, bool edit) {
             } else {
                 g_output_stream_close(G_OUTPUT_STREAM(os), nullptr, nullptr);
                 g_object_unref(os);
+                gchar *u = g_file_get_uri(f);
+                undo::push({undo::Type::NewFile, {{"", u}}});   // Ctrl+Z: to the trash while it is empty
+                g_free(u);
                 pp->reveal(f);                       // the cursor on the new file
                 char *path = g_file_get_path(f);
                 if (edit && path) textedit::open(pp->window(), path, true);
@@ -380,9 +382,18 @@ void op_new_file(FilePanel &p, bool edit) {
     });
 }
 
+// Undo (Ctrl+Z): the last of the 3 remembered file operations back; both listers are read again.
+void op_undo() {
+    undo::run(active_panel().window(), [] {
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i]) touched(&g_state.lister[i]->current());
+    });
+}
+
 void op_mkdir(FilePanel &p) {
     if (archive_blocks(p, "creating directories")) return;
-    fileops::make_directory(p.current_dir(), p.window(), refocus); }
+    FilePanel *pp = &p;
+    fileops::make_directory(p.current_dir(), p.window(), [pp] { touched(pp); refocus(); }); }   // servers: read again
 
 void op_rename(FilePanel &p) {
     if (p.is_chat() && githubpane::is_github(p.chat_pk())) {     // F2 in the GitHub tab: the description
@@ -392,7 +403,7 @@ void op_rename(FilePanel &p) {
     if (archive_blocks(p, "renaming")) return;
     auto files = p.selected_files();
     if (files.size() == 1)
-        fileops::rename_file(files[0], p.window(), refocus);
+        fileops::rename_file(files[0], p.window(), [pp = &p] { touched(pp); refocus(); });   // servers: read again
     else
         fileops::show_message(p.window(), "Rename", "Select exactly one entry to rename.");
     for (GFile *f : files) g_object_unref(f);
@@ -1342,6 +1353,48 @@ GtkWidget *columns_table() {
 
 GtkWidget *card_page(int n, GtkWidget **cols);
 
+// ---- magnet links of the system → OpusFM (Settings → Services → Torrents): ~/.config/mimeapps.list, the key of
+// x-scheme-handler/magnet in [Default Applications] points to opusfm-magnet.desktop (installed with OpusFM).
+constexpr const char *kMagnetDesktop = "opusfm-magnet.desktop";
+
+std::string mimeapps_file() {
+    gchar *f = g_build_filename(g_get_user_config_dir(), "mimeapps.list", nullptr);
+    std::string s = f;
+    g_free(f);
+    return s;
+}
+
+bool magnet_is_ours() {
+    GKeyFile *kf = g_key_file_new();
+    bool ours = false;
+    if (g_key_file_load_from_file(kf, mimeapps_file().c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr)) {
+        gchar *v = g_key_file_get_string(kf, "Default Applications", "x-scheme-handler/magnet", nullptr);
+        ours = v && std::strstr(v, kMagnetDesktop) == v;
+        g_free(v);
+    }
+    g_key_file_free(kf);
+    return ours;
+}
+
+// on: OpusFM opens magnet links; off: the entry goes away (what the system had before applies again).
+bool set_magnet_handler(bool on, std::string *err) {
+    GKeyFile *kf = g_key_file_new();
+    std::string file = mimeapps_file();
+    g_key_file_load_from_file(kf, file.c_str(), static_cast<GKeyFileFlags>(G_KEY_FILE_KEEP_COMMENTS |
+                                                                        G_KEY_FILE_KEEP_TRANSLATIONS), nullptr);
+    if (on) {
+        g_key_file_set_string(kf, "Default Applications", "x-scheme-handler/magnet", (std::string(kMagnetDesktop) + ";").c_str());
+    } else if (magnet_is_ours()) {
+        g_key_file_remove_key(kf, "Default Applications", "x-scheme-handler/magnet", nullptr);
+    }
+    GError *e = nullptr;
+    bool ok = g_key_file_save_to_file(kf, file.c_str(), &e);
+    if (!ok && err) *err = e ? e->message : "?";
+    g_clear_error(&e);
+    g_key_file_free(kf);
+    return ok;
+}
+
 // The Transmission address and password for the torrents tab; the password comes from the keyring (read once,
 // `reload` = again after Settings → Services saved it).
 void torrent_server(bool reload) {
@@ -1568,6 +1621,12 @@ GtkWidget *build_services_page() {
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }));
+    gen_add(t, check("Open magnet links with OpusFM (a magnet clicked in Firefox, Tox … goes to Transmission)",
+                     magnet_is_ours(), [](bool on) {
+        std::string err;
+        if (!set_magnet_handler(on, &err) && g_tui.status)
+            gtk_label_set_text(GTK_LABEL(g_tui.status), ("Cannot change ~/.config/mimeapps.list: " + err).c_str());
+    }));
     g_tui.status = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(g_tui.status), 0.0f);
     gen_add(t, g_tui.status);
@@ -1580,6 +1639,55 @@ GtkWidget *build_services_page() {
     gtk_label_set_wrap(GTK_LABEL(tn), TRUE);
     gtk_widget_add_css_class(tn, "gen-note");
     gen_add(t, tn);
+
+    GenCard wb = gen_card(P[0], "Web pages (WebKitGTK)");
+    static GtkWidget *ab_state = nullptr;
+    gen_add(wb, check("Block ads and trackers (content blocker lists, like GNOME Web)", g_state.buttons.web_adblock != "0",
+                      [](bool on) {
+        g_state.buttons.web_adblock = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();                              // passes the setting on (webview::set_adblock)
+        if (ab_state) gtk_label_set_text(GTK_LABEL(ab_state), webview::adblock_state().c_str());
+    }));
+    gen_add(wb, check("Force dark pages (also pages without a dark mode; colours inverted, pictures kept)",
+                      g_state.buttons.web_force_dark == "1", [](bool on) {
+        g_state.buttons.web_force_dark = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();
+    }));
+    GtkWidget *flist = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(flist), "empty = EasyList; more addresses separated by spaces");
+    {
+        std::string shown = g_state.buttons.web_filters;
+        std::replace(shown.begin(), shown.end(), '\n', ' ');
+        gtk_editable_set_text(GTK_EDITABLE(flist), shown.c_str());
+    }
+    gen_add(wb, entry_row("Lists", flist));
+    GtkWidget *frow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(frow), gtk_label_new(""));
+    GtkWidget *fsave = gtk_button_new_with_label("Save");
+    g_signal_connect(fsave, "clicked", G_CALLBACK(+[](GtkButton *, gpointer e) {
+        g_state.buttons.web_filters = gtk_editable_get_text(GTK_EDITABLE(e));
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();                              // passes the setting on (webview::set_adblock)
+        if (ab_state) gtk_label_set_text(GTK_LABEL(ab_state), webview::adblock_state().c_str());
+    }), flist);
+    gtk_box_append(GTK_BOX(frow), fsave);
+    gen_add(wb, frow);
+    ab_state = gtk_label_new(webview::adblock_state().c_str());
+    gtk_label_set_xalign(GTK_LABEL(ab_state), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(ab_state), TRUE);
+    gen_add(wb, ab_state);
+    GtkWidget *wn = gtk_label_new("The lists are downloaded once a day. They must be in the WebKit content blocker format "
+                                  "(JSON), e.g. https://easylist-downloads.adblockplus.org/easylist_min_content_blocker.json "
+                                  "(the default). Cookies and logins: the function Clear web data.");
+    gtk_label_set_xalign(GTK_LABEL(wn), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(wn), TRUE);
+    gtk_widget_add_css_class(wn, "gen-note");
+    gen_add(wb, wn);
 
     GenCard gh = gen_card(P[0], "GitHub");
     g_ghui.user = gtk_entry_new();
@@ -1784,7 +1892,7 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_append(GTK_BOX(row), gtk_label_new("Preview"));
-        const char *items[] = {"In place of the other lister", "In a window", nullptr};
+        const char *items[] = {"As a tab of the other lister", "In a window", nullptr};
         GtkWidget *dd = gtk_drop_down_new_from_strings(items);
         gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.preview_mode == "window" ? 1 : 0);
         g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
@@ -1799,6 +1907,20 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     gen_add(window, path_width_row());
     gen_add(window, check("Path buttons with lister icons (open in the left / right lister)", g_state.buttons.path_arrows != "0", [](bool on) {
         g_state.buttons.path_arrows = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }));
+    gen_add(window, check("Icons of the devices in the path column (USB stick, CD / DVD, disk, FTP, SFTP, SMB)",
+                          g_state.buttons.path_icon_dev == "1", [](bool on) {
+        g_state.buttons.path_icon_dev = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }));
+    gen_add(window, check("Folder icons on the directory buttons of the path column", g_state.buttons.path_icon_dir == "1",
+                          [](bool on) {
+        g_state.buttons.path_icon_dir = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         rebuild_bar();
@@ -2085,6 +2207,32 @@ GtkWidget *disk_row() {
     return row;
 }
 
+std::string mount_icon(GMount *m);   // below (the path column)
+
+// A row of the two lists: the name | icon + where it goes (like the rules of File types). device: a disk / medium.
+void disk_row_text(GtkWidget *row, GtkSizeGroup *names, const std::string &name, const std::string &where,
+                   const std::string &icon) {
+    GtkWidget *n = gtk_label_new(name.c_str());
+    gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(n), 22);
+    gtk_size_group_add_widget(names, n);
+    gtk_box_append(GTK_BOX(row), n);
+    gtk_box_append(GTK_BOX(row), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
+    if (GIcon *gi = icon.empty() ? nullptr : g_icon_new_for_string(icon.c_str(), nullptr)) {
+        GtkWidget *ic = gtk_image_new_from_gicon(gi);
+        g_object_unref(gi);
+        gtk_widget_add_css_class(ic, "dim-label");
+        gtk_box_append(GTK_BOX(row), ic);
+    }
+    GtkWidget *w = gtk_label_new(where.c_str());
+    gtk_label_set_xalign(GTK_LABEL(w), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_hexpand(w, TRUE);
+    gtk_widget_add_css_class(w, "dim-label");
+    gtk_box_append(GTK_BOX(row), w);
+}
+
 void clear_list(GtkWidget *list) {
     while (GtkWidget *c = gtk_widget_get_first_child(list)) gtk_list_box_remove(GTK_LIST_BOX(list), c);
 }
@@ -2096,18 +2244,37 @@ void refresh_disks() {
 
     std::set<std::string> have;
     std::vector<int> used = used_path_slots();
+    // the roots of what is mounted: their buttons get the icon of a disk
+    std::map<std::string, std::string> mount_roots;      // path → its icon
+    {
+        GVolumeMonitor *vm0 = g_volume_monitor_get();
+        GList *ms = g_volume_monitor_get_mounts(vm0);
+        for (GList *l = ms; l; l = l->next) {
+            GFile *r = g_mount_get_root(G_MOUNT(l->data));
+            if (char *p = g_file_get_path(r)) { mount_roots[p] = mount_icon(G_MOUNT(l->data)); g_free(p); }
+            g_object_unref(r);
+        }
+        g_list_free_full(ms, g_object_unref);
+        g_object_unref(vm0);
+    }
+    GtkSizeGroup *names = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
     for (size_t i = 0; i < used.size(); ++i) {
         ButtonSpec e = effective_spec(bcfg::kPathBank, used[i]);
         std::string target = e.left_title.empty() ? e.tooltip : e.left_title;
         const bcfg::Override *o = g_state.buttons.find(bcfg::kPathBank, used[i]);
-        if (o && o->side[0].has_func && o->side[0].func.id == "goto") have.insert(o->side[0].func.arg);
+        bool is_dir = o && o->side[0].has_func && o->side[0].func.id == "goto";
+        if (is_dir) {
+            have.insert(o->side[0].func.arg);
+            target = o->side[0].func.arg;                // just the directory (the icon says "go there")
+        }
 
         GtkWidget *row = disk_row();
-        GtkWidget *lbl = gtk_label_new((e.label + "   —   " + target).c_str());
-        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-        gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
-        gtk_widget_set_hexpand(lbl, TRUE);
-        gtk_box_append(GTK_BOX(row), lbl);
+        std::string icon;
+        if (is_dir) {
+            auto mr = mount_roots.find(target);
+            icon = mr != mount_roots.end() ? mr->second : "opusfm-folder-symbolic";
+        }
+        disk_row_text(row, names, e.label, target, icon);
         GtkWidget *up = disk_button("▲", {2, used[i], "", ""});
         GtkWidget *down = disk_button("▼", {3, used[i], "", ""});
         gtk_widget_set_sensitive(up, i > 0);
@@ -2134,10 +2301,7 @@ void refresh_disks() {
         char *name = g_mount_get_name(mnt);
         if (path) {
             GtkWidget *row = disk_row();
-            GtkWidget *lbl = gtk_label_new((std::string(name ? name : "?") + "   —   " + path).c_str());
-            gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
-            gtk_widget_set_hexpand(lbl, TRUE);
-            gtk_box_append(GTK_BOX(row), lbl);
+            disk_row_text(row, names, name ? name : "?", path, mount_icon(mnt));
             gtk_list_box_append(GTK_LIST_BOX(g_disks->mounted), row);
         }
         g_free(path);
@@ -2146,6 +2310,7 @@ void refresh_disks() {
     }
     g_list_free_full(mounts, g_object_unref);
     g_object_unref(vm);
+    g_object_unref(names);
 }
 
 GtkWidget *scrolled_list(GtkWidget **list_out) {
@@ -2396,6 +2561,11 @@ GtkWidget *build_about_page() {
 #else
         put(g, r++, "libsoup, json-glib", "not built in", "Torrents tab (Transmission)");
 #endif
+#ifdef OPUSFM_WEBKIT_VERSION
+        put(g, r++, "WebKitGTK", OPUSFM_WEBKIT_VERSION, "HTML pages live in the preview and the viewer");
+#else
+        put(g, r++, "WebKitGTK", "not built in", "HTML pages live in the preview and the viewer");
+#endif
     }
 
     // ---- programs: found in PATH and their versions (asked in the background, the page opens at once)
@@ -2414,8 +2584,6 @@ GtkWidget *build_about_page() {
             {"mount.cifs", {"mount.cifs", "-V"}, "SMB with CIFS (kernel)"},
             {"udisksctl", {"udisksctl", "help"}, "disks and USB sticks"},
             {"transmission-daemon", {"transmission-daemon", "--version"}, "Torrents tab (or a Transmission app with remote access)"},
-            {"transmission-qt", {"transmission-qt", "--version"}, "Torrents tab (Preferences → Remote)"},
-            {"transmission-gtk", {"transmission-gtk", "--version"}, "Torrents tab (Preferences → Remote)"},
             {"xdg-open", {"xdg-open", "--version"}, "the system's default programs"},
             {"qfile", {"qfile", "--version"}, "Version: the Gentoo package of a file"},
             {"7z", {"7z"}, "buttons: 7Z, ZIP, unpacking"},
@@ -2730,6 +2898,15 @@ void apply_ui_css() {
     winsize::set(winsize::Viewer, c.size_viewer);
     winsize::set(winsize::Image, c.size_image);
     winsize::set(winsize::Markdown, c.size_markdown);
+    {   // blocking of ads in the web views (Settings → Services)
+        std::vector<std::string> urls;
+        gchar **parts = g_strsplit_set(c.web_filters.c_str(), "\n ", -1);
+        for (gchar **q = parts; q && *q; ++q)
+            if (**q) urls.push_back(*q);
+        g_strfreev(parts);
+        webview::set_adblock(c.web_adblock != "0", urls);
+        webview::set_force_dark(c.web_force_dark == "1");
+    }
     FilePanel::set_row_thumbs(c.thumbs_rows == "1");
     FilePanel::set_grid(0, c.grid_left == "1");
     FilePanel::set_grid(1, c.grid_right == "1");
@@ -2808,6 +2985,12 @@ shellcmd::Env make_env() {
     e.fit_columns = [] { g_state.lister[g_state.active]->fit_columns(); };
     e.reset_columns = [] { g_state.lister[g_state.active]->reset_columns(); };
     e.find  = [] { open_find(); };
+    // "tab: cmd" (Run Script, Run as root): your terminal, started exactly like Terminal Here (kitty with the
+    // class opusfm-terminal, so the rules of your compositor for that window apply); it stays open at the end
+    e.run_in_tab = [](const std::string &cmd, const std::string &workdir) -> bool {
+        termwin::open(g_state.win ? GTK_WINDOW(g_state.win) : nullptr, workdir, {"/bin/sh", "-c", cmd}, "Script", true);
+        return true;
+    };
     e.quit = [] { quit_opusfm(); };   // goes through close-request, so the state is saved
     e.switch_lister = [] {
         int o = 1 - g_state.active;
@@ -2881,6 +3064,11 @@ bool open_with_rule(FilePanel &, const std::string &path) {
         mdview::open(active_panel().window(), path);
         return true;
     }
+    if (r.open == "@html") {                          // the page live (WebKitGTK); without it, the system
+        if (!webview::available()) return false;
+        webview::open(active_panel().window(), path);
+        return true;
+    }
     if (r.open == "@image") {                         // built-in image viewer
         imageview::open(active_panel().window(), path);
         return true;
@@ -2914,6 +3102,7 @@ const Cmd kCommands[] = {
     {"trash",          "Move to trash",                     nullptr},
     {"empty_trash",    "Empty the trash (asks first; deletes for good)", nullptr},
     {"mkdir",          "Make directory",                    nullptr},
+    {"undo",           "Undo the last file operation (Ctrl+Z; the last 3: copy, move, trash, rename, new)", nullptr},
     {"new_file",       "New file (asks for the name; an empty file in the active lister)", nullptr},
     {"new_file_edit",  "New file and open it in the editor (F4)", nullptr},
     {"rename",         "Rename",                            nullptr},
@@ -2954,7 +3143,8 @@ const Cmd kCommands[] = {
     {"goto",           "Go to directory (active)",          "Directory, e.g. ~/Documents"},
     {"goto_other",     "Go to directory (other)",           "Directory, e.g. ~/Documents"},
     {"shell",          "Run a command",                     "Command, e.g. xdg-open {F}  (progress: cmd = with a progress window)"},
-    {"script",         "Run an sh script",                  "Script and parameters, e.g. ~/bin/pack.sh {A}"},
+    {"script",         "Run an sh script",                  "Script and parameters, e.g. ~/bin/pack.sh {A} (empty = the selected file, in a terminal)"},
+    {"script_sudo",    "Run the selected script as root (sudo, in a terminal)", nullptr},
     {"enter_path",     "Edit the path",                     nullptr},
     {"tab_new",        "New tab",                           nullptr},
     {"columns_fit",    "Columns: fit to the longest text",  nullptr},
@@ -2967,6 +3157,9 @@ const Cmd kCommands[] = {
     {"bank_prev",      "Previous button bank",              nullptr},
     {"view",           "View file(s) in the built-in viewer", nullptr},
     {"markdown",       "Markdown viewer (formatted)",       nullptr},
+    {"html",           "HTML page viewer (live, WebKitGTK)", nullptr},
+    {"web",            "Web page in a new tab (WebKitGTK)",  "Address, e.g. https://klikadesigns.cz (empty = type it in the tab)"},
+    {"web_clear",      "Clear web data (cookies, logins, cache of the web tabs)", nullptr},
     {"documentation",  "Documentation (what OpusFM can do)", nullptr},
     {"edit",           "Edit file(s) in the built-in editor", nullptr},
     {"image",          "View picture in the built-in image viewer", nullptr},
@@ -2974,6 +3167,7 @@ const Cmd kCommands[] = {
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
     {"settings",       "Settings window",                   nullptr},
     {"terminal",       "Terminal in the current folder",    nullptr},
+    {"terminal_root",  "Terminal as root in the current folder (sudo)", nullptr},
     {"cmdline",        "Command line (run a command in the current folder)", nullptr},
     {"ssh",            "SSH session in a terminal window",  nullptr},
     {"connect",        "Connections: saved servers and connecting (SFTP, FTP, SMB, WebDAV ...)", nullptr},
@@ -3024,6 +3218,27 @@ void open_in_markdown() {
         if (!done && g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY) {
             if (char *p = g_file_get_path(f)) {
                 mdview::open(active_panel().window(), p);
+                g_free(p);
+                done = true;
+            }
+        }
+        g_object_unref(f);
+    }
+}
+
+// The HTML page viewer on the first selected file (or the cursor file) of the active panel.
+void open_in_html() {
+    if (!webview::available()) {
+        fileops::show_message(active_panel().window(), "HTML page viewer",
+                              "OpusFM was built without WebKitGTK (meson -Dwebkit, USE=webkit).");
+        return;
+    }
+    std::vector<GFile *> files = active_panel().selected_files();
+    bool done = false;
+    for (GFile *f : files) {
+        if (!done && g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY) {
+            if (char *p = g_file_get_path(f)) {
+                webview::open(active_panel().window(), p);
                 g_free(p);
                 done = true;
             }
@@ -3110,6 +3325,11 @@ std::string active_dir_path() {
 
 // A terminal in the folder of the active panel: your login shell (e.g. zsh).
 void open_terminal() { termwin::open(active_panel().window(), active_dir_path(), {}, "Terminal", false); }
+
+// The same as root: sudo asks for the password in the terminal; the shell stays in the folder of the active lister.
+void open_terminal_root() {
+    termwin::open(active_panel().window(), active_dir_path(), {"sudo", "-s"}, "Terminal (root)", false);
+}
 
 // Asks for a command and runs it in the folder of the active panel; the output stays on the screen.
 void open_cmdline() {
@@ -3228,14 +3448,13 @@ void toggle_preview() {
         });
         return;
     }
-    // In place of the other lister (like Quick View): the other side shows the file under the cursor of this one.
-    int other = 1 - g_state.active;
-    if (!g_side_stack[other]) return;
-    g_preview_side = other;
-    preview::open_in(g_side_stack[other], current, [other] {
-        g_preview_side = -1;
-        if (g_side_stack[other]) gtk_stack_set_visible_child_name(GTK_STACK(g_side_stack[other]), "lister");
-    }, FilePanel::status_at_bottom_);                    // the name line where the status line is (Settings → General)
+    // A tab of the other lister (like Quick View): it shows the file under the cursor of this one.
+    int act = g_state.active;
+    int other = 1 - act;
+    if (!g_state.lister[other]) return;
+    g_state.lister[other]->new_tab();
+    g_state.lister[other]->current().open_chat(kPreviewPk);      // the tab factory starts the preview
+    mark_active(g_state.lister[act].get());
     refocus();
 }
 
@@ -3436,6 +3655,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "trash")     return env.file_trash;
     if (id == "empty_trash") return [] { empty_trash(); };
     if (id == "mkdir")     return env.make_dir;
+    if (id == "undo") return [] { op_undo(); };
     if (id == "new_file" || id == "new_file_edit") {
         bool edit = id == "new_file_edit";
         return [edit] { op_new_file(active_panel(), edit); };
@@ -3578,6 +3798,29 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
             else gitops::diff(w, dir, files.empty() ? std::vector<std::string>{"."} : files);
         };
     }
+    if (id == "web") {
+        std::string addr = arg;
+        return [addr] {
+            if (!webview::available()) {
+                fileops::show_message(active_panel().window(), "Web page",
+                                      "This OpusFM was built without WebKitGTK (USE flag \"webkit\", meson option -Dwebkit=enabled).");
+                return;
+            }
+            g_state.lister[g_state.active]->new_tab();
+            active_panel().open_chat(webview::pk_for(addr));
+        };
+    }
+    if (id == "web_clear") return [] {
+        if (!webview::available()) {
+            fileops::show_message(active_panel().window(), "Web data", "This OpusFM was built without WebKitGTK.");
+            return;
+        }
+        webview::clear_data([](bool ok) {
+            fileops::show_message(active_panel().window(), "Web data",
+                                  ok ? "Cookies, logins and the cache of the web pages were deleted."
+                                     : "The web data could not be deleted.");
+        });
+    };
     if (id == "torrents")  return [] {
         if (!torrentpane::available()) {
             fileops::show_message(active_panel().window(), "Torrents",
@@ -3613,6 +3856,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "quit")      return env.quit;
     if (id == "as_root")   return run_as_root;
     if (id == "terminal")  return [] { open_terminal(); };
+    if (id == "terminal_root") return [] { open_terminal_root(); };
     if (id == "cmdline")   return [] { open_cmdline(); };
     if (id == "ssh")       return [] { open_ssh(); };
     if (id == "connect")   return [] { connections::open(active_panel().window(), connect_to); };   // the manager window
@@ -3633,6 +3877,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     };
     if (id == "view")      return [] { open_in_textedit(false); };
     if (id == "markdown")  return [] { open_in_markdown(); };
+    if (id == "html")      return [] { open_in_html(); };
     if (id == "lister_copy")      return [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); };
     if (id == "lister_copy_back") return [] { g_state.lister[g_state.active]->copy_from(*g_state.lister[1 - g_state.active]); refocus(); };
     if (id == "documentation") return [] { open_documentation(); };
@@ -3683,8 +3928,18 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         if (arg.empty()) { if (why) *why = "no command given"; return {}; }
         return shellcmd::shell_action(env, arg, g_state.terminal, why);
     }
+    if (id == "script_sudo")   // the selected file as root: sudo asks for the password in the terminal
+        return shellcmd::shell_action(env, "tab: f={F}; set -- {Rs{Parameters for the script (empty = none):}{}}; "
+                                      "if [ -x \"$f\" ]; then sudo \"$f\" \"$@\"; else sudo sh \"$f\" \"$@\"; fi",
+                                      g_state.terminal, why);
     if (id == "script") {
-        if (arg.empty()) { if (why) *why = "no script given"; return {}; }
+        if (arg.empty()) {
+            // no script given: the selected file (the cursor) is the script; it runs in a terminal in its folder
+            // (its own interpreter by #! when it is executable, otherwise sh), the window waits for Enter
+            return shellcmd::shell_action(env, "tab: f={F}; set -- {Rs{Parameters for the script (empty = none):}{}}; "
+                                          "if [ -x \"$f\" ]; then \"$f\" \"$@\"; else sh \"$f\" \"$@\"; fi",
+                                          g_state.terminal, why);
+        }
         std::string cmd = "sh " + (arg.rfind("~/", 0) == 0 ? std::string(g_get_home_dir()) + arg.substr(1) : arg);
         return shellcmd::shell_action(env, cmd, g_state.terminal, why);
     }
@@ -4025,6 +4280,46 @@ void forget_medium(const std::string &path) {
     rebuild_bar();
 }
 
+// The symbolic icon of a medium (g_icon_to_string): a server by the kind of its address, otherwise the icon GIO gives
+// the drive (USB stick, CD / DVD, disk, card …).
+std::string icon_string(GIcon *gi) {
+    std::string s;
+    if (gi) {
+        if (gchar *t = g_icon_to_string(gi)) { s = t; g_free(t); }
+    }
+    return s;
+}
+
+// The icon of the system (theme) → the own Tabler icon of OpusFM (one look whatever the icon theme is).
+std::string own_icon(const std::string &sys) {
+    auto has = [&](const char *w) { return sys.find(w) != std::string::npos; };
+    if (has("usb")) return "opusfm-usb-symbolic";
+    if (has("optical") || has("cdrom") || has("disc") || has("dvd")) return "opusfm-disc-symbolic";
+    if (has("flash") || has("sdcard") || has("sd-card") || has("memory")) return "opusfm-sd-card-symbolic";
+    if (has("network-server")) return "opusfm-server-symbolic";
+    if (has("network-workgroup")) return "opusfm-network-symbolic";
+    if (has("folder-remote")) return "opusfm-cloud-symbolic";
+    if (has("folder")) return "opusfm-folder-symbolic";
+    return "opusfm-harddisk-symbolic";
+}
+
+std::string mount_icon(GMount *m) {
+    if (!m) return "opusfm-harddisk-symbolic";
+    GFile *root = g_mount_get_root(m);
+    gchar *scheme = root ? g_file_get_uri_scheme(root) : nullptr;
+    std::string sc = scheme ? scheme : "";
+    g_free(scheme);
+    if (root) g_object_unref(root);
+    if (sc == "sftp" || sc == "ssh") return "opusfm-server-symbolic";
+    if (sc == "ftp" || sc == "ftps") return "opusfm-cloud-symbolic";
+    if (sc == "smb") return "opusfm-network-symbolic";
+    if (sc == "dav" || sc == "davs") return "opusfm-cloud-symbolic";
+    GIcon *gi = g_mount_get_symbolic_icon(m);
+    std::string s = icon_string(gi);
+    if (gi) g_object_unref(gi);
+    return own_icon(s);
+}
+
 // Removable media and other volumes: a mounted one goes to its directory, one that is not mounted yet
 // is mounted by a click. Mounts that belong to no volume (network, fstab) follow.
 std::vector<ButtonSpec> media_specs() {
@@ -4068,6 +4363,7 @@ std::vector<ButtonSpec> media_specs() {
         }
         b.fg = fg;
         b.bg = bg;
+        b.icon = mount_icon(mount);
         out.push_back(b);
     };
 
@@ -4093,6 +4389,11 @@ std::vector<ButtonSpec> media_specs() {
             b.on_left = [vp] { mount_and_go(vp, false); };
             b.left_title = "Mount " + nm;
             b.tooltip = "Not mounted: click to mount " + nm;
+            {
+                GIcon *gi = g_volume_get_symbolic_icon(v);
+                b.icon = own_icon(icon_string(gi));
+                if (gi) g_object_unref(gi);
+            }
             b.fg = fg;
             b.bg = "alpha(" + bg + ", 0.45)";
             out.push_back(b);
@@ -4128,6 +4429,7 @@ std::vector<ButtonSpec> media_specs() {
         b.left_title = "Mount " + k.path;
         b.right_title = "Forget this medium";
         b.tooltip = k.path + "\nNot mounted. Left click: mount, right click: forget";
+        b.icon = "opusfm-harddisk-symbolic";
         b.fg = fg;
         b.bg = "alpha(" + bg + ", 0.45)";
         out.push_back(b);
@@ -4159,6 +4461,10 @@ void rebuild_bar() {
         std::vector<ButtonSpec> specs;
         for (int s = 0; s < prow; ++s) {
             ButtonSpec sp = effective_spec(bcfg::kPathBank, s);
+            if (g_state.buttons.path_icon_dir == "1") {      // a folder icon on the directory buttons
+                const bcfg::Override *o = g_state.buttons.find(bcfg::kPathBank, s);
+                if (o && o->side[0].has_func && o->side[0].func.id == "goto") sp.icon = "opusfm-folder-symbolic";
+            }
             if (!sp.label.empty() && sp.on_left) {
                 // One button: the left click goes to the left lister, the right click to the right one
                 // (its function, e.g. "goto /etc", runs on the lister that was meant).
@@ -4178,6 +4484,8 @@ void rebuild_bar() {
         }
         // The mounted media come first, then the path buttons: one column.
         std::vector<ButtonSpec> media = media_specs();
+        if (g_state.buttons.path_icon_dev != "1")         // the icons of the devices only when wanted
+            for (ButtonSpec &b : media) b.icon.clear();
         specs.insert(specs.begin(), media.begin(), media.end());
         // Same number of rows as the main bar (empty cells), so both columns have equally high buttons.
         prow = std::max<int>({prow, static_cast<int>(specs.size()), rows});
@@ -4594,6 +4902,40 @@ void on_app_activate(GtkApplication *app, gpointer) {
             torrent_server(false);                     // the address and the password (keyring) when first needed
             return torrentpane::create(p, pk);
         }
+        if (webview::is_web(pk)) return webview::create(p, pk);
+        if (pk == kPreviewPk) {
+            if (preview::is_open()) preview::close();           // one preview at a time
+            GtkWidget *slot = gtk_stack_new();
+            gtk_widget_set_hexpand(slot, TRUE);
+            gtk_widget_set_vexpand(slot, TRUE);
+            p->set_chat_title("Preview");
+            auto current = [p]() -> std::string {
+                // always the lister without the preview tab (switching tabs there does not move the preview);
+                // p: the tab itself, before it is marked as the preview (the first look)
+                for (int i = 0; i < 2; ++i) {
+                    if (!g_state.lister[i] || g_state.lister[i]->has_chat_tab(kPreviewPk)) continue;
+                    if (&g_state.lister[i]->current() == p) continue;
+                    FilePanel &cp = g_state.lister[i]->current();
+                    if (cp.is_chat()) continue;
+                    GFile *f = cp.cursor_file();
+                    if (!f) return "";
+                    char *path = g_file_get_path(f);
+                    std::string s = path ? path : "";
+                    g_free(path);
+                    g_object_unref(f);
+                    return s;
+                }
+                return "";
+            };
+            // Ctrl+P again (preview::close) closes the tab too; closing the tab ends the preview.
+            preview::open_in(slot, current, [] {
+                g_idle_add_once([](gpointer) {
+                    for (int i = 0; i < 2; ++i)
+                        if (g_state.lister[i]) g_state.lister[i]->close_chat_tab(kPreviewPk);
+                }, nullptr);
+            }, FilePanel::status_at_bottom_);
+            return slot;
+        }
         return toxpane::available() ? toxpane::create(p, pk) : nullptr;
     };
     githubpane::setup([](FilePanel *tab) -> std::string {
@@ -4613,6 +4955,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
         goto_path(g_state.lister[side]->current(), dir.c_str());
     });
     torrentpane::on_reconnect([] { torrent_server(true); });
+    webview::on_magnet([](const std::string &uri) {         // a magnet clicked in a web page of OpusFM
+        torrent_server(false);
+        torrentpane::add_link(uri, [](bool ok, const std::string &msg) {
+            fileops::show_message(active_panel().window(), ok ? "Torrent" : "Torrent not added", msg);
+        });
+    });
     torrentpane::setup([](FilePanel *tab, const std::string &path) {
         // Enter on a torrent: its files in the lister that does not hold the tab
         int side = 1 - g_state.active;
@@ -4661,13 +5009,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_widget_set_vexpand(paned, TRUE);
-    for (int i = 0; i < 2; ++i) {
-        g_side_stack[i] = gtk_stack_new();
-        gtk_stack_set_transition_type(GTK_STACK(g_side_stack[i]), GTK_STACK_TRANSITION_TYPE_NONE);
-        gtk_stack_add_named(GTK_STACK(g_side_stack[i]), g_state.lister[i]->widget(), "lister");
-    }
-    gtk_paned_set_start_child(GTK_PANED(paned), g_side_stack[0]);
-    gtk_paned_set_end_child(GTK_PANED(paned), g_side_stack[1]);
+    gtk_paned_set_start_child(GTK_PANED(paned), g_state.lister[0]->widget());
+    gtk_paned_set_end_child(GTK_PANED(paned), g_state.lister[1]->widget());
     gtk_paned_set_resize_start_child(GTK_PANED(paned), TRUE);
     gtk_paned_set_resize_end_child(GTK_PANED(paned), TRUE);
     gtk_paned_set_shrink_start_child(GTK_PANED(paned), FALSE);
@@ -4796,6 +5139,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     builtin("F5", [] { op_run(Kind::Copy, active_panel(), other_panel()); }, false);
     builtin("F6", [] { op_run(Kind::Move, active_panel(), other_panel()); }, false);
     builtin("F2", [] { op_rename(active_panel()); }, false);
+    builtin("<Control>z", [] { op_undo(); }, true);       // only in the list: Ctrl+Z in a text field stays its own
     builtin("F7", [] { op_mkdir(active_panel()); }, false);
     builtin("F8", [] { op_run(Kind::Delete, active_panel(), other_panel()); }, false);
     builtin("<Shift>Delete", [] { op_run(Kind::Delete, active_panel(), other_panel()); }, true);
@@ -4947,12 +5291,35 @@ int run_askpass(const char *prompt) {
     return rc;
 }
 
+int add_magnet_cli(const char *link) {
+    bcfg::Config c;
+    bcfg::load(c);
+    std::string pass = connections::has_keyring() ? connections::secret_lookup("torrent") : c.torrent_pass;
+    torrentpane::set_server(c.torrent_url, c.torrent_user, pass);
+    std::string msg;
+    bool ok = torrentpane::add_link_sync(link, &msg);
+    if (gchar *ns = g_find_program_in_path("notify-send")) {
+        const char *argv2[] = {ns, "-a", "OpusFM", "-i", "opusfm", ok ? "Torrent" : "Torrent not added", msg.c_str(), nullptr};
+        g_spawn_sync(nullptr, const_cast<char **>(argv2), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr,
+                     nullptr, nullptr);
+        g_free(ns);
+    }
+    std::fprintf(ok ? stdout : stderr, "%s\n", msg.c_str());
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
     if (argc > 1 && std::string(argv[1]) == "--version") {
         std::printf("OpusFM %s\n", OPUSFM_VERSION);
         return 0;
     }
+    // opusfm "magnet:…" (the system, for a clicked magnet link; Settings → Services → Torrents): straight to
+    // Transmission, no window; the answer as a desktop notification (notify-send) or on the terminal.
+    if (argc > 1 && (g_str_has_prefix(argv[1], "magnet:") ||
+                     ((g_str_has_prefix(argv[1], "http://") || g_str_has_prefix(argv[1], "https://")) &&
+                      g_str_has_suffix(argv[1], ".torrent"))))
+        return add_magnet_cli(argv[1]);
     char *cwd = g_get_current_dir();
     g_state.start[0] = argc > 1 ? argv[1] : cwd;
     g_state.start[1] = argc > 2 ? argv[2] : g_get_home_dir();

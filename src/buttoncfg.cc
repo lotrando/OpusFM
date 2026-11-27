@@ -104,6 +104,19 @@ void Config::swap_slots(int bank, int a, int b) {
     slots[{bank, b}] = oa;
 }
 
+void Config::swap_across(int bank_a, int a, int bank_b, int b) {
+    if (bank_a == bank_b) { swap_slots(bank_a, a, b); return; }
+    Override oa = slots.count({bank_a, a}) ? slots[{bank_a, a}] : Override{};
+    Override ob = slots.count({bank_b, b}) ? slots[{bank_b, b}] : Override{};
+    slots[{bank_a, a}] = ob;
+    slots[{bank_b, b}] = oa;
+}
+
+void Config::copy_across(int bank_from, int from, int bank_to, int to) {
+    if (bank_from == bank_to && from == to) return;
+    slots[{bank_to, to}] = slots.count({bank_from, from}) ? slots[{bank_from, from}] : Override{};
+}
+
 void Config::copy_slot(int bank, int from, int to) {
     if (from == to) return;
     slots[{bank, to}] = slots.count({bank, from}) ? slots[{bank, from}] : Override{};
@@ -808,6 +821,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.grid_right = get(kf, "ui", "grid_right");
     out.grid_size = get(kf, "ui", "grid_size");
     out.path_arrows = get(kf, "ui", "path_arrows");
+    out.path_icon_dev = get(kf, "ui", "path_icon_dev");
+    out.path_icon_dir = get(kf, "ui", "path_icon_dir");
     out.size_editor = get(kf, "ui", "size_editor");
     out.size_viewer = get(kf, "ui", "size_viewer");
     out.size_image = get(kf, "ui", "size_image");
@@ -822,6 +837,9 @@ void parse(GKeyFile *kf, Config &out) {
     out.torrent_user = get(kf, "torrent", "user");
     out.torrent_pass = get(kf, "torrent", "password");
     out.torrent_open = get(kf, "torrent", "open");
+    out.web_adblock = get(kf, "web", "adblock");
+    out.web_filters = get(kf, "web", "filters");
+    out.web_force_dark = get(kf, "web", "force_dark");
     out.github_user = get(kf, "github", "user");
     out.github_token = get(kf, "github", "token");
     out.github_https = get(kf, "github", "https");
@@ -901,6 +919,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.grid_right.empty())    g_key_file_set_string(kf, "ui", "grid_right", in.grid_right.c_str());
     if (!in.grid_size.empty())     g_key_file_set_string(kf, "ui", "grid_size", in.grid_size.c_str());
     if (!in.path_arrows.empty())   g_key_file_set_string(kf, "ui", "path_arrows", in.path_arrows.c_str());
+    if (!in.path_icon_dev.empty()) g_key_file_set_string(kf, "ui", "path_icon_dev", in.path_icon_dev.c_str());
+    if (!in.path_icon_dir.empty()) g_key_file_set_string(kf, "ui", "path_icon_dir", in.path_icon_dir.c_str());
     if (!in.size_editor.empty())   g_key_file_set_string(kf, "ui", "size_editor", in.size_editor.c_str());
     if (!in.size_viewer.empty())   g_key_file_set_string(kf, "ui", "size_viewer", in.size_viewer.c_str());
     if (!in.size_image.empty())    g_key_file_set_string(kf, "ui", "size_image", in.size_image.c_str());
@@ -915,6 +935,9 @@ bool save(const Config &in, std::string *error) {
     if (!in.torrent_user.empty()) g_key_file_set_string(kf, "torrent", "user", in.torrent_user.c_str());
     if (!in.torrent_pass.empty()) g_key_file_set_string(kf, "torrent", "password", in.torrent_pass.c_str());
     if (!in.torrent_open.empty()) g_key_file_set_string(kf, "torrent", "open", in.torrent_open.c_str());
+    if (!in.web_adblock.empty()) g_key_file_set_string(kf, "web", "adblock", in.web_adblock.c_str());
+    if (!in.web_filters.empty()) g_key_file_set_string(kf, "web", "filters", in.web_filters.c_str());
+    if (!in.web_force_dark.empty()) g_key_file_set_string(kf, "web", "force_dark", in.web_force_dark.c_str());
     if (!in.github_user.empty()) g_key_file_set_string(kf, "github", "user", in.github_user.c_str());
     if (!in.github_token.empty()) g_key_file_set_string(kf, "github", "token", in.github_token.c_str());
     if (!in.github_https.empty()) g_key_file_set_string(kf, "github", "https", in.github_https.c_str());
