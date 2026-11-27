@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.166',
+  version : '0.8.184',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 
@@ -63,9 +63,16 @@ if soup_g.found() and jsonglib_g.found()
   add_project_arguments('-DHAVE_GITHUB=1', language : 'cpp')
 endif
 
+webkit = dependency('webkitgtk-6.0', required : get_option('webkit'))
+soup_w = dependency('libsoup-3.0', required : get_option('webkit'))     # downloads of the ad blocking lists
+if webkit.found() and soup_w.found()
+  add_project_arguments('-DHAVE_WEBKIT=1', language : 'cpp')
+  add_project_arguments('-DOPUSFM_WEBKIT_VERSION="' + webkit.version() + '"', language : 'cpp')
+endif
+
 executable('opusfm',
-  ['src/main.cc', 'src/filepanel.cc', 'src/buttonbar.cc', 'src/fileops.cc', 'src/avfs.cc', 'src/lister.cc', 'src/shellcmd.cc', 'src/state.cc', 'src/buttoncfg.cc', 'src/buttoned.cc', 'src/filetypes.cc', 'src/ftedit.cc', 'src/textedit.cc', 'src/imageview.cc', 'src/mpvview.cc', 'src/termwin.cc', 'src/preview.cc', 'src/batchrename.cc','src/perms.cc','src/ytview.cc','src/dirsize.cc','src/findfiles.cc','src/connections.cc','src/mdview.cc','src/tray.cc','src/version.cc','src/mpris.cc','src/checksum.cc','src/toxpane.cc','src/dircompare.cc','src/diffview.cc','src/thumbs.cc','src/appspane.cc','src/syntaxtheme.cc','src/torrentpane.cc','src/githubpane.cc','src/gitops.cc'] + tox_src,
-  dependencies : [gtk4, threads, sourceview, libmpv, libsecret, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g],
+  ['src/main.cc', 'src/filepanel.cc', 'src/buttonbar.cc', 'src/fileops.cc', 'src/avfs.cc', 'src/lister.cc', 'src/shellcmd.cc', 'src/state.cc', 'src/buttoncfg.cc', 'src/buttoned.cc', 'src/filetypes.cc', 'src/ftedit.cc', 'src/textedit.cc', 'src/imageview.cc', 'src/mpvview.cc', 'src/termwin.cc', 'src/preview.cc', 'src/batchrename.cc','src/perms.cc','src/ytview.cc','src/dirsize.cc','src/findfiles.cc','src/connections.cc','src/mdview.cc','src/tray.cc','src/version.cc','src/mpris.cc','src/checksum.cc','src/toxpane.cc','src/dircompare.cc','src/diffview.cc','src/thumbs.cc','src/appspane.cc','src/syntaxtheme.cc','src/torrentpane.cc','src/githubpane.cc','src/gitops.cc','src/webview.cc','src/undo.cc'] + tox_src,
+  dependencies : [gtk4, threads, sourceview, libmpv, libsecret, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, webkit, soup_w],
   install : true)
 
 # Launcher + icon. The desktop file is named after the GApplication id
@@ -75,6 +82,7 @@ install_data('data/org.example.OpusFM.desktop', install_dir : datadir / 'applica
 install_data('data/opusfm-root', install_dir : get_option('bindir'), install_mode : 'rwxr-xr-x')
 install_data('data/opusfm-askpass', install_dir : get_option('bindir'), install_mode : 'rwxr-xr-x')
 install_data('data/opusfm-root.desktop', install_dir : datadir / 'applications')
+install_data('data/opusfm-magnet.desktop', install_dir : datadir / 'applications')   # magnet links → Transmission
 install_data('README.md', 'README.cs.md', install_dir : datadir / 'opusfm')
 # Icons of the Tox chat (Tabler Icons, MIT; outlines from tools/gen_icons.py of toxchat-gtk), as symbolic icons.
 install_subdir('data/icons', install_dir : datadir / 'opusfm')
@@ -85,4 +93,5 @@ desktop_validate = find_program('desktop-file-validate', required : false)
 if desktop_validate.found()
   test('desktop-file', desktop_validate, args : [files('data/org.example.OpusFM.desktop')])
   test('desktop-file-root', desktop_validate, args : [files('data/opusfm-root.desktop')])
+  test('desktop-file-magnet', desktop_validate, args : [files('data/opusfm-magnet.desktop')])
 endif
