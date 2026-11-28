@@ -6,6 +6,7 @@
 #include <glib/gstdio.h>
 #include <sys/utsname.h>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -67,8 +68,11 @@ std::string read_tail(const std::string &path) {
 // a picture of the window (GTK renders its own widgets: no permission, nothing else of the screen) as PNG
 GBytes *window_png(GtkWindow *win) {
     if (!win || !gtk_widget_get_mapped(GTK_WIDGET(win))) return nullptr;
-    GdkPaintable *p = gtk_widget_paintable_new(GTK_WIDGET(win));
+    GtkWidget *content = gtk_window_get_child(win);      // the window itself is drawn by its surface, not as a widget
+    if (!content) return nullptr;
+    GdkPaintable *p = gtk_widget_paintable_new(content);
     int w = gdk_paintable_get_intrinsic_width(p), h = gdk_paintable_get_intrinsic_height(p);
+    if (w <= 0 || h <= 0) { w = gtk_widget_get_width(content); h = gtk_widget_get_height(content); }
     GBytes *png = nullptr;
     if (w > 0 && h > 0) {
         GtkSnapshot *snap = gtk_snapshot_new();
@@ -314,7 +318,10 @@ void ensure_css() {
         ".report-note { opacity: 0.7; font-size: 0.92em; }"
         ".report-field { border: 1px solid alpha(currentColor, 0.15); border-radius: 6px; background: alpha(currentColor, 0.05); }"
         ".report-field textview, .report-field textview text { background: transparent; }"
-        ".report-log, .report-log text { font-family: monospace; font-size: 0.85em; }");
+        ".report-log, .report-log text { font-family: monospace; font-size: 0.85em; }"
+        ".report-mic { min-width: 34px; min-height: 34px; padding: 0; border-radius: 999px; opacity: 0.75; }"
+        ".report-mic:hover { opacity: 1; background: alpha(currentColor, 0.1); }"
+        ".report-mic.recording { opacity: 1; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -340,7 +347,13 @@ void open(GtkWindow *parent, bool after_crash) {
     gtk_window_set_title(GTK_WINDOW(d->win), after_crash ? "OpusFM ended unexpectedly" : "Report a problem");
     gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
     gtk_window_set_modal(GTK_WINDOW(d->win), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(d->win), 640, 560);
+    // wide: the lines of the log fit whole (about 110 characters of monospace), as wide as the main window allows
+    int w = 1000;
+    if (parent) {
+        int pw = gtk_widget_get_width(GTK_WIDGET(parent));
+        if (pw > 0) w = std::min(w, pw - 80);
+    }
+    gtk_window_set_default_size(GTK_WINDOW(d->win), std::max(w, 640), 640);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         set(box, 16);
@@ -369,11 +382,21 @@ void open(GtkWindow *parent, bool after_crash) {
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(tsw), 110);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(tsw), d->text);
     gtk_widget_set_hexpand(tsw, TRUE);
-    gtk_box_append(GTK_BOX(row), tsw);
+    // the microphone inside the field, in its lower right corner (not stuck beside it)
+    GtkWidget *field = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(field), tsw);
+    gtk_widget_set_hexpand(field, TRUE);
     if (GtkWidget *mic = voice::mic_button(GTK_TEXT_VIEW(d->text))) {
-        gtk_widget_set_valign(mic, GTK_ALIGN_START);
-        gtk_box_append(GTK_BOX(row), mic);
+        gtk_widget_add_css_class(mic, "flat");
+        gtk_widget_add_css_class(mic, "report-mic");
+        gtk_widget_set_halign(mic, GTK_ALIGN_END);
+        gtk_widget_set_valign(mic, GTK_ALIGN_END);
+        gtk_widget_set_margin_end(mic, 6);
+        gtk_widget_set_margin_bottom(mic, 6);
+        gtk_overlay_add_overlay(GTK_OVERLAY(field), mic);
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(d->text), 46);   // the text does not run under it
     }
+    gtk_box_append(GTK_BOX(row), field);
     gtk_box_append(GTK_BOX(box), row);
 
     d->email = gtk_entry_new();

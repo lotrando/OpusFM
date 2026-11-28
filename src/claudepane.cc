@@ -657,7 +657,12 @@ void ask_done(Ask *a, int how) {                   // 0 deny, 1 allow, 2 allow a
     gtk_widget_add_css_class(res, "dim-label");
     gtk_label_set_xalign(GTK_LABEL(res), 0.0f);
     gtk_box_insert_child_after(GTK_BOX(a->card), res, a->buttons);
-    gtk_box_remove(GTK_BOX(a->card), a->buttons);
+    // the clicked button is still in the middle of its click and has the focus: not destroyed now (GTK would touch a
+    // freed widget), only hidden, without its handlers (they point to `a`, deleted below)
+    gtk_widget_grab_focus(v->input);
+    for (GtkWidget *b = gtk_widget_get_first_child(a->buttons); b; b = gtk_widget_get_next_sibling(b))
+        g_signal_handlers_disconnect_by_data(b, a);
+    gtk_widget_set_visible(a->buttons, FALSE);
     gtk_widget_add_css_class(a->card, how ? "allowed" : "denied");
     v->asks.erase(std::remove(v->asks.begin(), v->asks.end(), a), v->asks.end());
     delete a;
@@ -1472,7 +1477,8 @@ void update_chip(View *v) {
         for (guint i = 0; i < G_N_ELEMENTS(kEffortIds); ++i)
             if (v->effort == kEffortIds[i]) t += std::string("  ·  ") + kEfforts[i];
     }
-    gtk_button_set_label(GTK_BUTTON(v->model_btn), (t + "  ▾").c_str());
+    if (auto *l = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(v->model_btn), "label")))
+        gtk_label_set_text(GTK_LABEL(l), t.c_str());
 }
 
 // The choice of the model (like VS Code): each with what it is good for, the chosen one ticked; the effort below.
@@ -1613,8 +1619,8 @@ void ensure_css() {
         ".claude-input { background: none; border: none; }"
         ".claude-bar { padding: 2px 6px 6px 6px; }"
         ".claude-bar button { min-height: 30px; min-width: 30px; padding: 0 6px; border-radius: 6px; }"
-        ".claude-chip-dd > button, .claude-bar .claude-chip-btn { min-height: 28px; padding: 0 12px;"
-        "  border-radius: 999px; background: alpha(currentColor, 0.08); font-size: 0.92em; box-shadow: none; }"
+        ".claude-chip-dd > button, .claude-bar .claude-chip-btn { min-height: 30px; padding: 0 10px;"
+        "  border-radius: 6px; background: alpha(currentColor, 0.08); font-size: 0.92em; box-shadow: none; }"
         ".claude-models list { background: none; }"
         ".claude-models row { padding: 6px 10px; border-radius: 6px; }"
         ".claude-model-desc { font-size: 0.85em; }"
@@ -1756,7 +1762,15 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         show_history(static_cast<View *>(p), GTK_WIDGET(b));
     }), v));
     v->model = g_model;
-    v->model_btn = gtk_button_new_with_label("");
+    v->model_btn = gtk_button_new();
+    {   // the label and the arrow of a drop-down (the same as the chip of the permissions next to it)
+        GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        GtkWidget *lbl = gtk_label_new("");
+        gtk_box_append(GTK_BOX(inner), lbl);
+        gtk_box_append(GTK_BOX(inner), gtk_image_new_from_icon_name("pan-down-symbolic"));
+        gtk_button_set_child(GTK_BUTTON(v->model_btn), inner);
+        g_object_set_data(G_OBJECT(v->model_btn), "label", lbl);
+    }
     gtk_widget_add_css_class(v->model_btn, "claude-chip-btn");
     gtk_widget_set_focusable(v->model_btn, FALSE);
     gtk_widget_set_tooltip_text(v->model_btn, "The model and the effort of this tab");

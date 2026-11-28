@@ -113,7 +113,7 @@ Zadaný adresář přebije uložené záložky příslušného listeru.
 | Esc | zruší označení (označování klávesnicí ukončí i klik levým tlačítkem nebo jiná složka) |
 | řádek `..` | o složku výš (je vždy první v seznamu) |
 | Ctrl+H | zobrazí / skryje skryté soubory |
-| ▾ na konci adresního řádku | poslední složky této záložky (nejnovější nahoře, až 200; vidět je 10, zbytek se roluje): klik tam skočí, klik jinam seznam zavře |
+| ▾ vedle šipek ◀ ▶ (na konci adresního řádku, když jsou skryté) | poslední složky této záložky (nejnovější nahoře, až 200; vidět je 10, zbytek se roluje): klik tam skočí, klik jinam seznam zavře |
 | Ctrl+L | pole s cestou; Enter = přejít (`~` funguje, také adresy serverů) |
 | klik na hlavičku sloupce | řazení (složky zůstávají nahoře) |
 | Ctrl+T / Ctrl+W | nová / zavřená záložka |

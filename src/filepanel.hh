@@ -188,6 +188,7 @@ private:
     GtkWidget *root_        = nullptr;  // vertical box: path | status | list
     GtkWidget *path_entry_  = nullptr;
     GtkWidget *path_row_ = nullptr, *nav_back_ = nullptr, *nav_fwd_ = nullptr;   // ◀ ▶ + the path line
+    GtkWidget *nav_hist_ = nullptr;               // ▾ (recent folders) next to ◀ ▶; inside the path when they are hidden
     void update_nav();                            // ◀ ▶ usable or not, their tooltips
     GtkWidget *list_        = nullptr;  // GtkColumnView
     GtkColumnViewColumn *col_[kColumns] = {};    // Size … Type (owned by the column view)

@@ -648,6 +648,10 @@ key=<Control>comma
 label=Settings
 fg=rgb(245,194,17)
 left=settings
+right_label=Error Report
+right_fg=rgb(246,97,81)
+right_bg=rgb(94,92,100)
+right=report
 
 [b0.54]
 label=Terminal Here

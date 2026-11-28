@@ -252,7 +252,10 @@ struct Job : std::enable_shared_from_this<Job> {
     ~Job() {
         if (timeout_id) g_source_remove(timeout_id);
         if (cancel) g_object_unref(cancel);
-        if (session) g_object_unref(session);
+        if (session) {
+            soup_session_abort(session);           // close its connections first (a warning of libsoup otherwise)
+            g_object_unref(session);
+        }
     }
 
     void finish(bool ok, LinkPreview p, const std::string& err) {

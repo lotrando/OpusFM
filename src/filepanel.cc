@@ -492,23 +492,30 @@ void FilePanel::set_nav_pos(int side, int pos) {
 }
 
 void FilePanel::place_nav() {
-    if (!path_row_ || !nav_back_ || !nav_fwd_ || !path_entry_) return;
+    if (!path_row_ || !nav_back_ || !nav_fwd_ || !nav_hist_ || !path_entry_) return;
     int pos = nav_pos_[side_];
     gtk_widget_set_visible(nav_back_, pos != 3);
     gtk_widget_set_visible(nav_fwd_, pos != 3);
+    gtk_widget_set_visible(nav_hist_, pos != 3);
+    // the arrows hidden: ▾ at the end of the path itself
+    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, pos == 3 ? "pan-down-symbolic" : nullptr);
+    if (pos == 3) gtk_entry_set_icon_tooltip_text(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "Recent folders of this tab");
     GtkBox *box = GTK_BOX(path_row_);
-    if (pos == 1) {                                      // [path][◀][▶]
+    if (pos == 1) {                                      // [path][▾][◀][▶]
         gtk_box_reorder_child_after(box, path_entry_, nullptr);
-        gtk_box_reorder_child_after(box, nav_back_, path_entry_);
+        gtk_box_reorder_child_after(box, nav_hist_, path_entry_);
+        gtk_box_reorder_child_after(box, nav_back_, nav_hist_);
         gtk_box_reorder_child_after(box, nav_fwd_, nav_back_);
-    } else if (pos == 2) {                               // [◀][path][▶]
+    } else if (pos == 2) {                               // [◀][path][▶][▾]
         gtk_box_reorder_child_after(box, nav_back_, nullptr);
         gtk_box_reorder_child_after(box, path_entry_, nav_back_);
         gtk_box_reorder_child_after(box, nav_fwd_, path_entry_);
-    } else {                                             // [◀][▶][path] (also when hidden)
+        gtk_box_reorder_child_after(box, nav_hist_, nav_fwd_);
+    } else {                                             // [◀][▶][▾][path] (also when hidden)
         gtk_box_reorder_child_after(box, nav_back_, nullptr);
         gtk_box_reorder_child_after(box, nav_fwd_, nav_back_);
-        gtk_box_reorder_child_after(box, path_entry_, nav_fwd_);
+        gtk_box_reorder_child_after(box, nav_hist_, nav_fwd_);
+        gtk_box_reorder_child_after(box, path_entry_, nav_hist_);
     }
 }
 
@@ -545,9 +552,8 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     path_entry_ = gtk_entry_new();
     gtk_widget_add_css_class(path_entry_, "path-entry");
     gtk_widget_set_hexpand(path_entry_, TRUE);
-    // ▾ at its end: the recent folders of this tab (a click into the text still edits the path)
-    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "pan-down-symbolic");
-    gtk_entry_set_icon_tooltip_text(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "Recent folders of this tab");
+    // ▾ the recent folders of this tab: next to ◀ ▶ (place_nav), or at the end of the path when the arrows are
+    // hidden (a click into the text still edits the path)
     g_signal_connect(path_entry_, "icon-press", G_CALLBACK(+[](GtkEntry *, GtkEntryIconPosition pos, gpointer self) {
         if (pos == GTK_ENTRY_ICON_SECONDARY) static_cast<FilePanel *>(self)->show_recent();
     }), this);
@@ -555,7 +561,12 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     path_row_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     nav_back_ = gtk_button_new_from_icon_name("go-previous-symbolic");
     nav_fwd_ = gtk_button_new_from_icon_name("go-next-symbolic");
-    for (GtkWidget *b : {nav_back_, nav_fwd_}) {
+    nav_hist_ = gtk_button_new_from_icon_name("pan-down-symbolic");
+    gtk_widget_set_tooltip_text(nav_hist_, "Recent folders of this tab");
+    g_signal_connect(nav_hist_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer s) {
+        static_cast<FilePanel *>(s)->show_recent();
+    }), this);
+    for (GtkWidget *b : {nav_back_, nav_fwd_, nav_hist_}) {
         gtk_widget_add_css_class(b, "flat");
         gtk_widget_add_css_class(b, "path-nav");
         gtk_widget_set_focusable(b, FALSE);
