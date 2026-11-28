@@ -123,9 +123,11 @@ A folder given on the command line wins over the saved tabs of that lister.
 | Backspace, Alt+Up | one folder up, the cursor on the folder you came from |
 | the `..` row | one folder up (always the first row) |
 | typing | jumps to the first name that starts with what you type (letters typed within 2 s make one name) |
-| Insert, Space | selects the row under the cursor and moves on |
+| Insert, Space | marks the row under the cursor (Insert moves on); after that the arrows, PgUp / PgDn, Home / End only move the cursor and the marks stay |
+| Esc | clears the marks (also a left click or another folder ends marking with the keyboard) |
 | Ctrl+H | shows / hides hidden files |
 | Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |
+| ▾ at the end of the path field | the recent folders of this tab (newest first, up to 200; 10 seen, the rest scrolls): a click goes there, a click elsewhere closes it |
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | opening a folder | the columns fit its longest texts (like Fit Columns); off in Settings → General → Columns (`fit_auto=0`) |
@@ -419,7 +421,8 @@ A local model (Ollama with Open WebUI …) needs no code: a button with **Web pa
 
 With Tox built in (meson `-Dtox=enabled`), **`tox`** opens a tab with your **contacts**; a click opens the
 **conversation**.
-- **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown.
+- **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown. The microphone next to Send dictates the
+  message (whisper.cpp, as in the Claude tab; only when it is installed).
 - **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
 - **Pictures** show as previews; **links** can be clicked, optional link previews (off by default: the page
   would see your IP address).
@@ -551,6 +554,9 @@ Everything is in `~/.config/opusfm/` (`$XDG_CONFIG_HOME` is respected):
 | `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
 | `connections.conf` | saved servers (in the keyring when possible) | |
 | `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |
+
+**Row spacing** of the listers (Settings → General → Lists: Normal, Compact, Very compact, Roomy; `row_spacing=`
+in `[ui]`): closer rows show more files at once, roomier ones are easier to click.
 
 **Settings** has the pages General, Look, Player, Buttons, File types, Disks and media, Services and About:
 fonts (lists, buttons, tabs, status line, code), colours, columns per lister and their order, start folders,

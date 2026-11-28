@@ -18,6 +18,7 @@ void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 
 #include "dlgframe.hh"
 #include "fileops.hh"
+#include "voice.hh"
 #include "filepanel.hh"
 #include "tox/audio.hpp"
 #include "tox/core.hpp"
@@ -181,6 +182,7 @@ void ensure_css() {
         ".tox-input { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         ".tox-input entry { min-height: 44px; }"
         ".tox-send { min-width: 52px; padding: 0; border-radius: 6px; }"
+        ".tox-input .voice-mic.tox-mic { min-width: 44px; border-radius: 6px; }"
         ".tox-dot-on { color: #57e389; } .tox-dot-away { color: #f6d32d; } .tox-dot-off { color: alpha(currentColor, 0.35); }"
         ".tox-badge { background: #e01b24; color: white; border-radius: 9px; padding: 0 6px; font-weight: 700; }"
         ".tox-call { padding: 4px 10px; background: alpha(#26a269, 0.30); }"
@@ -1031,6 +1033,11 @@ void build_chat(View *v) {
     g_signal_connect(v->entry, "activate", G_CALLBACK(on_send), v);
     g_signal_connect(v->entry, "changed", G_CALLBACK(on_entry_changed), v);
     gtk_box_append(GTK_BOX(in), v->entry);
+    if (GtkWidget *mic = voice::mic_button(GTK_EDITABLE(v->entry))) {   // dictation (whisper.cpp), when it is there
+        gtk_widget_add_css_class(mic, "tox-mic");
+        gtk_widget_set_valign(mic, GTK_ALIGN_FILL);
+        gtk_box_append(GTK_BOX(in), mic);
+    }
     GtkWidget *send = icon_button("send", "Send (Enter)");
     gtk_widget_add_css_class(send, "suggested-action");
     gtk_widget_add_css_class(send, "tox-send");

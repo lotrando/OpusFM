@@ -64,6 +64,7 @@ struct Config {
     std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
     std::string status_pos;                         // "top" / "bottom": the status line of each panel (default bottom, above the address line)
     std::string path_pos;                           // "top" / "bottom": the address line of each panel (default bottom)
+    std::string row_spacing;                        // the rows of the listers: "" normal, "compact", "tight", "roomy"
     std::string fit_auto;                           // "0": do not fit the columns to each folder that opens (default on)
     std::string nav_left, nav_right;                // ◀ ▶ by the path of the left / right lister: "left" (default), "right", "around", "hidden"
     std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width

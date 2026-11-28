@@ -12,5 +12,7 @@ bool available();                                  // whisper-cli, a recorder an
 // A round microphone button that dictates into `view` (click: record, click again: write it down).
 // nullptr when dictation is not available (no button then).
 GtkWidget *mic_button(GtkTextView *view);
+// The same for a one-line field (GtkEntry …): the text is added at its end.
+GtkWidget *mic_button(GtkEditable *field);
 
 }  // namespace voice

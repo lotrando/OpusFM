@@ -964,6 +964,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.path_pos = get(kf, "ui", "path_pos");
     out.nav_left = get(kf, "ui", "nav_left");
     out.fit_auto = get(kf, "ui", "fit_auto");
+    out.row_spacing = get(kf, "ui", "row_spacing");
     out.nav_right = get(kf, "ui", "nav_right");
     out.status_pos = get(kf, "ui", "status_pos");
     out.tab_height = get(kf, "ui", "tab_height");
@@ -1070,6 +1071,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
     if (!in.fit_auto.empty())     g_key_file_set_string(kf, "ui", "fit_auto", in.fit_auto.c_str());
+    if (!in.row_spacing.empty())  g_key_file_set_string(kf, "ui", "row_spacing", in.row_spacing.c_str());
     if (!in.nav_left.empty())     g_key_file_set_string(kf, "ui", "nav_left", in.nav_left.c_str());
     if (!in.nav_right.empty())    g_key_file_set_string(kf, "ui", "nav_right", in.nav_right.c_str());
     if (!in.status_pos.empty())   g_key_file_set_string(kf, "ui", "status_pos", in.status_pos.c_str());

@@ -18,7 +18,7 @@ namespace {
 
 struct Mic {
     GtkWidget *button = nullptr;
-    GtkTextView *view = nullptr;
+    GtkWidget *target = nullptr;                   // a GtkTextView or a GtkEditable (entry)
     GSubprocess *rec = nullptr;
     std::string file;
     bool busy = false;                             // writing it down
@@ -132,12 +132,22 @@ void transcribe(Mic *m) {
         std::string text = ok && out ? clean(out) : "";
         g_free(out);
         if (text.empty()) return;
-        GtkTextBuffer *buf = gtk_text_view_get_buffer(m->view);
-        GtkTextIter end;
-        gtk_text_buffer_get_end_iter(buf, &end);
-        if (gtk_text_buffer_get_char_count(buf) > 0) text = " " + text;
-        gtk_text_buffer_insert(buf, &end, text.c_str(), -1);
-        gtk_widget_grab_focus(GTK_WIDGET(m->view));
+        if (GTK_IS_TEXT_VIEW(m->target)) {
+            GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(m->target));
+            GtkTextIter end;
+            gtk_text_buffer_get_end_iter(buf, &end);
+            if (gtk_text_buffer_get_char_count(buf) > 0) text = " " + text;
+            gtk_text_buffer_insert(buf, &end, text.c_str(), -1);
+            gtk_widget_grab_focus(m->target);
+        } else if (GTK_IS_EDITABLE(m->target)) {
+            GtkEditable *ed = GTK_EDITABLE(m->target);
+            const char *have = gtk_editable_get_text(ed);
+            if (have && *have) text = " " + text;
+            int pos = -1;                          // the end
+            gtk_editable_insert_text(ed, text.c_str(), -1, &pos);
+            gtk_widget_grab_focus(m->target);
+            gtk_editable_set_position(ed, -1);
+        }
     }, m);
 }
 
@@ -186,7 +196,15 @@ void click(Mic *m) {
 
 bool available() { return claudepane::voice_available() && !claudepane::voice_model().empty(); }
 
-GtkWidget *mic_button(GtkTextView *view) {
+namespace {
+GtkWidget *make_mic(GtkWidget *target);
+}
+
+GtkWidget *mic_button(GtkTextView *view) { return make_mic(GTK_WIDGET(view)); }
+GtkWidget *mic_button(GtkEditable *field) { return make_mic(GTK_WIDGET(field)); }
+
+namespace {
+GtkWidget *make_mic(GtkWidget *target) {
     if (!available()) return nullptr;
     static bool css = false;
     if (!css) {
@@ -199,7 +217,7 @@ GtkWidget *mic_button(GtkTextView *view) {
         g_object_unref(cp);
     }
     auto *m = new Mic;
-    m->view = view;
+    m->target = target;
     m->button = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
     gtk_widget_add_css_class(m->button, "voice-mic");
     gtk_widget_set_focusable(m->button, FALSE);
@@ -213,5 +231,6 @@ GtkWidget *mic_button(GtkTextView *view) {
     }), m);
     return m->button;
 }
+}  // namespace
 
 }  // namespace voice

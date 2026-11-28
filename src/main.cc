@@ -1134,6 +1134,31 @@ GtkWidget *status_pos_row() {
     return row;
 }
 
+// Settings → General → Lists: how close together the rows of the listers are
+const char *const kRowSpacingIds[] = {"", "compact", "tight", "roomy"};   // buttons.conf [ui] row_spacing
+
+GtkWidget *row_spacing_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Row spacing");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"Normal", "Compact", "Very compact", "Roomy", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    const std::string &rs = g_state.buttons.row_spacing;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), rs == "compact" ? 1 : rs == "tight" ? 2 : rs == "roomy" ? 3 : 0);
+    gtk_widget_set_tooltip_text(dd, "Closer rows show more files at once; roomier rows are easier to click");
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.row_spacing = sel < 4 ? kRowSpacingIds[sel] : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();                              // at once, in every lister
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
 GtkWidget *hwdec_row() {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *lbl = gtk_label_new("Video decoding");
@@ -2005,6 +2030,7 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     gen_add(lists, nav_pos_row(0));
     gen_add(lists, nav_pos_row(1));
     gen_add(lists, status_pos_row());
+    gen_add(lists, row_spacing_row());
     gen_add(lists, general_checks({
         check("Icons of folders", g_state.buttons.icons_dirs != "0", [](bool on) {
             g_state.buttons.icons_dirs = on ? "1" : "0";
@@ -3042,6 +3068,14 @@ void apply_ui_css() {
                ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
                ".tox-head label, .tox-row label:not(.tox-initial), .tox-bubble label, .tox-input, .tox-input text { " + f + " }\n"
                ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
+    // the spacing of the rows in the listers (Settings → General → Lists); "" = the theme's (normal)
+    {
+        int pad = c.row_spacing == "compact" ? 3 : c.row_spacing == "tight" ? 1 : c.row_spacing == "roomy" ? 12 : -1;
+        FilePanel::row_px_ = c.row_spacing == "compact" ? 23 : c.row_spacing == "tight" ? 19 : c.row_spacing == "roomy" ? 41 : 33;
+        if (pad >= 0)
+            css += ".pane columnview > listview > row > cell { padding-top: " + std::to_string(pad) +
+                   "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
+    }
     if (std::string f = font_css(c.font_buttons); !f.empty())
         css += ".button-bar button, .button-bar button label { " + f + " }\n";
     if (std::string f = font_css(c.font_tabs); !f.empty())

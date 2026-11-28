@@ -57,7 +57,8 @@ public:
     // ◀ ▶ by the path, separately for the left (0) and the right (1) lister: 0 = left of the path, 1 = right of it,
     // 2 = ◀ left and ▶ right of it, 3 = hidden (Alt+Left / Alt+Right still work).
     static inline int nav_pos_[2] = {0, 0};
-    static inline bool auto_fit_ = true;           // each folder that opens fits its columns (like Fit Columns)
+    static inline bool auto_fit_ = true;
+    static inline int row_px_ = 33;                // about the height of a row (PgUp / PgDn), by Settings → Row spacing           // each folder that opens fits its columns (like Fit Columns)
     static void set_nav_pos(int side, int pos);
     static int nav_pos_from(const std::string &s);   // "left" / "right" / "around" / "hidden" -> 0..3
     void place_nav();                              // puts ◀ ▶ where nav_pos_ of this lister says
@@ -200,6 +201,9 @@ private:
     void toggle_cursor_selection(bool next, bool measure);   // Insert / Space
     bool keysel_ = false;
     std::string typed_;
+    // marking with the keyboard (Insert / Space): the arrows then only move the cursor and the marks stay,
+    // until Esc (clears them), a click or another folder
+    bool kb_marking_ = false;
     gint64 typed_at_ = 0;
     void stop_measure();
     bool measure_tick();
@@ -230,6 +234,8 @@ private:
     guint        cursor_ = 0;                  // keyboard cursor (row index)
     std::vector<std::string> back_stack_;
     bool         going_back_ = false;
+    std::vector<std::string> recent_;             // the folders of this tab, newest first, each once (▾ in the path)
+    void show_recent();                           // the list under the address line
     std::vector<std::string> fwd_stack_;          // where go_back came from (cleared by a new way)
     bool         going_forward_ = false;
     std::function<void(FilePanel *)> on_dir_changed_;

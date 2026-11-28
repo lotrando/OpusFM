@@ -1,4 +1,5 @@
 #include "connections.hh"
+#include "debuglog.hh"
 #include "fileops.hh"
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -57,7 +58,34 @@ const SecretSchema *pw_schema() {
     }();
     return &schema;
 }
+// The default keyring locked (after a login without its automatic unlock): ask the system to unlock it; gnome-keyring
+// shows its own password window (gcr-prompter). Asked at most once per run while it stays locked (a cancel
+// must not make every lookup ask again).
+void ensure_unlocked() {
+    static bool asked = false;
+    GError *err = nullptr;
+    SecretService *svc = secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &err);
+    if (!svc) { g_clear_error(&err); return; }
+    SecretCollection *col = secret_collection_for_alias_sync(svc, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE,
+                                                             nullptr, &err);
+    g_clear_error(&err);
+    if (col && secret_collection_get_locked(col) && !asked) {
+        asked = true;
+        dlog("keyring: the default collection is locked, asking to unlock it");
+        GList *objs = g_list_append(nullptr, col);
+        GList *unlocked = nullptr;
+        secret_service_unlock_sync(svc, objs, nullptr, &unlocked, &err);
+        dlog("keyring: unlock %s", err ? err->message : (unlocked ? "done" : "cancelled"));
+        g_clear_error(&err);
+        g_list_free_full(unlocked, g_object_unref);
+        g_list_free(objs);
+    }
+    if (col) g_object_unref(col);
+    g_object_unref(svc);
+}
+
 bool pw_store(const std::string &name, const std::string &pw) {
+    ensure_unlocked();
     GError *err = nullptr;
     std::string label = "OpusFM: " + name;
     bool ok = secret_password_store_sync(pw_schema(), SECRET_COLLECTION_DEFAULT, label.c_str(), pw.c_str(), nullptr, &err,
@@ -66,6 +94,7 @@ bool pw_store(const std::string &name, const std::string &pw) {
     return ok;
 }
 std::string pw_lookup(const std::string &name) {
+    ensure_unlocked();
     GError *err = nullptr;
     gchar *p = secret_password_lookup_sync(pw_schema(), nullptr, &err, "name", name.c_str(), nullptr);
     std::string r = p ? p : "";
@@ -93,6 +122,7 @@ const SecretSchema *list_schema() {
 }
 std::string g_list_cache;                    // the last text read or written: the keyring is asked once per run
 bool list_store(const std::string &text) {
+    ensure_unlocked();
     GError *err = nullptr;
     bool ok = secret_password_store_sync(list_schema(), SECRET_COLLECTION_DEFAULT, "OpusFM: saved servers", text.c_str(),
                                          nullptr, &err, "kind", "connections", nullptr);
@@ -102,6 +132,7 @@ bool list_store(const std::string &text) {
 }
 bool list_lookup(std::string &out) {         // false = the keyring could not be asked (locked, no service …)
     if (!g_list_cache.empty()) { out = g_list_cache; return true; }
+    ensure_unlocked();
     GError *err = nullptr;
     gchar *p = secret_password_lookup_sync(list_schema(), nullptr, &err, "kind", "connections", nullptr);
     bool ok = !err;

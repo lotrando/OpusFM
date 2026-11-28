@@ -527,8 +527,10 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     GtkGesture *anyclick = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(anyclick), 0);
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(anyclick), GTK_PHASE_CAPTURE);
-    g_signal_connect(anyclick, "pressed", G_CALLBACK(+[](GtkGestureClick *, int, double x, double y, gpointer self) {
+    g_signal_connect(anyclick, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double x, double y, gpointer self) {
         auto *p = static_cast<FilePanel *>(self);
+        if (gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g)) == GDK_BUTTON_PRIMARY)
+            p->kb_marking_ = false;                      // a left click: GTK selects anew, the keyboard marks end
         GtkWidget *hit = gtk_widget_pick(p->root_, x, y, GTK_PICK_DEFAULT);
         if (hit && (hit == p->path_entry_ || gtk_widget_is_ancestor(hit, p->path_entry_))) return;   // typing in the path
         if (hit && p->chat_) {                           // a click into a text field of a tab (the Tox message):
@@ -543,6 +545,12 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     path_entry_ = gtk_entry_new();
     gtk_widget_add_css_class(path_entry_, "path-entry");
     gtk_widget_set_hexpand(path_entry_, TRUE);
+    // ▾ at its end: the recent folders of this tab (a click into the text still edits the path)
+    gtk_entry_set_icon_from_icon_name(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "pan-down-symbolic");
+    gtk_entry_set_icon_tooltip_text(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "Recent folders of this tab");
+    g_signal_connect(path_entry_, "icon-press", G_CALLBACK(+[](GtkEntry *, GtkEntryIconPosition pos, gpointer self) {
+        if (pos == GTK_ENTRY_ICON_SECONDARY) static_cast<FilePanel *>(self)->show_recent();
+    }), this);
     // ◀ ▶ in front of the path: back and forward through the folders of this tab (a wrong click undone)
     path_row_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     nav_back_ = gtk_button_new_from_icon_name("go-previous-symbolic");
@@ -998,12 +1006,38 @@ void FilePanel::toggle_cursor_selection(bool next, bool measure) {
         else gtk_selection_model_select_item(selection_, pos, FALSE);
         keysel_ = false;
         if (measure && dir && gtk_selection_model_is_selected(selection_, pos)) measure_dirs(name);
+        GtkBitset *sel = gtk_selection_model_get_selection(selection_);
+        kb_marking_ = !gtk_bitset_is_empty(sel);               // marking with the keyboard (until Esc / click / folder)
+        gtk_bitset_unref(sel);
     }
     set_cursor(next && pos + 1 < n ? pos + 1 : pos);
 }
 
 bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return false;
+    // Esc: the marks go (whatever made them)
+    if (keyval == GDK_KEY_Escape) {
+        kb_marking_ = false;
+        GtkBitset *sel = gtk_selection_model_get_selection(selection_);
+        bool any = !gtk_bitset_is_empty(sel);
+        gtk_bitset_unref(sel);
+        if (!any) return false;
+        gtk_selection_model_unselect_all(selection_);
+        return true;
+    }
+    // marking with Insert / Space: the arrows move only the cursor (GTK would move the selection to the new row and
+    // drop the marks made so far); Shift + arrows still extend a range as usual
+    if (kb_marking_ && !grid_mode_ && !(state & GDK_SHIFT_MASK)) {
+        switch (keyval) {
+            case GDK_KEY_Down: case GDK_KEY_KP_Down: move_cursor_by(1); return true;
+            case GDK_KEY_Up: case GDK_KEY_KP_Up: move_cursor_by(-1); return true;
+            case GDK_KEY_Page_Down: case GDK_KEY_KP_Page_Down: move_cursor_by(kPage); return true;
+            case GDK_KEY_Page_Up: case GDK_KEY_KP_Page_Up: move_cursor_by(-kPage); return true;
+            case GDK_KEY_Home: case GDK_KEY_KP_Home: cursor_first(); return true;
+            case GDK_KEY_End: case GDK_KEY_KP_End: cursor_last(); return true;
+            default: break;
+        }
+    }
     gint64 now = g_get_monotonic_time();
     if (now - typed_at_ > 2000000) typed_.clear();             // a pause of 2 s: a new name (1 s was too short for
                                                                 // slower typing: each letter started a new name)
@@ -1041,6 +1075,65 @@ bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
 }
 
 // --- navigation ------------------------------------------------------------
+
+// ▾ of the address line: the folders this tab showed, newest first (the current one left out); 10 rows are seen, the
+// rest scrolls; a click goes there, a click anywhere else closes it.
+void FilePanel::show_recent() {
+    std::string here;
+    if (cur_)
+        if (char *p = g_file_get_path(cur_)) { here = p; g_free(p); }
+    GtkWidget *pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, path_entry_);
+    gtk_popover_set_position(GTK_POPOVER(pop), path_at_bottom_ ? GTK_POS_TOP : GTK_POS_BOTTOM);
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *p, gpointer) {
+        g_idle_add_once([](gpointer w) { gtk_widget_unparent(GTK_WIDGET(w)); g_object_unref(w); }, g_object_ref(p));
+    }), nullptr);
+    GtkWidget *list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
+    int shown = 0;
+    for (const auto &d : recent_) {
+        if (d == here) continue;
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_image_new_from_icon_name("opusfm-folder-symbolic"));
+        GtkWidget *l = gtk_label_new(avfs::to_display(d).c_str());
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_START);   // the end of a long path is what tells it
+        gtk_widget_set_hexpand(l, TRUE);
+        gtk_box_append(GTK_BOX(row), l);
+        gtk_list_box_append(GTK_LIST_BOX(list), row);
+        g_object_set_data_full(G_OBJECT(gtk_widget_get_parent(row)), "dir", g_strdup(d.c_str()), g_free);
+        ++shown;
+    }
+    if (!shown) {
+        GtkWidget *l = gtk_label_new("No other folders in this tab yet");
+        gtk_widget_add_css_class(l, "dim-label");
+        gtk_widget_set_margin_top(l, 6);
+        gtk_widget_set_margin_bottom(l, 6);
+        gtk_list_box_append(GTK_LIST_BOX(list), l);
+    }
+    g_object_set_data(G_OBJECT(list), "popover", pop);
+    g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox *l, GtkListBoxRow *row, gpointer self) {
+        auto *p = static_cast<FilePanel *>(self);
+        const char *d = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "dir"));
+        std::string dir = d ? d : "";
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(l), "popover")));
+        if (dir.empty()) return;
+        GFile *f = g_file_new_for_path(dir.c_str());
+        p->set_directory(f);
+        g_object_unref(f);
+        p->grab_list_focus();
+    }), this);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 10 * 34);   // 10 rows seen, the rest scrolls
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), list);
+    gtk_widget_set_size_request(sw, std::max(gtk_widget_get_width(path_entry_) - 12, 300), -1);
+    gtk_popover_set_child(GTK_POPOVER(pop), sw);
+    gtk_popover_popup(GTK_POPOVER(pop));
+}
 
 void FilePanel::set_directory(GFile *dir) {
     pending_select_.clear();
@@ -1289,6 +1382,7 @@ void FilePanel::update_dotdot() {
 }
 
 void FilePanel::load(GFile *dir) {
+    kb_marking_ = false;                                         // another folder: a new start
     if (chat_) close_chat();                             // going to a folder: the chat of this tab closes
     // The row widgets are replaced while loading, which can push keyboard focus
     // elsewhere (e.g. the path entry). Remember it and restore it afterwards.
@@ -1310,6 +1404,11 @@ void FilePanel::load(GFile *dir) {
     char *p = g_file_get_path(cur_);
     std::string path = p ? p : "";
     g_free(p);
+    if (!path.empty()) {                                 // ▾ in the address line: the recent folders of this tab
+        recent_.erase(std::remove(recent_.begin(), recent_.end(), path), recent_.end());
+        recent_.insert(recent_.begin(), path);
+        if (recent_.size() > 200) recent_.resize(200);
+    }
     in_archive_ = avfs::is_virtual_path(path);
     gtk_editable_set_text(GTK_EDITABLE(path_entry_), avfs::to_display(path).c_str());
     if (in_archive_) gtk_widget_add_css_class(path_entry_, "archive");
@@ -2011,7 +2110,7 @@ GFileInfo *FilePanel::info_at(guint pos) const {
 }
 
 int FilePanel::page_size() const {
-    int rows = gtk_widget_get_height(list_) / 33;   // ~ row height
+    int rows = gtk_widget_get_height(list_) / row_px_;   // ~ row height
     return std::max(1, rows - 1);
 }
 
@@ -2086,7 +2185,11 @@ void FilePanel::on_rsel_motion(GtkEventControllerMotion *, double x, double y, g
 }
 
 void FilePanel::on_rsel_end(GtkGesture *, GdkEventSequence *, gpointer self) {
-    static_cast<FilePanel *>(self)->rsel_active_ = false;
+    auto *p = static_cast<FilePanel *>(self);
+    p->rsel_active_ = false;
+    GtkBitset *sel = gtk_selection_model_get_selection(p->selection_);
+    p->kb_marking_ = !gtk_bitset_is_empty(sel);          // marked with the right button: the arrows keep the marks too
+    gtk_bitset_unref(sel);
 }
 
 void FilePanel::select_entry(int move) {
