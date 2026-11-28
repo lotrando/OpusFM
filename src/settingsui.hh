@@ -17,10 +17,37 @@ inline void ensure_css() {
     gtk_css_provider_load_from_string(cp,
         ".gen-card { border: 1px solid alpha(currentColor, 0.18); border-radius: 8px; padding: 10px 14px 12px 14px; }"
         ".gen-card-title { font-weight: bold; margin-bottom: 4px; }"
-        ".gen-note { opacity: 0.6; font-size: 90%; }");
+        ".gen-note { opacity: 0.6; font-size: 90%; }"
+        /* a Save / Apply button for a moment after a successful save */
+        "button.saved-flash, button.saved-flash:hover { background: @success_color; color: white; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
+}
+
+// A Save / Apply button shows for 1.5 s that it saved: green with "✓ Saved", then its own label again. Only after a
+// save that worked (an error is said in the status line, the button stays as it is).
+inline void flash_saved(GtkWidget *button) {
+    if (!button || !GTK_IS_BUTTON(button)) return;
+    ensure_css();
+    if (!g_object_get_data(G_OBJECT(button), "flash-label"))            // a second click while green: keep the first
+        g_object_set_data_full(G_OBJECT(button), "flash-label",
+                               g_strdup(gtk_button_get_label(GTK_BUTTON(button)) ? gtk_button_get_label(GTK_BUTTON(button)) : ""),
+                               g_free);
+    gtk_button_set_label(GTK_BUTTON(button), "✓ Saved");
+    gtk_widget_add_css_class(button, "saved-flash");
+    guint old = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(button), "flash-timer"));
+    if (old) g_source_remove(old);
+    guint id = g_timeout_add_full(G_PRIORITY_DEFAULT, 1500, [](gpointer b) -> gboolean {
+        auto *w = static_cast<GtkWidget *>(b);
+        if (const char *l = static_cast<const char *>(g_object_get_data(G_OBJECT(w), "flash-label")))
+            gtk_button_set_label(GTK_BUTTON(w), l);
+        gtk_widget_remove_css_class(w, "saved-flash");
+        g_object_set_data(G_OBJECT(w), "flash-label", nullptr);
+        g_object_set_data(G_OBJECT(w), "flash-timer", nullptr);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(button), g_object_unref);
+    g_object_set_data(G_OBJECT(button), "flash-timer", GUINT_TO_POINTER(id));
 }
 
 // A card with a title; `child` (may be null) goes below the title. Returns the card (a vertical box: more can be

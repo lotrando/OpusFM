@@ -113,7 +113,7 @@ Zadaný adresář přebije uložené záložky příslušného listeru.
 | Esc | zruší označení (označování klávesnicí ukončí i klik levým tlačítkem nebo jiná složka) |
 | řádek `..` | o složku výš (je vždy první v seznamu) |
 | Ctrl+H | zobrazí / skryje skryté soubory |
-| ▾ vedle šipek ◀ ▶ (na konci adresního řádku, když jsou skryté) | poslední složky této záložky (nejnovější nahoře, až 200; vidět je 10, zbytek se roluje): klik tam skočí, klik jinam seznam zavře |
+| ▾ vedle šipek ◀ ▶ (na konci adresního řádku, když jsou skryté), nebo klávesa pod Esc (vlevo od 1) | poslední složky této záložky (nejnovější nahoře, až 200; vidět je 10, zbytek se roluje): klik tam skočí, klik jinam seznam zavře |
 | Ctrl+L | pole s cestou; Enter = přejít (`~` funguje, také adresy serverů) |
 | klik na hlavičku sloupce | řazení (složky zůstávají nahoře) |
 | Ctrl+T / Ctrl+W | nová / zavřená záložka |
@@ -715,7 +715,8 @@ Terminál je vždy externí (vestavěný VTE byl odstraněn).
 Dále **Dirsize** (`dirsize`: velikosti složek přímo ve sloupci Size, rostou během výpočtu; vybrané složky, jinak všechny; virtuální souborové systémy a jiné disky se přeskakují), **Copy as** / **Move as** (`copy_as`, `move_as`: kopie nebo přesun pod novým jménem
 do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; ve výchozím stavu se sloupce **přizpůsobí samy při každém otevření složky**, vypíná se v Settings → General → Columns nebo `fit_auto=0`), pamatované
 zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
-tlačítky; přepíná se v Settings → General (*Address line of the panels*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → General (*Status line of the panels*) nebo `status_pos=top`. **Rozestup řádků** listeru (Settings → General → *Row spacing*: Normal, Compact, Very
+tlačítky; přepíná se v Settings → General (*Address line of the panels*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → General (*Status line of the panels*) nebo `status_pos=top`. **Výška tlačítek** lišty (Settings → General → Button bar: −6 … +10 px, 0 = podle tématu; `button_height=`
+v `[ui]`): nižší tlačítka nechají víc místa listerům. **Rozestup řádků** listeru (Settings → General → *Row spacing*: Normal, Compact, Very
 compact, Roomy; `row_spacing=` v `[ui]`): hustší řádky ukážou víc souborů najednou, volnější se snáz klikají. **Šipky ◀ ▶** u adresního řádku (zpět / vpřed po složkách záložky, také Alt+← / Alt+→) můžou stát vlevo od cesty, vpravo od ní, kolem ní (◀ vlevo, ▶ vpravo), nebo být skryté; nastavuje se to **pro každý lister zvlášť** v Settings → General (*History arrows, left / right lister*), případně `nav_left=` / `nav_right=` (`left`, `right`, `around`, `hidden`) v `[ui]`. Změřené velikosti složek
 se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 

@@ -473,7 +473,7 @@ bool read_side(int side, const ButtonSpec &base, bcfg::Side &n) {
     return true;
 }
 
-void on_apply(GtkButton *, gpointer) {
+void on_apply(GtkButton *apply_btn, gpointer) {
     if (ed->slot < 0) { say("Select a button first."); return; }
 
     const bcfg::Override *cur = ed->host.config->find(key(), ed->slot);
@@ -489,6 +489,7 @@ void on_apply(GtkButton *, gpointer) {
     int keep = ed->slot;
     select_slot(keep);
     say(ok ? "Saved." : "Cannot save: " + err);
+    if (ok) settingsui::flash_saved(GTK_WIDGET(apply_btn));
 }
 
 void on_reset(GtkButton *, gpointer) {

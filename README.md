@@ -127,7 +127,7 @@ A folder given on the command line wins over the saved tabs of that lister.
 | Esc | clears the marks (also a left click or another folder ends marking with the keyboard) |
 | Ctrl+H | shows / hides hidden files |
 | Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |
-| ▾ next to ◀ ▶ (at the end of the path field when they are hidden) | the recent folders of this tab (newest first, up to 200; 10 seen, the rest scrolls): a click goes there, a click elsewhere closes it |
+| ▾ next to ◀ ▶ (at the end of the path field when they are hidden), or the key under Esc (left of 1) | the recent folders of this tab (newest first, up to 200; 10 seen, the rest scrolls): a click goes there, a click elsewhere closes it |
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | opening a folder | the columns fit its longest texts (like Fit Columns); off in Settings → General → Columns (`fit_auto=0`) |
@@ -559,6 +559,9 @@ Everything is in `~/.config/opusfm/` (`$XDG_CONFIG_HOME` is respected):
 | `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
 | `connections.conf` | saved servers (in the keyring when possible) | |
 | `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |
+
+**Button height** of the bar (Settings → General → Button bar: −6 … +10 px, 0 = the theme's; `button_height=` in
+`[ui]`): lower buttons leave more room for the listers.
 
 **Row spacing** of the listers (Settings → General → Lists: Normal, Compact, Very compact, Roomy; `row_spacing=`
 in `[ui]`): closer rows show more files at once, roomier ones are easier to click.

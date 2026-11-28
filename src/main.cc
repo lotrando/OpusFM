@@ -1592,7 +1592,7 @@ GtkWidget *entry_row(const char *label, GtkWidget *entry) {
     return row;
 }
 
-void torrent_save(GtkButton *, gpointer forget) {
+void torrent_save(GtkButton *btn, gpointer forget) {
     g_state.buttons.torrent_url = gtk_editable_get_text(GTK_EDITABLE(g_tui.url));
     g_state.buttons.torrent_user = gtk_editable_get_text(GTK_EDITABLE(g_tui.user));
     std::string pw = gtk_editable_get_text(GTK_EDITABLE(g_tui.pass));
@@ -1611,6 +1611,7 @@ void torrent_save(GtkButton *, gpointer forget) {
     torrent_server(true);
     gtk_editable_set_text(GTK_EDITABLE(g_tui.pass), "");
     gtk_label_set_text(GTK_LABEL(g_tui.status), said.c_str());
+    if (said.rfind("Cannot", 0) != 0) settingsui::flash_saved(GTK_WIDGET(btn));
 }
 
 // ---- Settings → Services → Claude ----
@@ -1677,7 +1678,7 @@ void claude_auth(GtkButton *b, gpointer logout) {
 struct GithubUi { GtkWidget *user = nullptr, *token = nullptr, *status = nullptr; };
 GithubUi g_ghui;
 
-void github_save(GtkButton *, gpointer forget) {
+void github_save(GtkButton *btn, gpointer forget) {
     g_state.buttons.github_user = gtk_editable_get_text(GTK_EDITABLE(g_ghui.user));
     std::string tok = gtk_editable_get_text(GTK_EDITABLE(g_ghui.token));
     std::string said = "Saved.";
@@ -1695,6 +1696,7 @@ void github_save(GtkButton *, gpointer forget) {
     github_account(true);
     gtk_editable_set_text(GTK_EDITABLE(g_ghui.token), "");
     gtk_label_set_text(GTK_LABEL(g_ghui.status), said.c_str());
+    if (said.rfind("Cannot", 0) != 0) settingsui::flash_saved(GTK_WIDGET(btn));
 }
 
 GtkWidget *build_services_page() {
@@ -1784,10 +1786,10 @@ GtkWidget *build_services_page() {
     GtkWidget *frow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(frow), gtk_label_new(""));
     GtkWidget *fsave = gtk_button_new_with_label("Save");
-    g_signal_connect(fsave, "clicked", G_CALLBACK(+[](GtkButton *, gpointer e) {
+    g_signal_connect(fsave, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer e) {
         g_state.buttons.web_filters = gtk_editable_get_text(GTK_EDITABLE(e));
         std::string err;
-        bcfg::save(g_state.buttons, &err);
+        if (bcfg::save(g_state.buttons, &err)) settingsui::flash_saved(GTK_WIDGET(b));
         apply_ui_css();                              // passes the setting on (webview::set_adblock)
         if (ab_state) gtk_label_set_text(GTK_LABEL(ab_state), webview::adblock_state().c_str());
     }), flist);
@@ -2201,6 +2203,27 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
               [](bool on) { g_state.saved.show_cpu = on; update_status_bar(); }),
         check("Kernel version", g_state.saved.show_kernel,
               [](bool on) { g_state.saved.show_kernel = on; update_status_bar(); })}));
+
+    GenCard bbar = card(G[1], "Button bar");
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *lbl = gtk_label_new("Button height (px, 0 = as now)");
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        gtk_widget_set_hexpand(lbl, TRUE);
+        GtkWidget *sp = gtk_spin_button_new_with_range(-6, 10, 1);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), g_state.buttons.button_height.empty() ? 0 : std::atoi(g_state.buttons.button_height.c_str()));
+        gtk_widget_set_tooltip_text(sp, "Lower buttons leave more room for the listers; higher ones are easier to hit");
+        g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
+            int v = gtk_spin_button_get_value_as_int(s);
+            g_state.buttons.button_height = v ? std::to_string(v) : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            apply_ui_css();                          // at once, every bar
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), lbl);
+        gtk_box_append(GTK_BOX(row), sp);
+        gen_add(bbar, row);
+    }
 
     GenCard tabs = card(G[1], "Tabs");
     GtkWidget *trows = tabs_rows();
@@ -3076,6 +3099,13 @@ void apply_ui_css() {
         if (pad >= 0)
             css += ".pane columnview > listview > row > cell { padding-top: " + std::to_string(pad) +
                    "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
+    }
+    // the height of the buttons of the bar (Settings → General → Button bar): ± px against the theme's button
+    // (min-height 24 px, 4 px inside at the top and bottom): both move, so one step is about one pixel
+    if (int dh = std::clamp(c.button_height.empty() ? 0 : std::atoi(c.button_height.c_str()), -6, 10); dh != 0) {
+        int top = std::max(0, 4 + dh / 2), bottom = std::max(0, 4 + dh - dh / 2);
+        css += ".button-bar button { min-height: " + std::to_string(std::max(0, 24 + dh)) + "px; padding-top: " +
+               std::to_string(top) + "px; padding-bottom: " + std::to_string(bottom) + "px; }\n";
     }
     if (std::string f = font_css(c.font_buttons); !f.empty())
         css += ".button-bar button, .button-bar button label { " + f + " }\n";

@@ -524,6 +524,10 @@ void FilePanel::set_status_bottom(bool bottom) {
     for (FilePanel *p : all_panels_) p->relayout();
 }
 
+// The key under Esc, left of 1 (` ~ on an English keyboard, ; on a Czech one): by its place, not by its character,
+// so it works with every layout (GDK keycode = evdev 41 + 8).
+constexpr guint kKeyUnderEsc = 49;
+
 FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     side_ = edge == Edge::Right ? 1 : 0;      // which lister: its own set of columns (see set_columns)
     root_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
@@ -724,7 +728,11 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
         gtk_box_append(GTK_BOX(list_row_), grid_sw_);
         GtkEventController *ta = gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(ta, GTK_PHASE_CAPTURE);
-        g_signal_connect(ta, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType st, gpointer self) -> gboolean {
+        g_signal_connect(ta, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint code, GdkModifierType st, gpointer self) -> gboolean {
+            if (code == kKeyUnderEsc && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_SHIFT_MASK))) {
+                static_cast<FilePanel *>(self)->show_recent();
+                return TRUE;
+            }
             return static_cast<FilePanel *>(self)->type_ahead(kv, st);
         }), this);
         gtk_widget_add_controller(grid_, ta);
@@ -994,7 +1002,11 @@ void FilePanel::install_shortcuts() {
 
     GtkEventController *ta = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(ta, GTK_PHASE_CAPTURE);
-    g_signal_connect(ta, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType st, gpointer self) -> gboolean {
+    g_signal_connect(ta, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint code, GdkModifierType st, gpointer self) -> gboolean {
+        if (code == kKeyUnderEsc && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_SHIFT_MASK))) {
+            static_cast<FilePanel *>(self)->show_recent();    // the key under Esc: the recent folders (▾)
+            return TRUE;
+        }
         return static_cast<FilePanel *>(self)->type_ahead(kv, st);
     }), this);
     gtk_widget_add_controller(list_, ta);

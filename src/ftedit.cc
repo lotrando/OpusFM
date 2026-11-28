@@ -97,10 +97,11 @@ void refresh_list(int select) {
     load_form(select);
 }
 
-void commit(const std::string &ok_text) {
+bool commit(const std::string &ok_text) {
     std::string err;
     bool ok = ed->host.apply(&err);
     say(ok ? ok_text : "Cannot save: " + err);
+    return ok;
 }
 
 void on_row_selected(GtkListBox *, GtkListBoxRow *row, gpointer) {
@@ -140,7 +141,7 @@ void on_defaults(GtkButton *, gpointer) {
     commit("Default rules restored.");
 }
 
-void on_apply(GtkButton *, gpointer) {
+void on_apply(GtkButton *apply_btn, gpointer) {
     if (ed->sel < 0) { say("Select a rule or press Add."); return; }
 
     ftypes::Rule r;
@@ -163,7 +164,7 @@ void on_apply(GtkButton *, gpointer) {
     rules()[ed->sel] = r;
     int keep = ed->sel;
     refresh_list(keep);
-    commit("Saved.");
+    if (commit("Saved.")) settingsui::flash_saved(GTK_WIDGET(apply_btn));
 }
 
 GtkWidget *captioned(GtkWidget *grid, int row, const char *caption, GtkWidget *w) {
