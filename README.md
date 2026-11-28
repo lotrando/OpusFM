@@ -122,7 +122,7 @@ A folder given on the command line wins over the saved tabs of that lister.
 | Right arrow | enters the folder (or archive) under the cursor |
 | Backspace, Alt+Up | one folder up, the cursor on the folder you came from |
 | the `..` row | one folder up (always the first row) |
-| typing | jumps to the first name that starts with what you type |
+| typing | jumps to the first name that starts with what you type (letters typed within 2 s make one name) |
 | Insert, Space | selects the row under the cursor and moves on |
 | Ctrl+H | shows / hides hidden files |
 | Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |
@@ -599,7 +599,16 @@ shared libraries.
 - **WebP pictures do not open:** the gdk-pixbuf loader for WebP is missing (restart OpusFM after installing it).
 - **Videos open in an external mpv:** OpusFM was built without libmpv.
 - **No syntax highlighting:** built without GtkSourceView 5.
-- **Something does not work:** `~/.config/opusfm/debug.log` records what the program does.
+- **Something does not work, or OpusFM crashed:** **Report a problem** (the function `report`, a button in
+  Settings → About; after a crash OpusFM offers it by itself at the next start). Write or dictate what you were
+  doing; the version, the end of the log and a picture of the OpusFM window (only the window) go with it to the
+  developer at opusfm.works, where it gets a number (#42) that the release notes name when it is fixed. The dialog
+  shows everything before it goes; nothing is sent without the Send button. Without a network the report waits and
+  goes at the next start. The format: [docs/report-api.md](docs/report-api.md).
+- **The log:** `~/.config/opusfm/debug.log` (the run before: `debug.1.log`) records what the program does, with
+  the time of day, the warnings of GTK and, after a crash, the place in the code where it happened.
+- **GIF pictures are not shown:** gdk-pixbuf without its gif loader (`x11-libs/gdk-pixbuf[gif]`; the USE flag
+  `gif` of OpusFM asks for it).
 
 ## Authors
 

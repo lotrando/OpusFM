@@ -13,11 +13,12 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif claude +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox webkit +webp +yt-dlp"
+IUSE="+avfs avif claude +gif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox webkit +webp +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
 	avfs? ( sys-fs/avfs )
+	gif? ( x11-libs/gdk-pixbuf[gif] )
 	avif? ( media-libs/libavif[gdk-pixbuf] )
 	heif? ( media-libs/libheif[gdk-pixbuf] )
 	jxl? ( media-libs/libjxl[gdk-pixbuf] )

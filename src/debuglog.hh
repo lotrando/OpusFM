@@ -1,34 +1,22 @@
-// debuglog – a tiny trace written to ~/.config/opusfm/debug.log (OPUSFM_DEBUG=0 switches it off).
+// debuglog – the trace of OpusFM in ~/.config/opusfm/debug.log (OPUSFM_DEBUG=0 switches it off).
+//
+// dbg::start() (once, in main) keeps the log of the previous run as debug.1.log, writes a header (version, built-in
+// parts, GTK, kernel, session), and installs a crash handler: on SIGSEGV / SIGABRT / SIGBUS / SIGFPE / SIGILL the
+// place in the code (a backtrace) is written before OpusFM dies. A "running" mark tells the next start that the last
+// run did not end normally (dbg::previous_crashed(); the report dialog offers to send it). dbg::finish() at a normal
+// quit removes the mark. dlog() writes one line with the time of day.
 #pragma once
 
-#include <glib.h>
-#include <glib/gstdio.h>
+#include <string>
 
-#include <cstdarg>
-#include <cstdio>
-#include <cstdlib>
+namespace dbg {
 
-inline void dlog(const char *fmt, ...) {
-    static FILE *f = nullptr;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        const char *off = g_getenv("OPUSFM_DEBUG");
-        if (!(off && off[0] == '0')) {
-            gchar *dir = g_build_filename(g_get_user_config_dir(), "opusfm", nullptr);
-            g_mkdir_with_parents(dir, 0700);
-            gchar *path = g_build_filename(dir, "debug.log", nullptr);
-            f = std::fopen(path, "w");
-            g_free(path);
-            g_free(dir);
-        }
-    }
-    if (!f) return;
-    std::fprintf(f, "%.3f ", g_get_monotonic_time() / 1e6);
-    va_list ap;
-    va_start(ap, fmt);
-    std::vfprintf(f, fmt, ap);
-    va_end(ap);
-    std::fputc('\n', f);
-    std::fflush(f);
-}
+void start(const std::string &version, const std::string &parts);
+void finish();
+bool previous_crashed();
+std::string log_path();                // ~/.config/opusfm/debug.log (this run)
+std::string previous_log_path();       // ~/.config/opusfm/debug.1.log (the run before)
+
+}  // namespace dbg
+
+void dlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

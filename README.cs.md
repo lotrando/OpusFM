@@ -732,7 +732,15 @@ se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 - **WebP obrázky se neotevřou:** chybí loader pro gdk-pixbuf (`gui-libs/gdk-pixbuf-loader-webp`) a po jeho instalaci restart programu.
 - **Video se otevírá v externím mpv:** OpusFM je bez USE `mpv` nebo chybí `media-video/mpv[libmpv]`.
 - **Zvýrazňování syntaxe chybí:** chybí USE `sourceview` nebo `gui-libs/gtksourceview:5`.
-- **Něco nefunguje a nevíš proč:** `~/.config/opusfm/debug.log` zaznamenává, co program dělá.
+- **Něco nefunguje, nebo OpusFM spadl:** **Report a problem** (funkce `report`, tlačítko v Settings → About; po
+  pádu ho OpusFM nabídne sám při dalším spuštění). Napiš nebo nadiktuj, co jsi dělal; s hlášením odejde verze,
+  konec záznamu a obrázek okna OpusFM (jen okna) vývojáři na opusfm.works, kde dostane číslo (#42), které pak
+  popis verze uvede, až bude chyba opravená. Dialog ukáže všechno, co odejde; bez tlačítka Send se nic neodešle.
+  Bez připojení hlášení počká a odejde při dalším spuštění. Formát: [docs/report-api.md](docs/report-api.md).
+- **Záznam:** `~/.config/opusfm/debug.log` (předchozí spuštění: `debug.1.log`) zaznamenává, co program dělá,
+  se skutečným časem, varováními GTK a po pádu i s místem v kódu, kde se to stalo.
+- **GIF obrázky se neukazují:** gdk-pixbuf bez načítání GIF (`x11-libs/gdk-pixbuf[gif]`; USE flag `gif`
+  OpusFM ho vyžaduje).
 
 ## Autoři
 

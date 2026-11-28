@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.189',
+  version : '0.8.190',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 
@@ -79,8 +79,9 @@ if webkit.found() and soup_w.found()
 endif
 
 executable('opusfm',
-  ['src/main.cc', 'src/filepanel.cc', 'src/buttonbar.cc', 'src/fileops.cc', 'src/avfs.cc', 'src/lister.cc', 'src/shellcmd.cc', 'src/state.cc', 'src/buttoncfg.cc', 'src/buttoned.cc', 'src/filetypes.cc', 'src/ftedit.cc', 'src/textedit.cc', 'src/imageview.cc', 'src/mpvview.cc', 'src/termwin.cc', 'src/preview.cc', 'src/batchrename.cc','src/perms.cc','src/ytview.cc','src/dirsize.cc','src/findfiles.cc','src/connections.cc','src/mdview.cc','src/tray.cc','src/version.cc','src/mpris.cc','src/checksum.cc','src/toxpane.cc','src/dircompare.cc','src/diffview.cc','src/thumbs.cc','src/appspane.cc','src/syntaxtheme.cc','src/torrentpane.cc','src/githubpane.cc','src/gitops.cc','src/webview.cc','src/undo.cc','src/claudepane.cc'] + tox_src,
+  ['src/main.cc', 'src/filepanel.cc', 'src/buttonbar.cc', 'src/fileops.cc', 'src/avfs.cc', 'src/lister.cc', 'src/shellcmd.cc', 'src/state.cc', 'src/buttoncfg.cc', 'src/buttoned.cc', 'src/filetypes.cc', 'src/ftedit.cc', 'src/textedit.cc', 'src/imageview.cc', 'src/mpvview.cc', 'src/termwin.cc', 'src/preview.cc', 'src/batchrename.cc','src/perms.cc','src/ytview.cc','src/dirsize.cc','src/findfiles.cc','src/connections.cc','src/mdview.cc','src/tray.cc','src/version.cc','src/mpris.cc','src/checksum.cc','src/toxpane.cc','src/dircompare.cc','src/diffview.cc','src/thumbs.cc','src/appspane.cc','src/syntaxtheme.cc','src/torrentpane.cc','src/githubpane.cc','src/gitops.cc','src/webview.cc','src/undo.cc','src/claudepane.cc','src/debuglog.cc','src/report.cc','src/voice.cc'] + tox_src,
   dependencies : [gtk4, threads, sourceview, libmpv, libsecret, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w],
+  link_args : ['-rdynamic'],          # the names of the functions in the backtrace of a crash (debug.log)
   install : true)
 
 # Launcher + icon. The desktop file is named after the GApplication id

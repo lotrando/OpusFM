@@ -1005,7 +1005,8 @@ void FilePanel::toggle_cursor_selection(bool next, bool measure) {
 bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return false;
     gint64 now = g_get_monotonic_time();
-    if (now - typed_at_ > 1000000) typed_.clear();             // a pause: a new name
+    if (now - typed_at_ > 2000000) typed_.clear();             // a pause of 2 s: a new name (1 s was too short for
+                                                                // slower typing: each letter started a new name)
     if (keyval == GDK_KEY_Insert || keyval == GDK_KEY_KP_Insert) {
         if (state & GDK_SHIFT_MASK) return false;
         toggle_cursor_selection(true, false);

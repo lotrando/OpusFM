@@ -9,6 +9,7 @@
 #include "torrentpane.hh"
 #include "githubpane.hh"
 #include "claudepane.hh"
+#include "report.hh"
 #include "gitops.hh"
 #include "appspane.hh"
 #include "syntaxtheme.hh"
@@ -2713,6 +2714,15 @@ GtkWidget *build_about_page() {
     line("Modern GTK dual-panel file manager inspired by Directory Opus.", nullptr);
     line("Author: Klika Miroslav", nullptr);
     line("Copyright (C) 2026 Klika Designs", nullptr);
+    {
+        GtkWidget *rep = gtk_button_new_with_label("Report a problem…");
+        gtk_widget_set_halign(rep, GTK_ALIGN_START);
+        gtk_widget_set_tooltip_text(rep, "Something does not work or OpusFM crashed: tell the developer (the log and a picture of the window go with it)");
+        g_signal_connect(rep, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) {
+            report::open(GTK_WINDOW(g_state.win), false);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(box), rep);
+    }
     box = settingsui::card("License");
     gtk_box_append(GTK_BOX(page), box);
     line("License: GNU General Public License, version 2 or (at your option) any later version (GPL-2.0-or-later).", nullptr);
@@ -3402,6 +3412,7 @@ const Cmd kCommands[] = {
     {"play",           "Play in the built-in mpv window",   nullptr},
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
     {"settings",       "Settings window",                   nullptr},
+    {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
     {"terminal",       "Terminal in the current folder",    nullptr},
     {"terminal_root",  "Terminal as root in the current folder (sudo)", nullptr},
     {"cmdline",        "Command line (run a command in the current folder)", nullptr},
@@ -3440,7 +3451,7 @@ int cmd_group(const std::string &id) {
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "as_root"},
-            {"settings", "documentation", "quit"},
+            {"settings", "documentation", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
             for (const char *id : ids[i]) g[id] = static_cast<int>(i);
@@ -4094,6 +4105,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                                      : "The web data could not be deleted.");
         });
     };
+    if (id == "report")    return [] { report::open(GTK_WINDOW(g_state.win), false); };
     if (id == "claude")    return [] {
         if (!claudepane::available()) {
             fileops::show_message(active_panel().window(), "Claude",
@@ -5500,6 +5512,9 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     gtk_window_present(GTK_WINDOW(win));
     start_tray();                                    // the icon in the panel's tray (Waybar …), if there is a tray
+    if (dbg::previous_crashed())                     // the last run did not end normally: offer a report
+        g_timeout_add_once(1500, [](gpointer) { report::open(GTK_WINDOW(g_state.win), true); }, nullptr);
+    g_timeout_add_seconds_once(20, [](gpointer) { report::send_pending(); }, nullptr);   // reports saved offline
     // Focus the list once the window is mapped; otherwise GTK picks the first
     // focusable widget (the path entry).
     g_idle_add([](gpointer) -> gboolean {
@@ -5617,7 +5632,41 @@ GLogWriterOutput quiet_log_writer(GLogLevelFlags level, const GLogField *fields,
         else if (g_strcmp0(fields[i].key, "MESSAGE") == 0) msg = static_cast<const char *>(fields[i].value);
     }
     if (g_strcmp0(domain, "Gdk") == 0 && msg && g_str_has_prefix(msg, "Cannot get portal ")) return G_LOG_WRITER_HANDLED;
+    if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING))   // into debug.log too (reports)
+        dlog("%s %s: %s", (level & G_LOG_LEVEL_ERROR) ? "ERROR" : (level & G_LOG_LEVEL_CRITICAL) ? "CRITICAL" : "WARNING",
+             domain ? domain : "?", msg ? msg : "");
     return g_log_writer_default(level, fields, n, data);
+}
+
+// The optional parts this OpusFM was built with (the header of the log, error reports).
+std::string built_parts() {
+    std::string p;
+    auto add = [&](const char *s) { p += (p.empty() ? "" : " ") + std::string(s); };
+#ifdef HAVE_CLAUDE
+    add("claude");
+#endif
+#ifdef HAVE_GITHUB
+    add("github");
+#endif
+#ifdef HAVE_GTKSOURCEVIEW
+    add("sourceview");
+#endif
+#ifdef HAVE_LIBMPV
+    add("mpv");
+#endif
+#ifdef HAVE_LIBSECRET
+    add("libsecret");
+#endif
+#ifdef HAVE_TORRENT
+    add("torrent");
+#endif
+#ifdef HAVE_TOX
+    add("tox");
+#endif
+#ifdef HAVE_WEBKIT
+    add("webkit");
+#endif
+    return p;
 }
 
 int main(int argc, char **argv) {
@@ -5640,10 +5689,13 @@ int main(int argc, char **argv) {
     g_state.start_given = {argc > 1, argc > 2};
     g_free(cwd);
 
+    dbg::start(OPUSFM_VERSION, built_parts());     // the log (the last run's kept), the crash handler
+    report::setup(OPUSFM_VERSION, built_parts());
     GtkApplication *app = gtk_application_new("org.example.OpusFM", G_APPLICATION_NON_UNIQUE);
     g_signal_connect(app, "activate", G_CALLBACK(on_app_activate), nullptr);
     // argc=1: paths are parsed above, GApplication must not treat them as files.
     int status = g_application_run(G_APPLICATION(app), 1, argv);
+    dbg::finish();                                 // a normal end: the next start does not ask about a crash
     g_object_unref(app);
     g_state.bar.reset();
     g_state.path_bar.reset();
