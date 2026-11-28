@@ -123,7 +123,7 @@ A folder given on the command line wins over the saved tabs of that lister.
 | Backspace, Alt+Up | one folder up, the cursor on the folder you came from |
 | the `..` row | one folder up (always the first row) |
 | typing | jumps to the first name that starts with what you type (letters typed within 2 s make one name) |
-| Insert, Space | marks the row under the cursor (Insert moves on); after that the arrows, PgUp / PgDn, Home / End only move the cursor and the marks stay |
+| Insert, Space | marks the row under the cursor (Insert moves on; Space and marking with the right button also measure the folders, several side by side); after that the arrows, PgUp / PgDn, Home / End only move the cursor and the marks stay |
 | Esc | clears the marks (also a left click or another folder ends marking with the keyboard) |
 | Ctrl+H | shows / hides hidden files |
 | Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |

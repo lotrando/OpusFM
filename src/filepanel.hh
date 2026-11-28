@@ -208,11 +208,17 @@ private:
     gint64 typed_at_ = 0;
     void stop_measure();
     bool measure_tick();
-    std::shared_ptr<dirsize::Measure> measure_;   // running folder size calculation (see dirsize.hh)
-    std::vector<GFileInfo *> measure_infos_;      // the rows being measured (references)
-    GtkWidget *list_row_ = nullptr;
+    // running folder size calculations (see dirsize.hh): Space on one folder after another measures them side by side
+    struct MeasureJob {
+        std::shared_ptr<dirsize::Measure> m;
+        std::vector<GFileInfo *> infos;           // the rows being measured (references)
+        std::string dir;                          // the folder that holds them (for the size cache)
+    };
+    std::vector<MeasureJob> measures_;
+    void measure_names(const std::set<std::string> &names);   // these folders, beside the ones still running
+    std::set<std::string> rsel_dirs_;             // folders marked by a drag with the right button (measured at its end)
     guint measure_timer_ = 0;
-    std::string measure_dir_;                     // directory being measured (for the size cache)
+    GtkWidget *list_row_ = nullptr;
     void apply_size_cache();
     int        col_min_[4]  = {0, 0, 0, 0};  // measured minimum widths (Name, Size, Modified, Mode)
     GtkWidget *status_      = nullptr;

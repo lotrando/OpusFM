@@ -109,7 +109,7 @@ Zadaný adresář přebije uložené záložky příslušného listeru.
 | šipka doleva | o složku výš |
 | šipka doprava | vstoupí do složky (nebo archivu) pod kurzorem |
 | Backspace, Alt+Up | o složku výš, označí tu, ze které jsi přišel |
-| Insert, mezerník | označí řádek pod kurzorem (Insert jde o řádek níž); potom šipky, PgUp / PgDn, Home / End jen posouvají kurzor a označení zůstává |
+| Insert, mezerník | označí řádek pod kurzorem (Insert jde o řádek níž; mezerník a označování pravým tlačítkem i změří velikost složek, několik najednou); potom šipky, PgUp / PgDn, Home / End jen posouvají kurzor a označení zůstává |
 | Esc | zruší označení (označování klávesnicí ukončí i klik levým tlačítkem nebo jiná složka) |
 | řádek `..` | o složku výš (je vždy první v seznamu) |
 | Ctrl+H | zobrazí / skryje skryté soubory |

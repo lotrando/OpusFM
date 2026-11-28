@@ -1495,24 +1495,25 @@ void FilePanel::set_column_widths(const std::vector<int> &w) {
 }
 
 void FilePanel::stop_measure() {
-    if (measure_) { measure_->stop = true; measure_.reset(); }
+    for (auto &j : measures_) {
+        j.m->stop = true;
+        for (GFileInfo *i : j.infos) g_object_unref(i);
+    }
+    measures_.clear();
     if (measure_timer_) { g_source_remove(measure_timer_); measure_timer_ = 0; }
-    for (GFileInfo *i : measure_infos_) g_object_unref(i);
-    measure_infos_.clear();
 }
 
 // Dirsize: the folders (the selected ones when there are two or more selected, else all of them) get their size in the
-// Size column, in place of <DIR>; the numbers grow while a big folder is walked.
+// Size column, in place of <DIR>; the numbers grow while a big folder is walked. `only` (Space on one folder) is
+// measured beside the ones still running (earlier Space presses go on); all / the selected ones start anew.
 void FilePanel::measure_dirs(const std::string &only) {
+    if (!only.empty()) {                                        // one folder (Space): beside the running ones
+        measure_names({only});
+        return;
+    }
     stop_measure();
-    char *p = cur_ ? g_file_get_path(cur_) : nullptr;
-    if (!p) return;
-    std::string dir = p;
-    g_free(p);
-
     std::set<std::string> want;
-    if (!only.empty()) want.insert(only);                       // one folder (Space)
-    std::vector<GFile *> sel = only.empty() ? selected_files() : std::vector<GFile *>{};
+    std::vector<GFile *> sel = selected_files();
     if (sel.size() >= 2)
         for (GFile *f : sel) {
             char *b = g_file_get_basename(f);
@@ -1520,45 +1521,74 @@ void FilePanel::measure_dirs(const std::string &only) {
             g_free(b);
         }
     for (GFile *f : sel) g_object_unref(f);
+    if (want.empty()) want.insert("");                          // "" = all the folders
+    measure_names(want);
+}
 
+// `names` ("" alone = all the folders) are measured in one job, beside the jobs still running; a folder being
+// measured already is not started again.
+void FilePanel::measure_names(const std::set<std::string> &names_in) {
+    char *p = cur_ ? g_file_get_path(cur_) : nullptr;
+    if (!p) return;
+    std::string dir = p;
+    g_free(p);
+    std::set<std::string> want;
+    bool all = names_in.size() == 1 && names_in.begin()->empty();
+    for (const auto &nm : names_in) {
+        if (nm.empty()) continue;
+        bool running = false;
+        for (const auto &j : measures_)
+            for (size_t k = 0; k < j.infos.size(); ++k)
+                if (j.dir == dir && j.m->names[k] == nm && !j.m->done[k].load()) running = true;
+        if (!running) want.insert(nm);
+    }
+    if (!all && want.empty()) return;
+
+    MeasureJob job;
+    job.dir = dir;
     std::vector<std::string> names;
     GListModel *m = G_LIST_MODEL(selection_);
     guint n = g_list_model_get_n_items(m);
     for (guint i = 0; i < n; ++i) {
-        auto *info = G_FILE_INFO(g_list_model_get_item(m, i));     // a reference: kept in measure_infos_
+        auto *info = G_FILE_INFO(g_list_model_get_item(m, i));     // a reference: kept in the job
         const char *name = g_file_info_get_name(info);
         if (!is_dotdot(info) && is_dir(info) && name && (want.empty() || want.count(name))) {
             names.push_back(name);
-            measure_infos_.push_back(info);
+            job.infos.push_back(info);
             set_dir_size_text(info, "...");
         } else {
             g_object_unref(info);
         }
     }
     if (names.empty()) return;
-    measure_dir_ = dir;
-    measure_ = dirsize::start(dir, names);
-    measure_timer_ = g_timeout_add(250, +[](gpointer s) -> gboolean {
-        return static_cast<FilePanel *>(s)->measure_tick() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
-    }, this);
+    job.m = dirsize::start(dir, names);
+    measures_.push_back(std::move(job));
+    if (!measure_timer_)
+        measure_timer_ = g_timeout_add(250, +[](gpointer s) -> gboolean {
+            return static_cast<FilePanel *>(s)->measure_tick() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+        }, this);
 }
 
 bool FilePanel::measure_tick() {
-    if (!measure_) { measure_timer_ = 0; return false; }
-    dirsize::Measure &m = *measure_;
-    for (size_t i = 0; i < measure_infos_.size(); ++i) {
-        char *s = fmt_size(m.bytes[i].load());
-        std::string text = s;
-        g_free(s);
-        if (!m.done[i].load()) text += " ...";
-        else if (const char *nm = g_file_info_get_name(measure_infos_[i]))
-            g_size_cache[measure_dir_ + "/" + nm] = {static_cast<guint64>(m.bytes[i].load()), info_mtime(measure_infos_[i])};
-        set_dir_size_text(measure_infos_[i], text);
+    for (auto &j : measures_) {
+        dirsize::Measure &m = *j.m;
+        for (size_t i = 0; i < j.infos.size(); ++i) {
+            char *s = fmt_size(m.bytes[i].load());
+            std::string text = s;
+            g_free(s);
+            if (!m.done[i].load()) text += " ...";              // still counting
+            else if (const char *nm = g_file_info_get_name(j.infos[i]))
+                g_size_cache[j.dir + "/" + nm] = {static_cast<guint64>(m.bytes[i].load()), info_mtime(j.infos[i])};
+            set_dir_size_text(j.infos[i], text);
+        }
     }
-    if (m.unfinished.load() > 0) return true;
-    measure_.reset();                        // everything is measured; the rows keep their sizes
-    for (GFileInfo *i : measure_infos_) g_object_unref(i);
-    measure_infos_.clear();
+    // the finished ones go (the rows keep their sizes)
+    for (auto it = measures_.begin(); it != measures_.end();) {
+        if (it->m->unfinished.load() > 0) { ++it; continue; }
+        for (GFileInfo *i : it->infos) g_object_unref(i);
+        it = measures_.erase(it);
+    }
+    if (!measures_.empty()) return true;
     measure_timer_ = 0;
     return false;
 }
@@ -2159,6 +2189,13 @@ void FilePanel::rsel_apply(int from, int to) {
     int a = std::clamp(std::min(from, to), 0, n - 1), b = std::clamp(std::max(from, to), 0, n - 1);
     if (rsel_select_) gtk_selection_model_select_range(selection_, a, b - a + 1, FALSE);
     else gtk_selection_model_unselect_range(selection_, a, b - a + 1);
+    if (rsel_select_)                                            // the folders marked: measured at the end of the drag
+        for (int i = a; i <= b; ++i)
+            if (GFileInfo *info = info_at(static_cast<guint>(i))) {
+                if (!is_dotdot(info) && is_dir(info))
+                    if (const char *nm = g_file_info_get_name(info)) rsel_dirs_.insert(nm);
+                g_object_unref(info);
+            }
     if (has_dotdot_ && a == 0) gtk_selection_model_unselect_item(selection_, 0);   // ".." is never selected
 }
 
@@ -2198,6 +2235,11 @@ void FilePanel::on_rsel_motion(GtkEventControllerMotion *, double x, double y, g
 void FilePanel::on_rsel_end(GtkGesture *, GdkEventSequence *, gpointer self) {
     auto *p = static_cast<FilePanel *>(self);
     p->rsel_active_ = false;
+    if (!p->rsel_dirs_.empty()) {                       // the folders it marked get their sizes (like Space)
+        std::set<std::string> dirs;
+        dirs.swap(p->rsel_dirs_);
+        p->measure_names(dirs);
+    }
     GtkBitset *sel = gtk_selection_model_get_selection(p->selection_);
     p->kb_marking_ = !gtk_bitset_is_empty(sel);          // marked with the right button: the arrows keep the marks too
     gtk_bitset_unref(sel);
