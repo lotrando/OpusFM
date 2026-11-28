@@ -11,3 +11,6 @@ compile_commands.json
 *~
 .vscode/
 .idea/
+
+# notes for Claude (only on this computer)
+CLAUDE.md

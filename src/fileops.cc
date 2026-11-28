@@ -1021,7 +1021,8 @@ void Job::launch() {
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp,
             ".job-title { font-weight: 700; font-size: 125%; }"
-            ".job-bar text { font-weight: 700; }"
+            ".job-pct { color: white; font-weight: 700;"
+            "  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 1px rgba(0, 0, 0, 0.9); }"
             ".job-bar trough, .job-bar progress { min-height: 26px; border-radius: 6px; }"
             ".job-small { opacity: 0.75; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
@@ -1053,13 +1054,26 @@ void Job::launch() {
     gtk_box_append(GTK_BOX(box), label);
 
     auto bar_row = [&](GtkWidget **bar_out, GtkWidget **pct_out) {
-        *bar_out = gtk_progress_bar_new();            // the percentage is the text in the middle of the bar
-        gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(*bar_out), TRUE);
+        *bar_out = gtk_progress_bar_new();
         gtk_widget_add_css_class(*bar_out, "job-bar");
         stripes::set(*bar_out, true);                 // the window lives only while the job runs
         gtk_widget_set_hexpand(*bar_out, TRUE);
+        // the percentage inside the bar, light (GTK would write the text above it): a label over the bar shows
+        // whatever is set as the bar's text
+        GtkWidget *ov = gtk_overlay_new();
+        gtk_overlay_set_child(GTK_OVERLAY(ov), *bar_out);
+        GtkWidget *pct = gtk_label_new("");
+        gtk_widget_add_css_class(pct, "job-pct");
+        gtk_widget_set_halign(pct, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(pct, GTK_ALIGN_CENTER);
+        gtk_widget_set_can_target(pct, FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), pct);
+        g_signal_connect(*bar_out, "notify::text", G_CALLBACK(+[](GObject *b, GParamSpec *, gpointer l) {
+            const char *t = gtk_progress_bar_get_text(GTK_PROGRESS_BAR(b));
+            gtk_label_set_text(GTK_LABEL(l), t ? t : "");
+        }), pct);
         *pct_out = nullptr;
-        return *bar_out;
+        return ov;
     };
     GtkWidget *file_row = nullptr;
     if (bytes_mode()) {                          // Opus style: the current file and the whole job
