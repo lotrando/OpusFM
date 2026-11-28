@@ -15,6 +15,8 @@ void pull(GtkWindow *parent, const std::string &dir, std::function<void()> done)
 void push(GtkWindow *parent, const std::string &dir, std::function<void()> done);
 void commit(GtkWindow *parent, const std::string &dir, const std::vector<std::string> &files, std::function<void()> done);
 void log(GtkWindow *parent, const std::string &dir);
+// `git status` of the whole repository in a window.
+void status(GtkWindow *parent, const std::string &dir);
 void diff(GtkWindow *parent, const std::string &dir, const std::vector<std::string> &files);
 
 // `git clone --progress url target` in the background. `progress(line)` gets the progress lines of git

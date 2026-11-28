@@ -193,6 +193,13 @@ void log(GtkWindow *parent, const std::string &dir) {
             });
 }
 
+void status(GtkWindow *parent, const std::string &dir) {
+    run_git(dir, {"-c", "color.status=false", "status", "--branch"}, [parent, dir](int st, const std::string &out) {
+        std::string name = dir.substr(dir.find_last_of('/') + 1);
+        show_text(parent, st == 0 ? "Git status: " + name : "Git status: failed", trim(out).empty() ? "Nothing to show." : out, false);
+    });
+}
+
 void diff(GtkWindow *parent, const std::string &dir, const std::vector<std::string> &files) {
     std::vector<std::string> args{"diff", "HEAD", "--"};
     args.insert(args.end(), files.begin(), files.end());

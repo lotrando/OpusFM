@@ -8,6 +8,7 @@
 #include "toxpane.hh"
 #include "torrentpane.hh"
 #include "githubpane.hh"
+#include "claudepane.hh"
 #include "gitops.hh"
 #include "appspane.hh"
 #include "syntaxtheme.hh"
@@ -158,7 +159,8 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
             if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
             g_object_unref(f);
         }
-        if (paths.empty() && (appspane::is_apps(dst.chat_pk()) || torrentpane::is_torrents(dst.chat_pk())))
+        if (paths.empty() && (appspane::is_apps(dst.chat_pk()) || torrentpane::is_torrents(dst.chat_pk()) ||
+                              claudepane::is_claude(dst.chat_pk())))
             // the file under the cursor will do too
             if (GFile *f = src.cursor_file()) {
                 if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
@@ -167,6 +169,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
         if (paths.empty()) fileops::show_message(src.window(), "Nothing selected", "Select the files first.");
         else if (appspane::is_apps(dst.chat_pk())) appspane::open_files(&dst, paths, src.window());   // "open with"
         else if (torrentpane::is_torrents(dst.chat_pk())) torrentpane::add_files(&dst, paths, src.window());
+        else if (claudepane::is_claude(dst.chat_pk())) claudepane::add_files(&dst, paths, src.window());
         else toxpane::send_files(&dst, paths, src.window());
         refocus();
         return;
@@ -965,6 +968,31 @@ GtkWidget *path_pos_row() {
     return row;
 }
 
+// Settings → General → Lists: where ◀ ▶ (back / forward in the history of the tab) stand by the path, per lister.
+const char *const kNavPosNames[] = {"left", "right", "around", "hidden"};   // buttons.conf values
+
+GtkWidget *nav_pos_row(int side) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new(side == 0 ? "History arrows, left lister" : "History arrows, right lister");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"Left of the path", "Right of the path", "Around the path", "Hidden", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), FilePanel::nav_pos_[side]);
+    gtk_widget_set_tooltip_text(dd, "Back / forward through the folders of the tab (Alt+Left / Alt+Right work also when hidden)");
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer d) {
+        int sd = GPOINTER_TO_INT(d);
+        int sel = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(o)));
+        (sd == 0 ? g_state.buttons.nav_left : g_state.buttons.nav_right) = kNavPosNames[sel < 0 || sel > 3 ? 0 : sel];
+        FilePanel::set_nav_pos(sd, sel);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), GINT_TO_POINTER(side));
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
 // Settings → Fonts: the colours of code (editor, viewer, preview): the schemes of GtkSourceView, One Dark of OpusFM,
 // and "terminal colours" made from a palette file (Import …). A change shows in the next opened editor / preview.
 void fill_syntax_dropdown(GtkWidget *dd) {
@@ -1558,6 +1586,67 @@ void torrent_save(GtkButton *, gpointer forget) {
     gtk_label_set_text(GTK_LABEL(g_tui.status), said.c_str());
 }
 
+// ---- Settings → Services → Claude ----
+struct ClaudeUi { GtkWidget *path = nullptr, *email = nullptr, *status = nullptr, *found = nullptr, *voice = nullptr,
+                  *usage = nullptr; };
+ClaudeUi g_clui;
+
+void claude_apply() {
+    claudepane::set_config(g_state.buttons.claude_path, g_state.buttons.claude_model, g_state.buttons.claude_perm);
+    claudepane::set_voice(g_state.buttons.claude_voice_model, g_state.buttons.claude_voice_lang);
+}
+
+// Who is logged in (claude auth status), shown in the settings.
+void claude_show_status() {
+    if (!g_clui.status) return;
+    std::string prog = claudepane::program();
+    if (g_clui.found)
+        gtk_label_set_text(GTK_LABEL(g_clui.found), prog.empty() ? "Program: not found (install Claude Code)"
+                                                                 : ("Program: " + prog).c_str());
+    gtk_label_set_text(GTK_LABEL(g_clui.status), "Asking Claude who is logged in…");
+    claudepane::auth_status([](const claudepane::Auth &a) {
+        if (!g_clui.status) return;                       // the settings were closed meanwhile
+        std::string t;
+        if (!a.err.empty()) t = "Cannot ask: " + a.err;
+        else if (!a.logged_in) t = "Not logged in.";
+        else {
+            t = "Logged in: " + (a.email.empty() ? std::string("(no e-mail)") : a.email);
+            if (!a.org.empty()) t += "  ·  " + a.org;
+            if (!a.method.empty()) t += "\n" + a.method;
+            if (!a.expires.empty()) t += "  ·  the login is valid until " + a.expires.substr(0, 10);
+        }
+        gtk_label_set_text(GTK_LABEL(g_clui.status), t.c_str());
+    });
+}
+
+void claude_save_fields() {
+    g_state.buttons.claude_path = gtk_editable_get_text(GTK_EDITABLE(g_clui.path));
+    g_state.buttons.claude_email = gtk_editable_get_text(GTK_EDITABLE(g_clui.email));
+    if (g_clui.voice) g_state.buttons.claude_voice_model = gtk_editable_get_text(GTK_EDITABLE(g_clui.voice));
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+    claude_apply();
+}
+
+// Log in / out: claude does it in a terminal (the browser opens for the login; the e-mail is filled in there).
+void claude_auth(GtkButton *b, gpointer logout) {
+    claude_save_fields();
+    std::string prog = claudepane::program();
+    if (prog.empty()) {
+        gtk_label_set_text(GTK_LABEL(g_clui.status), "The program claude was not found.");
+        return;
+    }
+    std::vector<std::string> argv = {prog, "auth", logout ? "logout" : "login"};
+    if (!logout && !g_state.buttons.claude_email.empty()) {
+        argv.push_back("--email");
+        argv.push_back(g_state.buttons.claude_email);
+    }
+    termwin::open(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b))), g_get_home_dir(), argv,
+                  logout ? "Claude: log out" : "Claude: log in", true);
+    gtk_label_set_text(GTK_LABEL(g_clui.status), logout ? "Logging out in the terminal… then press Check."
+                                                        : "Finish the login in the browser, then press Check.");
+}
+
 struct GithubUi { GtkWidget *user = nullptr, *token = nullptr, *status = nullptr; };
 GithubUi g_ghui;
 
@@ -1728,6 +1817,134 @@ GtkWidget *build_services_page() {
     gtk_label_set_wrap(GTK_LABEL(gn), TRUE);
     gtk_widget_add_css_class(gn, "gen-note");
     gen_add(gh, gn);
+
+    GenCard cl = gen_card(P[0], "Claude");
+    g_clui.email = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.email), "the e-mail of your Claude account");
+    gtk_editable_set_text(GTK_EDITABLE(g_clui.email), g_state.buttons.claude_email.c_str());
+    gen_add(cl, entry_row("E-mail", g_clui.email));
+    g_clui.path = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.path), "empty = found by itself");
+    gtk_editable_set_text(GTK_EDITABLE(g_clui.path), g_state.buttons.claude_path.c_str());
+    gen_add(cl, entry_row("Program", g_clui.path));
+    {
+        static const char *const models[] = {"Claude's default", "Opus", "Sonnet", "Haiku", "Fable", nullptr};
+        static const char *const model_ids[] = {"", "opus", "sonnet", "haiku", "fable"};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(models);
+        guint sel = 0;
+        for (guint i = 0; i < G_N_ELEMENTS(model_ids); ++i)
+            if (g_state.buttons.claude_model == model_ids[i]) sel = i;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), sel);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer ids) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.claude_model = i < 5 ? static_cast<const char *const *>(ids)[i] : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            claude_apply();
+        }), const_cast<char **>(model_ids));
+        gen_add(cl, entry_row("Model", dd));
+        static const char *const perms[] = {"Ask before every change", "Edit files without asking, ask for commands",
+                                            "Only plan, change nothing", nullptr};
+        static const char *const perm_ids[] = {"", "acceptEdits", "plan"};
+        GtkWidget *pd = gtk_drop_down_new_from_strings(perms);
+        sel = 0;
+        for (guint i = 0; i < G_N_ELEMENTS(perm_ids); ++i)
+            if (g_state.buttons.claude_perm == perm_ids[i]) sel = i;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(pd), sel);
+        g_signal_connect(pd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer ids) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.claude_perm = i < 3 ? static_cast<const char *const *>(ids)[i] : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            claude_apply();
+        }), const_cast<char **>(perm_ids));
+        gen_add(cl, entry_row("Permissions", pd));
+        // dictation (the microphone of the tab): whisper.cpp
+        g_clui.voice = gtk_entry_new();
+        std::string found = claudepane::voice_model();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.voice),
+                                       found.empty() ? "a ggml model of whisper.cpp (~/.local/share/whisper)"
+                                                     : ("empty = " + found).c_str());
+        gtk_editable_set_text(GTK_EDITABLE(g_clui.voice), g_state.buttons.claude_voice_model.c_str());
+        g_signal_connect(g_clui.voice, "activate", G_CALLBACK(+[](GtkEntry *, gpointer) { claude_save_fields(); }), nullptr);
+        gen_add(cl, entry_row("Dictation model", g_clui.voice));
+        static const char *const langs[] = {"The language of the system", "Czech", "English", "Recognise it", nullptr};
+        static const char *const lang_ids[] = {"", "cs", "en", "auto"};
+        GtkWidget *ld = gtk_drop_down_new_from_strings(langs);
+        sel = 0;
+        for (guint i = 0; i < G_N_ELEMENTS(lang_ids); ++i)
+            if (g_state.buttons.claude_voice_lang == lang_ids[i]) sel = i;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(ld), sel);
+        g_signal_connect(ld, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer ids) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.claude_voice_lang = i < 4 ? static_cast<const char *const *>(ids)[i] : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            claude_apply();
+        }), const_cast<char **>(lang_ids));
+        gen_add(cl, entry_row("Dictation language", ld));
+    }
+    GtkWidget *crow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(crow), gtk_label_new(""));
+    GtkWidget *cbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *clogin = gtk_button_new_with_label("Log in");
+    gtk_widget_add_css_class(clogin, "suggested-action");
+    g_signal_connect(clogin, "clicked", G_CALLBACK(claude_auth), nullptr);
+    GtkWidget *clogout = gtk_button_new_with_label("Log out");
+    g_signal_connect(clogout, "clicked", G_CALLBACK(claude_auth), GINT_TO_POINTER(1));
+    GtkWidget *ccheck = gtk_button_new_with_label("Check");
+    g_signal_connect(ccheck, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) {
+        claude_save_fields();
+        claude_show_status();
+    }), nullptr);
+    GtkWidget *cusage = gtk_button_new_with_label("Usage");
+    gtk_widget_set_tooltip_text(cusage, "How much of the limits of your subscription is used (asks Claude with one word to Haiku)");
+    g_signal_connect(cusage, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
+        if (!g_clui.usage) return;
+        gtk_label_set_text(GTK_LABEL(g_clui.usage), "Asking Claude…");
+        gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
+        g_object_ref(b);
+        claudepane::usage_check([b](const claudepane::Usage &u, const std::string &err) {
+            gtk_widget_set_sensitive(GTK_WIDGET(b), TRUE);
+            g_object_unref(b);
+            if (!g_clui.usage) return;
+            gtk_label_set_text(GTK_LABEL(g_clui.usage), err.empty() ? claudepane::usage_text(u, true).c_str() : err.c_str());
+        });
+    }), nullptr);
+    gtk_box_append(GTK_BOX(cbtns), clogin);
+    gtk_box_append(GTK_BOX(cbtns), clogout);
+    gtk_box_append(GTK_BOX(cbtns), ccheck);
+    gtk_box_append(GTK_BOX(cbtns), cusage);
+    gtk_box_append(GTK_BOX(crow), cbtns);
+    gen_add(cl, crow);
+    g_clui.status = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_clui.status), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(g_clui.status), TRUE);
+    g_object_add_weak_pointer(G_OBJECT(g_clui.status), reinterpret_cast<gpointer *>(&g_clui.status));
+    gen_add(cl, g_clui.status);
+    g_clui.usage = gtk_label_new(claudepane::usage_text(claudepane::last_usage(), true).c_str());
+    gtk_label_set_xalign(GTK_LABEL(g_clui.usage), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(g_clui.usage), TRUE);
+    g_object_add_weak_pointer(G_OBJECT(g_clui.usage), reinterpret_cast<gpointer *>(&g_clui.usage));
+    gen_add(cl, g_clui.usage);
+    g_clui.found = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_clui.found), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(g_clui.found), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(g_clui.found), TRUE);
+    gtk_widget_add_css_class(g_clui.found, "gen-note");
+    g_object_add_weak_pointer(G_OBJECT(g_clui.found), reinterpret_cast<gpointer *>(&g_clui.found));
+    gen_add(cl, g_clui.found);
+    GtkWidget *cn = gtk_label_new(claudepane::available()
+        ? "The Claude tab (the function \"claude\") runs Claude Code in the folder of the active lister, with your "
+          "Claude account: Log in opens the login page in the browser (the e-mail is filled in). The program is found "
+          "in PATH, ~/.local/bin, ~/.claude/local or in the Claude Code extension of VS Code. The microphone of the "
+          "tab (Ctrl+M) writes down what you say with whisper.cpp (whisper-cli) on this computer."
+        : "This OpusFM was built without Claude (USE flag \"claude\").");
+    gtk_label_set_xalign(GTK_LABEL(cn), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(cn), TRUE);
+    gtk_widget_add_css_class(cn, "gen-note");
+    gen_add(cl, cn);
+    claude_show_status();
     return sw;
 }
 
@@ -1784,6 +2001,8 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     gen_add(lists, up_mode_row());
     gen_add(lists, up_width_row());
     gen_add(lists, path_pos_row());
+    gen_add(lists, nav_pos_row(0));
+    gen_add(lists, nav_pos_row(1));
     gen_add(lists, status_pos_row());
     gen_add(lists, general_checks({
         check("Icons of folders", g_state.buttons.icons_dirs != "0", [](bool on) {
@@ -1814,6 +2033,12 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     gen_add(columns, check("Name without the extension where the Extension column is on", g_state.buttons.name_noext == "1", [](bool on) {
         g_state.buttons.name_noext = on ? "1" : "0";
         FilePanel::set_name_noext(on);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }));
+    gen_add(columns, check("Fit the columns to each folder that opens (like Fit Columns)", g_state.buttons.fit_auto != "0", [](bool on) {
+        g_state.buttons.fit_auto = on ? "1" : "0";
+        FilePanel::auto_fit_ = on;
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }));
@@ -2210,12 +2435,15 @@ GtkWidget *disk_row() {
 std::string mount_icon(GMount *m);   // below (the path column)
 
 // A row of the two lists: the name | icon + where it goes (like the rules of File types). device: a disk / medium.
+// `names` gives the names of both lists one width: that of the longest name (a very long one is cut at 48 characters,
+// the tooltip shows it whole).
 void disk_row_text(GtkWidget *row, GtkSizeGroup *names, const std::string &name, const std::string &where,
                    const std::string &icon) {
     GtkWidget *n = gtk_label_new(name.c_str());
     gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(n), 22);
+    gtk_label_set_max_width_chars(GTK_LABEL(n), 48);
+    gtk_widget_set_tooltip_text(n, name.c_str());
     gtk_size_group_add_widget(names, n);
     gtk_box_append(GTK_BOX(row), n);
     gtk_box_append(GTK_BOX(row), gtk_separator_new(GTK_ORIENTATION_VERTICAL));
@@ -2244,6 +2472,7 @@ void refresh_disks() {
 
     std::set<std::string> have;
     std::vector<int> used = used_path_slots();
+    GtkSizeGroup *names = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);   // one width of the names in both lists
     // the roots of what is mounted: their buttons get the icon of a disk
     std::map<std::string, std::string> mount_roots;      // path → its icon
     {
@@ -2257,7 +2486,6 @@ void refresh_disks() {
         g_list_free_full(ms, g_object_unref);
         g_object_unref(vm0);
     }
-    GtkSizeGroup *names = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
     for (size_t i = 0; i < used.size(); ++i) {
         ButtonSpec e = effective_spec(bcfg::kPathBank, used[i]);
         std::string target = e.left_title.empty() ? e.tooltip : e.left_title;
@@ -2912,6 +3140,7 @@ void apply_ui_css() {
     FilePanel::set_grid(1, c.grid_right == "1");
     FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
     FilePanel::set_icons(c.icons_dirs != "0", c.icons_files != "0");
+    FilePanel::auto_fit_ = c.fit_auto != "0";
 }
 
 void load_css() {
@@ -2953,6 +3182,11 @@ void load_css() {
 
     {   // our own symbolic icons (lister icons of the path buttons, Tox …), installed in datadir/opusfm/icons
         GtkIconTheme *th = gtk_icon_theme_get_for_display(gdk_display_get_default());
+#ifdef OPUSFM_SRCDIR
+        // run from builddir: the icons of the source tree first (when it is still there), so new icons show at once
+        if (g_file_test(OPUSFM_SRCDIR "/data/icons", G_FILE_TEST_IS_DIR))
+            gtk_icon_theme_add_search_path(th, OPUSFM_SRCDIR "/data/icons");
+#endif
 #ifdef OPUSFM_DOCDIR
         gtk_icon_theme_add_search_path(th, OPUSFM_DOCDIR "/icons");
 #endif
@@ -3116,11 +3350,13 @@ const Cmd kCommands[] = {
     {"tox",            "Tox chat: the contacts in a new tab (Copy into a chat tab sends files, calls)", nullptr},
     {"apps",           "Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor)", nullptr},
     {"torrents",       "Torrents of Transmission in a new tab (F5 of .torrent files into it adds them; Settings → Services)", nullptr},
+    {"claude",         "Claude: an assistant in a new tab, working in the folder of the active lister (F5 adds files; Settings → Services)", nullptr},
     {"github",         "Your GitHub repositories in a new tab (Enter clones one into the other lister; Settings → Services)", nullptr},
     {"git_pull",       "Git: pull (the repository of the active lister)", nullptr},
     {"git_push",       "Git: push (the repository of the active lister)", nullptr},
     {"git_commit",     "Git: commit the selected files (none selected = all changes), asks for the message", nullptr},
     {"git_log",        "Git: history of the repository in a window", nullptr},
+    {"git_status",     "Git: status of the whole repository in a window (the selection does not matter), the Git column read again", nullptr},
     {"git_diff",       "Git: changes of the selected files (or of the folder) against the last commit", nullptr},
     {"git_publish",    "Git: put the folder of the active lister on GitHub (init, first commit, new repository, push)", nullptr},
     {"up",             "Parent directory (active)",         nullptr},
@@ -3181,6 +3417,38 @@ const Cmd kCommands[] = {
     {"as_root",        "Open OpusFM as root (sudo)",      nullptr},
     {"quit",           "Quit",                              nullptr},
 };
+
+// The groups of the editor's list of internal commands, in this order; within a group alphabetical (build_buttons_page).
+const char *const kCmdGroups[] = {"Files", "Selection", "Navigation", "Tabs, listers and view", "Information and comparing",
+                                  "Viewers and player", "Git and GitHub", "Network and services", "Terminal and programs",
+                                  "OpusFM", "Other"};
+constexpr int kCmdOther = 10;                            // a command missing below lands here (it still shows)
+
+int cmd_group(const std::string &id) {
+    static const std::map<std::string, int> groups = [] {
+        std::map<std::string, int> g;
+        const std::vector<std::vector<const char *>> ids = {
+            {"copy", "copy_back", "copy_as", "move", "move_as", "move_back", "delete", "trash", "empty_trash", "mkdir",
+             "new_file", "new_file_edit", "rename", "batch_rename", "symlink", "perms", "undo"},
+            {"select_all", "select_none", "select_invert", "select_all_other", "select_none_other", "select_invert_other"},
+            {"up", "up_other", "goto", "goto_other", "enter_path", "mirror", "mirror_back", "swap", "reload",
+             "reload_other", "hidden", "hidden_other"},
+            {"tab_new", "tab_close", "tab_next", "tab_prev", "switch_lister", "lister_copy", "lister_copy_back",
+             "columns_fit", "columns_reset", "view_grid", "preview", "bank_next", "bank_prev"},
+            {"version", "comment", "checksum", "compare", "diff", "dirsize", "find"},
+            {"view", "edit", "markdown", "html", "image", "play", "play_url", "youtube"},
+            {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
+            {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
+            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "as_root"},
+            {"settings", "documentation", "quit"},
+        };
+        for (size_t i = 0; i < ids.size(); ++i)
+            for (const char *id : ids[i]) g[id] = static_cast<int>(i);
+        return g;
+    }();
+    auto it = groups.find(id);
+    return it == groups.end() ? kCmdOther : it->second;
+}
 
 const Cmd *find_cmd(const std::string &id) {
     for (const auto &c : kCommands)
@@ -3780,7 +4048,8 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         active_panel().open_chat(githubpane::kPrefix);
     };
     if (id == "git_publish") return [] { git_publish(); };
-    if (id == "git_pull" || id == "git_push" || id == "git_commit" || id == "git_log" || id == "git_diff") {
+    if (id == "git_pull" || id == "git_push" || id == "git_commit" || id == "git_log" || id == "git_diff" ||
+        id == "git_status") {
         std::string what = id;
         return [what] {
             std::string dir;
@@ -3795,6 +4064,10 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
             else if (what == "git_push") gitops::push(w, dir, again);
             else if (what == "git_commit") gitops::commit(w, dir, files, again);
             else if (what == "git_log") gitops::log(w, dir);
+            else if (what == "git_status") {
+                again();                                 // the letters of the Git column up to date as well
+                gitops::status(w, dir);
+            }
             else gitops::diff(w, dir, files.empty() ? std::vector<std::string>{"."} : files);
         };
     }
@@ -3820,6 +4093,19 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                                   ok ? "Cookies, logins and the cache of the web pages were deleted."
                                      : "The web data could not be deleted.");
         });
+    };
+    if (id == "claude")    return [] {
+        if (!claudepane::available()) {
+            fileops::show_message(active_panel().window(), "Claude",
+                                  "This OpusFM was built without Claude (USE flag \"claude\", meson option -Dclaude=enabled).");
+            return;
+        }
+        FilePanel &p = active_panel();
+        std::string dir = g_get_home_dir();
+        if (!p.is_chat() && p.current_dir())
+            if (char *d = g_file_get_path(p.current_dir())) { dir = d; g_free(d); }
+        g_state.lister[g_state.active]->new_tab();
+        active_panel().open_chat(claudepane::pk_for(dir));
     };
     if (id == "torrents")  return [] {
         if (!torrentpane::available()) {
@@ -4616,10 +4902,18 @@ GtkWidget *build_buttons_page() {
     };
     h.effective = effective_spec;
     // "shell" and "script" have their own function types in the editor
+    // sorted by group, then alphabetically by title (the editor shows a heading over each group)
+    std::vector<std::pair<int, const Cmd *>> sorted;
     for (const auto &c : kCommands) {
         std::string id = c.id;
-        if (id != "shell" && id != "script") h.commands.push_back({c.id, c.title, c.arg_label ? c.arg_label : ""});
+        if (id != "shell" && id != "script") sorted.push_back({cmd_group(id), &c});
     }
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) {
+        if (a.first != b.first) return a.first < b.first;
+        return g_utf8_collate(a.second->title, b.second->title) < 0;
+    });
+    for (const auto &[g, c] : sorted)
+        h.commands.push_back({c->id, c->title, c->arg_label ? c->arg_label : "", kCmdGroups[g]});
     h.config = &g_state.buttons;
     h.make_owned = make_owned;
     h.apply = [](std::string *err) {
@@ -4889,11 +5183,17 @@ void on_app_activate(GtkApplication *app, gpointer) {
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
         FilePanel::status_at_bottom_ = early.status_pos != "top";
+        FilePanel::auto_fit_ = early.fit_auto != "0";
+        claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm);
+        claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
+        FilePanel::nav_pos_[0] = FilePanel::nav_pos_from(early.nav_left);
+        FilePanel::nav_pos_[1] = FilePanel::nav_pos_from(early.nav_right);
         FilePanel::set_up_width(early.up_width.empty() ? 36 : std::atoi(early.up_width.c_str()));
     }
     // Special tabs in place of a folder (before the panels: a saved one opens at once): applications, Tox chat.
     FilePanel::chat_factory_ = [](FilePanel *p, const std::string &pk) -> GtkWidget * {
         if (appspane::is_apps(pk)) return appspane::create(p, pk);
+        if (claudepane::is_claude(pk)) return claudepane::create(p, pk);
         if (githubpane::is_github(pk)) {
             github_account(false);
             return githubpane::create(p, pk);
@@ -5308,7 +5608,21 @@ int add_magnet_cli(const char *link) {
     return ok ? 0 : 1;
 }
 
+// Harmless start-up noise on the terminal is kept out: GTK's "Cannot get portal …" (no xdg-desktop-portal, or one
+// without that interface) and Mesa's "radv is not a conformant Vulkan implementation". Everything else is printed.
+GLogWriterOutput quiet_log_writer(GLogLevelFlags level, const GLogField *fields, gsize n, gpointer data) {
+    const char *domain = nullptr, *msg = nullptr;
+    for (gsize i = 0; i < n; ++i) {
+        if (g_strcmp0(fields[i].key, "GLIB_DOMAIN") == 0) domain = static_cast<const char *>(fields[i].value);
+        else if (g_strcmp0(fields[i].key, "MESSAGE") == 0) msg = static_cast<const char *>(fields[i].value);
+    }
+    if (g_strcmp0(domain, "Gdk") == 0 && msg && g_str_has_prefix(msg, "Cannot get portal ")) return G_LOG_WRITER_HANDLED;
+    return g_log_writer_default(level, fields, n, data);
+}
+
 int main(int argc, char **argv) {
+    g_log_set_writer_func(quiet_log_writer, nullptr, nullptr);
+    g_setenv("MESA_VK_IGNORE_CONFORMANCE_WARNING", "1", FALSE);   // Mesa's warning (a value set by the user wins)
     if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
     if (argc > 1 && std::string(argv[1]) == "--version") {
         std::printf("OpusFM %s\n", OPUSFM_VERSION);

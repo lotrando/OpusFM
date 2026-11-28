@@ -34,7 +34,7 @@ public:
     void reveal(GFile *file);         // show the directory of `file` and put the cursor / selection on it
     GFile *current_dir() const { return cur_; }  // not owned
     bool in_archive() const { return in_archive_; }   // browsing inside an AVFS archive
-    GtkWindow *window() const { return GTK_WINDOW(gtk_widget_get_root(root_)); }
+    GtkWindow *window() const { return root_ ? GTK_WINDOW(gtk_widget_get_root(root_)) : nullptr; }
 
     // Selected entries (without ".."). Each returned GFile is a new reference
     // the caller must unref.
@@ -54,6 +54,13 @@ public:
     static inline bool path_at_bottom_ = true;     // address line below the list (set before the panels are created)
     static inline bool status_at_bottom_ = true;   // status line just above the address line / below the list
     void relayout();                               // order of path entry, status line and list in the panel
+    // ◀ ▶ by the path, separately for the left (0) and the right (1) lister: 0 = left of the path, 1 = right of it,
+    // 2 = ◀ left and ▶ right of it, 3 = hidden (Alt+Left / Alt+Right still work).
+    static inline int nav_pos_[2] = {0, 0};
+    static inline bool auto_fit_ = true;           // each folder that opens fits its columns (like Fit Columns)
+    static void set_nav_pos(int side, int pos);
+    static int nav_pos_from(const std::string &s);   // "left" / "right" / "around" / "hidden" -> 0..3
+    void place_nav();                              // puts ◀ ▶ where nav_pos_ of this lister says
     static void set_icons(bool dirs, bool files);
     // The columns after Name, separately for the left (0) and the right (1) lister (Settings → General → Columns).
     // Order = order in the list: Size, Modified, Mode, Owner, Group, Comment, Extension, Type, Git.

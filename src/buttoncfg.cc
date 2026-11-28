@@ -801,6 +801,9 @@ void parse(GKeyFile *kf, Config &out) {
     out.yt_layout = get(kf, "ui", "yt_layout");
     out.text_wrap = get(kf, "ui", "text_wrap");
     out.path_pos = get(kf, "ui", "path_pos");
+    out.nav_left = get(kf, "ui", "nav_left");
+    out.fit_auto = get(kf, "ui", "fit_auto");
+    out.nav_right = get(kf, "ui", "nav_right");
     out.status_pos = get(kf, "ui", "status_pos");
     out.tab_height = get(kf, "ui", "tab_height");
     out.tab_gap = get(kf, "ui", "tab_gap");
@@ -843,6 +846,12 @@ void parse(GKeyFile *kf, Config &out) {
     out.github_user = get(kf, "github", "user");
     out.github_token = get(kf, "github", "token");
     out.github_https = get(kf, "github", "https");
+    out.claude_path = get(kf, "claude", "path");
+    out.claude_email = get(kf, "claude", "email");
+    out.claude_model = get(kf, "claude", "model");
+    out.claude_perm = get(kf, "claude", "permissions");
+    out.claude_voice_model = get(kf, "claude", "voice_model");
+    out.claude_voice_lang = get(kf, "claude", "voice_language");
     out.sysdir_bg = get(kf, "sysdirs", "bg");
 
     gsize n = 0;
@@ -899,6 +908,9 @@ bool save(const Config &in, std::string *error) {
     if (!in.yt_layout.empty())    g_key_file_set_string(kf, "ui", "yt_layout", in.yt_layout.c_str());
     if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
+    if (!in.fit_auto.empty())     g_key_file_set_string(kf, "ui", "fit_auto", in.fit_auto.c_str());
+    if (!in.nav_left.empty())     g_key_file_set_string(kf, "ui", "nav_left", in.nav_left.c_str());
+    if (!in.nav_right.empty())    g_key_file_set_string(kf, "ui", "nav_right", in.nav_right.c_str());
     if (!in.status_pos.empty())   g_key_file_set_string(kf, "ui", "status_pos", in.status_pos.c_str());
     if (!in.tab_height.empty())   g_key_file_set_string(kf, "ui", "tab_height", in.tab_height.c_str());
     if (!in.tab_gap.empty())      g_key_file_set_string(kf, "ui", "tab_gap", in.tab_gap.c_str());
@@ -941,6 +953,12 @@ bool save(const Config &in, std::string *error) {
     if (!in.github_user.empty()) g_key_file_set_string(kf, "github", "user", in.github_user.c_str());
     if (!in.github_token.empty()) g_key_file_set_string(kf, "github", "token", in.github_token.c_str());
     if (!in.github_https.empty()) g_key_file_set_string(kf, "github", "https", in.github_https.c_str());
+    if (!in.claude_path.empty())  g_key_file_set_string(kf, "claude", "path", in.claude_path.c_str());
+    if (!in.claude_email.empty()) g_key_file_set_string(kf, "claude", "email", in.claude_email.c_str());
+    if (!in.claude_model.empty()) g_key_file_set_string(kf, "claude", "model", in.claude_model.c_str());
+    if (!in.claude_perm.empty())  g_key_file_set_string(kf, "claude", "permissions", in.claude_perm.c_str());
+    if (!in.claude_voice_model.empty()) g_key_file_set_string(kf, "claude", "voice_model", in.claude_voice_model.c_str());
+    if (!in.claude_voice_lang.empty())  g_key_file_set_string(kf, "claude", "voice_language", in.claude_voice_lang.c_str());
     if (!in.sysdir_bg.empty()) g_key_file_set_string(kf, "sysdirs", "bg", in.sysdir_bg.c_str());
     for (const auto &[key, o] : in.slots) {
         if (!o.any() && !in.owned) continue;

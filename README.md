@@ -33,6 +33,7 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 11. [Applications (Apps tab)](#applications-apps-tab)
 12. [Torrents (Torrents tab)](#torrents-torrents-tab)
 13. [Git and GitHub](#git-and-github)
+14. [Claude (Claude tab)](#claude-claude-tab)
 14. [Tox chat](#tox-chat)
 15. [Batch rename](#batch-rename)
 16. [The button bar](#the-button-bar)
@@ -63,13 +64,14 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 | `libsecret` | passwords and tokens in the system keyring | libsecret |
 | `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
+| `claude` | Claude tab (an assistant working in the folder) | json-glib ≥ 1.6; the `claude` program (Claude Code) |
 | `webkit` | HTML pages live in the preview and the HTML viewer | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
 
 ### Gentoo
 
 An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags: `avfs`, `mpv`, `sourceview`, `libsecret`,
-`github`, `torrent` (on by default) and `tox` (off by default).
+`github`, `torrent` (on by default), `tox` and `claude` (off by default).
 
 For SFTP, FTP and SMB you need `gnome-base/gvfs` with `USE=fuse` (and `sftp` / `samba`).
 
@@ -124,7 +126,9 @@ A folder given on the command line wins over the saved tabs of that lister.
 | Insert, Space | selects the row under the cursor and moves on |
 | Ctrl+H | shows / hides hidden files |
 | Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |
+| ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
+| opening a folder | the columns fit its longest texts (like Fit Columns); off in Settings → General → Columns (`fit_auto=0`) |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
@@ -361,6 +365,7 @@ The **Git column** shows the state of the files and the **status line** the bran
 | `git_push` | `git push` (all commits not on the server yet) |
 | `git_commit` | asks for a message and commits the **selected files** (none selected = all changes, new and deleted files too) |
 | `git_log` | the history (graph, branches, authors) in a window |
+| `git_status` | the status of the repository (branch, changed, staged and untracked files of the whole repository, whatever is selected) in a window; the Git column is read again |
 | `git_diff` | changes of the selected files (or of the folder) against the last commit, in colour |
 | `git_publish` | puts the folder on GitHub: `git init`, everything added, first commit, a new repository with the folder's name (private / public asked), `origin`, push |
 
@@ -379,6 +384,36 @@ Settings → Developer settings → Personal access tokens) shows the private on
 (classic: scopes `repo`, `delete_repo`; fine-grained: *Administration: Read and write*). The token goes to the
 keyring. When GitHub refuses your SSH key, the clone is repeated over HTTPS with the token (not written to
 `.git/config`).
+
+## Claude (Claude tab)
+
+**`claude`** opens a tab with **Claude** (Claude Code) working in the folder of the active lister. You write,
+Claude answers as it writes (formatted Markdown); what it does (reads a file, runs a command) shows as small lines
+with the output to expand. Before it changes anything it asks in the tab: **Allow**, **Always … in this tab** or
+**Do not allow**. **Copy (F5)** of files in the other lister adds them to the next message. Enter sends,
+Shift+Enter starts a new line, Esc (or the pause button) stops it. Under the field is a bar: the clock lists the earlier conversations, then the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
+**effort**, how much Claude thinks: default / low / medium / high / extra high / max) and the permissions (ask before changes /
+edit files freely / only plan), on the right the microphone and Send. The head of
+the tab shows the limits of the subscription (`5 h 68 % · week 35 %`, the times of the resets in its tooltip;
+yellow from 85 %), updated with every answer. The clock lists the earlier conversations in the folder
+(their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the terminal and of VS Code
+too): one of them opens with its messages and the next message goes on with it; the bin deletes one (to the trash,
+after a second click).
+
+**Settings → Services → Claude**: the e-mail of the account (Log in opens the login page with it filled in), Log out,
+Check (who is logged in, until when), **Usage** (how much of the 5-hour and the weekly limit of the subscription is
+used and when they start again; it asks Haiku one word), the default model and the permissions (ask before every change / edit files
+without asking / only plan). The program `claude` is found in PATH, `~/.local/bin`, `~/.claude/local` or in the
+Claude Code extension of VS Code; another one can be set there. Your Claude account is used, as in a terminal.
+
+**Dictation**: the microphone next to Send (or Ctrl+M) records you; a second click writes it down into the input
+with **whisper.cpp** (`whisper-cli`, on this computer, also on the GPU with Vulkan), in the language of the system
+or the one set in the settings. It needs `app-accessibility/whisper-cpp` and a ggml model in `~/.local/share/whisper`
+(e.g. `ggml-large-v3-turbo-q5_0.bin` from huggingface.co/ggerganov/whisper.cpp); without them there is no microphone.
+A quiet recording is not written down, and the sentences Whisper makes up in silence ("Subtitles by …") are left out.
+
+A local model (Ollama with Open WebUI …) needs no code: a button with **Web page in a new tab** and its address
+(e.g. `http://localhost:8080`).
 
 ## Tox chat
 
@@ -424,7 +459,7 @@ function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, c
 
 | Function type | What it does | Example |
 |---|---|---|
-| **Internal command** | a built-in function | `copy`, `view`, `checksum`, `git_commit` |
+| **Internal command** | a built-in function; the list has a heading over each group (Files, Selection, Navigation, Git and GitHub …), alphabetical within a group | `copy`, `view`, `checksum`, `git_commit` |
 | **Custom command** | a shell command with placeholders | `xdg-open {F}` |
 | **Shell script (sh)** | runs an sh script with arguments | `~/bin/pack.sh {A}` |
 
@@ -495,7 +530,8 @@ executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask 
 Mounted disks, USB sticks and servers appear **at the top of the path column** and go away when unmounted.
 A media button is split: the name opens the medium, **⏏** unmounts it. **Settings → Disks and media** sets
 their colours, moves and removes path buttons, adds your folders and offers **system folders** to tick
-(`/boot`, `/etc`, `/var` …, shown in capitals with one colour of their own).
+(`/boot`, `/etc`, `/var` …, shown in capitals with one colour of their own). In its lists the names are as wide as the
+longest one (a tooltip shows a name that is cut).
 
 ## Running as root
 

@@ -50,6 +50,7 @@ USE flagy:
 | `sourceview` | zapnuto | zvýrazňování syntaxe ve vieweru a editoru | `gui-libs/gtksourceview:5` |
 | `github` | zapnuto | záložka GitHub (repozitáře, klonování) | `net-libs/libsoup:3.0`, `dev-libs/json-glib`, `dev-vcs/git` |
 | `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
+| `claude` | vypnuto | záložka Claude (asistent pracující ve složce) | `dev-libs/json-glib`; program `claude` (Claude Code) |
 | `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
 
 Pro SFTP, FTP a SMB je potřeba `gnome-base/gvfs` s `USE=fuse` (a `sftp`, resp. `samba`).
@@ -374,6 +375,7 @@ Funkce na tlačítka pracují s repozitářem složky v aktivním listeru:
 | `git_push` | `git push` |
 | `git_commit` | zeptá se na zprávu a commitne **vybrané soubory** (nic nevybráno = všechny změny včetně nových a smazaných souborů) |
 | `git_log` | historie (graf, větve, autoři) v okně |
+| `git_status` | stav repozitáře (větev, změněné, připravené a nesledované soubory celého repozitáře, ať je označené cokoli) v okně, sloupec Git se načte znovu |
 | `git_diff` | změny vybraných souborů (nebo celé složky) proti poslednímu commitu, barevně |
 | `git_publish` | složku dá na GitHub: `git init`, vše přidá, první commit, založí repozitář se jménem složky (zeptá se private / public), nastaví `origin` a pushne |
 
@@ -398,6 +400,34 @@ Přepínač **Mine / All of GitHub** v hlavičce záložky hledá v **celém Git
 `file manager language:c++ stars:>100`), Enter, a ukáže se 50 výsledků s nejvíc hvězdičkami (`vlastník/název`).
 Enter na výsledku ho naklonuje (cizí repozitáře přes HTTPS) do druhého listeru. Bez tokenu dovolí GitHub jen pár
 hledání za minutu, s tokenem víc.
+
+## Claude (záložka Claude)
+
+Funkce **`claude`** otevře v aktivním listeru záložku s **Claudem** (Claude Code), který pracuje ve složce, kde jsi
+byl. Píšeš mu a on odpovídá průběžně (formátovaný Markdown); co dělá (čte soubor, spouští příkaz), se ukazuje jako
+malé řádky s výstupem k rozkliknutí. Než cokoli změní, zeptá se v záložce: **Allow** (povolit), **Always … in this
+tab** (vždy v této záložce) nebo **Do not allow** (nepovolit). **Copy (F5)** souborů v druhém listeru je přidá
+k příští zprávě. Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví. Pod polem je lišta: hodiny ukážou dřívější konverzace, dál model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
+přemýšlí: výchozí / low / medium / high / extra high / max) a povolení (ptát se před změnami / upravovat soubory
+volně / jen plánovat), vpravo mikrofon a Odeslat. Hlavička záložky ukazuje limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
+žlutě), aktualizují se s každou odpovědí. Tlačítko s hodinami ukáže dřívější konverzace v této složce (s názvy,
+jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code): vybraná se otevře i se zprávami
+a další zpráva v ní pokračuje; koš ji smaže (do koše systému, po druhém kliknutí).
+
+**Settings → Services → Claude**: e-mail účtu (Log in otevře přihlašovací stránku s předvyplněným e-mailem), Log out,
+Check (kdo je přihlášený a do kdy), **Usage** (kolik je vyčerpáno z 5hodinového a týdenního limitu předplatného
+a kdy se obnoví; zeptá se Haiku jedním slovem), výchozí model a povolení (ptát se před každou změnou / upravovat soubory bez
+ptaní / jen plánovat). Program `claude` se najde sám v PATH, `~/.local/bin`, `~/.claude/local` nebo v rozšíření
+Claude Code pro VS Code; jiný se dá nastavit. Používá se tvůj Claude účet, stejně jako v terminálu.
+
+**Diktování**: mikrofon vedle tlačítka Odeslat (nebo Ctrl+M) tě nahrává; druhé kliknutí to přepíše do pole pomocí
+**whisper.cpp** (`whisper-cli`, přímo na tomto počítači, s Vulkanem i na grafice), v jazyce systému nebo v jazyce
+z nastavení. Potřebuje `app-accessibility/whisper-cpp` a ggml model v `~/.local/share/whisper` (např.
+`ggml-large-v3-turbo-q5_0.bin` z huggingface.co/ggerganov/whisper.cpp); bez nich se mikrofon neukáže. Tichá
+nahrávka se nepřepisuje a věty, které si Whisper v tichu vymýšlí („Titulky vytvořil …“), se vynechají.
+
+Lokální model (Ollama s Open WebUI …) žádný kód nepotřebuje: tlačítko s funkcí **Web page in a new tab** a jeho
+adresou (např. `http://localhost:8080`).
 
 ## Tox chat
 
@@ -469,7 +499,7 @@ se přepíná klikem do spodní lišty nebo funkcemi *Next / Previous bank*. Ved
 
 | Typ | Co dělá | Příklad |
 |---|---|---|
-| **Internal command** | vestavěná funkce OpusFM (tabulka níže) | `copy`, `view`, `checksum` |
+| **Internal command** | vestavěná funkce OpusFM (tabulka níže); v seznamu jsou rozdělené do skupin s nadpisem (Files, Selection, Navigation, Git and GitHub …), ve skupině podle abecedy | `copy`, `view`, `checksum` |
 | **Custom command** | příkaz pro shell s placeholdery | `xdg-open {F}` |
 | **Shell script (sh)** | spustí sh skript s parametry | `~/bin/pack.sh {A}` |
 
@@ -571,7 +601,8 @@ MIME typ (`video/*`). Nastavuje **barvu textu a pozadí celého řádku** a to, 
 Připojené disky, flashky a servery se samy objeví **na začátku sloupce cest** a po odpojení zmizí (médium odpojené přes ⏏ ale zůstane jako ztlumené tlačítko: levým klikem se připojí znovu, pravým se zapomene)
 Tlačítko média je rozdělené: název (dvě třetiny) otevře médium v aktivním listeru a třetina **⏏** ho odpojí.
 Tlačítka cest (HOME, `/`, `/tmp`…) jsou jedno tlačítko: **levý klik** otevře cestu v levém listeru, **pravý klik** v pravém. V **Settings → Disks and media** se nastaví jejich barvy, odebírají se cesty,
-přesouvají se a přidávají vlastní složky.
+přesouvají se a přidávají vlastní složky. V jeho seznamech jsou názvy zarovnané podle **nejdelšího názvu**
+(useknuté jméno ukáže celé bublina po najetí myší).
 
 ## Spuštění jako root
 
@@ -671,9 +702,9 @@ YouTube Viewer s přehrávačem nad seznamem nebo vedle něj, potvrzovací dialo
 (rychlost, zbývající čas), tlačítko **Close** ve vieweru, editoru a přehrávači, výchozí `buttons.conf` a typy souborů při prvním startu.
 Terminál je vždy externí (vestavěný VTE byl odstraněn).
 Dále **Dirsize** (`dirsize`: velikosti složek přímo ve sloupci Size, rostou během výpočtu; vybrané složky, jinak všechny; virtuální souborové systémy a jiné disky se přeskakují), **Copy as** / **Move as** (`copy_as`, `move_as`: kopie nebo přesun pod novým jménem
-do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky), pamatované
+do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; ve výchozím stavu se sloupce **přizpůsobí samy při každém otevření složky**, vypíná se v Settings → General → Columns nebo `fit_auto=0`), pamatované
 zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
-tlačítky; přepíná se v Settings → General (*Address line of the panels*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → General (*Status line of the panels*) nebo `status_pos=top`. Změřené velikosti složek
+tlačítky; přepíná se v Settings → General (*Address line of the panels*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → General (*Status line of the panels*) nebo `status_pos=top`. **Šipky ◀ ▶** u adresního řádku (zpět / vpřed po složkách záložky, také Alt+← / Alt+→) můžou stát vlevo od cesty, vpravo od ní, kolem ní (◀ vlevo, ▶ vpravo), nebo být skryté; nastavuje se to **pro každý lister zvlášť** v Settings → General (*History arrows, left / right lister*), případně `nav_left=` / `nav_right=` (`left`, `right`, `around`, `hidden`) v `[ui]`. Změřené velikosti složek
 se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 
 **Nápady, které přijdou na řadu:**

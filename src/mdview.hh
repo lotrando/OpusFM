@@ -16,4 +16,7 @@ bool is_markdown(const std::string &path);      // by the file name (.md, .markd
 // The formatted document as a widget (a scrolled text view), e.g. for the preview. nullptr: the file cannot be read.
 GtkWidget *widget(const std::string &path);
 
+// Markdown text (not a file) as a text view without its own scrolling and margins, e.g. a message in the Claude tab.
+GtkWidget *text_widget(const std::string &src);
+
 }  // namespace mdview

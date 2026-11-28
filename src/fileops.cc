@@ -613,6 +613,16 @@ struct Job {
 
 // ---------- worker: helpers -------------------------------------------------
 
+// A server (FTP …) that refuses to overwrite an existing file: many FTP servers do not allow it (ProFTPD
+// "AllowOverwrite off", answer 553, which gvfs reports as an invalid file name). The file is deleted first instead.
+static bool overwrite_refused(GFile *dst, const GError *err) {
+    return err && !g_file_is_native(dst) &&
+           (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME) ||
+            g_error_matches(err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED) ||
+            g_error_matches(err, G_IO_ERROR, G_IO_ERROR_EXISTS) ||
+            g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED));
+}
+
 void Job::set_current(GFile *f) {
     char *n = g_file_get_basename(f);
     file_done = 0;
@@ -802,8 +812,16 @@ bool Job::copy_item(GFile *src, GFile *dst) {
 
     file_total = size;
     ProgressCtx ctx{this, base};
-    if (!g_file_copy(src, dst, static_cast<GFileCopyFlags>(flags), cancel, progress_cb, &ctx, &err))
-        return handle_error(src, err);
+    bool ok = g_file_copy(src, dst, static_cast<GFileCopyFlags>(flags), cancel, progress_cb, &ctx, &err);
+    if (!ok && (flags & G_FILE_COPY_OVERWRITE) && overwrite_refused(dst, err)) {
+        // the overwrite was agreed to: delete the old one on the server, then copy again (as a new file)
+        g_clear_error(&err);
+        done = base;
+        ok = g_file_delete(dst, cancel, &err) &&
+             g_file_copy(src, dst, static_cast<GFileCopyFlags>(flags & ~G_FILE_COPY_OVERWRITE), cancel, progress_cb,
+                         &ctx, &err);
+    }
+    if (!ok) return handle_error(src, err);
     done = base + size;
     return true;
 }
@@ -905,6 +923,13 @@ void Job::process_one(GFile *src, GFile *dst) {
     ProgressCtx ctx{this, done};
     if (g_file_move(src, dst, static_cast<GFileCopyFlags>(flags), cancel, progress_cb, &ctx, &err))
         return;
+    if ((flags & G_FILE_COPY_OVERWRITE) && overwrite_refused(dst, err)) {   // see copy_item: delete, then move
+        g_clear_error(&err);
+        if (g_file_delete(dst, cancel, &err) &&
+            g_file_move(src, dst, static_cast<GFileCopyFlags>(flags & ~G_FILE_COPY_OVERWRITE), cancel, progress_cb,
+                        &ctx, &err))
+            return;
+    }
 
     // Directories across file systems can't be renamed: copy + delete instead.
     if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_WOULD_RECURSE) ||

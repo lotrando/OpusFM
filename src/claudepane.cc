@@ -1,0 +1,1938 @@
+#include "claudepane.hh"
+
+#include "filepanel.hh"
+#include "fileops.hh"
+#include "mdview.hh"
+
+#include <glib/gstdio.h>
+#include <unistd.h>
+
+#include <cmath>
+#include <csignal>
+#include <cstdint>
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <set>
+
+#ifdef HAVE_CLAUDE
+#include <json-glib/json-glib.h>
+#endif
+
+namespace claudepane {
+
+namespace {
+std::string g_program, g_model, g_perm;           // Settings → Services → Claude
+std::string g_voice_model, g_voice_lang;          // dictation
+
+std::string home_path(const std::string &p) {
+    if (p == "~") return g_get_home_dir();
+    if (p.rfind("~/", 0) == 0) return std::string(g_get_home_dir()) + p.substr(1);
+    return p;
+}
+
+bool runnable(const std::string &p) { return !p.empty() && g_file_test(p.c_str(), G_FILE_TEST_IS_EXECUTABLE); }
+
+// The Claude Code extension of VS Code (and its forks) brings the program along: the newest version is taken.
+std::string from_vscode() {
+    std::string best, best_dir;
+    for (const char *base : {".vscode/extensions", ".vscode-oss/extensions", ".cursor/extensions", ".windsurf/extensions"}) {
+        std::string dir = std::string(g_get_home_dir()) + "/" + base;
+        GDir *d = g_dir_open(dir.c_str(), 0, nullptr);
+        if (!d) continue;
+        while (const char *name = g_dir_read_name(d)) {
+            if (!g_str_has_prefix(name, "anthropic.claude-code-")) continue;
+            std::string bin = dir + "/" + name + "/resources/native-binary/claude";
+            if (runnable(bin) && (best_dir.empty() || strverscmp(name, best_dir.c_str()) > 0)) {
+                best = bin;
+                best_dir = name;
+            }
+        }
+        g_dir_close(d);
+    }
+    return best;
+}
+}  // namespace
+
+void set_config(const std::string &program, const std::string &model, const std::string &permissions) {
+    g_program = program;
+    g_model = model;
+    g_perm = permissions;
+}
+
+std::string program() {
+    if (runnable(home_path(g_program))) return home_path(g_program);
+    if (gchar *p = g_find_program_in_path("claude")) {
+        std::string r = p;
+        g_free(p);
+        return r;
+    }
+    for (const char *p : {"~/.local/bin/claude", "~/.claude/local/claude"})
+        if (runnable(home_path(p))) return home_path(p);
+    return from_vscode();
+}
+
+void set_voice(const std::string &model, const std::string &language) {
+    g_voice_model = model;
+    g_voice_lang = language;
+}
+
+std::string voice_model() {
+    if (!g_voice_model.empty()) return g_file_test(home_path(g_voice_model).c_str(), G_FILE_TEST_IS_REGULAR) ? home_path(g_voice_model) : "";
+    // the best one in ~/.local/share/whisper: large-v3-turbo first, otherwise the biggest file
+    std::string dir = std::string(g_get_user_data_dir()) + "/whisper", best;
+    goffset best_size = -1;
+    GDir *d = g_dir_open(dir.c_str(), 0, nullptr);
+    if (!d) return "";
+    while (const char *name = g_dir_read_name(d)) {
+        if (!g_str_has_prefix(name, "ggml-") || !g_str_has_suffix(name, ".bin")) continue;
+        std::string p = dir + "/" + name;
+        GStatBuf st;
+        if (g_stat(p.c_str(), &st) != 0) continue;
+        goffset size = st.st_size + (strstr(name, "turbo") ? (goffset(1) << 40) : 0);
+        if (size > best_size) { best_size = size; best = p; }
+    }
+    g_dir_close(d);
+    return best;
+}
+
+bool voice_available() {
+    gchar *w = g_find_program_in_path("whisper-cli");
+    gchar *r = g_find_program_in_path("pw-record");
+    if (!r) r = g_find_program_in_path("parecord");
+    bool ok = w && r;
+    g_free(w);
+    g_free(r);
+    return ok;
+}
+
+#ifdef HAVE_CLAUDE
+namespace {
+std::string when(gint64 t) {                      // the time of a reset: "23:30", or "Sun 12:00" when not today
+    if (t <= 0) return "?";
+    GDateTime *d = g_date_time_new_from_unix_local(t);
+    GDateTime *now = g_date_time_new_now_local();
+    bool today = g_date_time_get_day_of_year(d) == g_date_time_get_day_of_year(now) &&
+                 g_date_time_get_year(d) == g_date_time_get_year(now);
+    gchar *s = g_date_time_format(d, today ? "%H:%M" : "%a %d.%m. %H:%M");
+    std::string r = s ? s : "?";
+    g_free(s);
+    g_date_time_unref(d);
+    g_date_time_unref(now);
+    return r;
+}
+}  // namespace
+
+std::string usage_text(const Usage &u, bool long_form) {
+    if (!u.known) return long_form ? "Not known yet (it comes with the first answer, or press Usage)." : "";
+    char buf[256];
+    if (!long_form) {
+        g_snprintf(buf, sizeof buf, "5 h %.0f %%  ·  week %.0f %%", u.five_hour * 100, u.week * 100);
+        return buf;
+    }
+    std::string s;
+    g_snprintf(buf, sizeof buf, "5-hour window: %.0f %% used, starts again at %s", u.five_hour * 100,
+               when(u.five_hour_reset).c_str());
+    s = buf;
+    g_snprintf(buf, sizeof buf, "\nWeek: %.0f %% used, starts again on %s", u.week * 100, when(u.week_reset).c_str());
+    s += buf;
+    if (!u.status.empty() && u.status != "allowed") s += "\nState: " + u.status;
+    return s;
+}
+#endif
+
+bool is_claude(const std::string &pk) { return pk == kPrefix || pk.rfind(std::string(kPrefix) + ":", 0) == 0; }
+std::string pk_for(const std::string &dir) { return std::string(kPrefix) + ":" + dir; }
+
+#ifndef HAVE_CLAUDE
+
+bool available() { return false; }
+GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
+void add_files(FilePanel *, const std::vector<std::string> &, GtkWindow *parent) {
+    fileops::show_message(parent, "Claude", "This OpusFM was built without Claude (USE flag \"claude\").");
+}
+void auth_status(std::function<void(const Auth &)> done) {
+    Auth a;
+    a.err = "This OpusFM was built without Claude (USE flag \"claude\").";
+    if (done) done(a);
+}
+const Usage &last_usage() {
+    static Usage u;
+    return u;
+}
+std::string usage_text(const Usage &, bool) { return ""; }
+void usage_check(std::function<void(const Usage &, const std::string &)> done) {
+    if (done) done(Usage{}, "This OpusFM was built without Claude (USE flag \"claude\").");
+}
+
+#else
+
+bool available() { return true; }
+
+namespace {
+
+// Told to Claude at the start: where it runs and how the files come.
+constexpr const char *kSystemNote =
+    "You are running inside OpusFM, a dual-pane file manager for Linux, in a tab of one of its listers; the user "
+    "talks to you there, not in a terminal. Files the user adds from the file manager are named by their full paths "
+    "at the end of the message: read them when they matter. The panel is narrow: keep answers compact.";
+
+// ---- JSON helpers ---------------------------------------------------------------------------------------------
+
+const char *jstr(JsonObject *o, const char *k) {
+    if (!o || !json_object_has_member(o, k)) return nullptr;
+    JsonNode *n = json_object_get_member(o, k);
+    return JSON_NODE_HOLDS_VALUE(n) && json_node_get_value_type(n) == G_TYPE_STRING ? json_node_get_string(n) : nullptr;
+}
+JsonObject *jobj(JsonObject *o, const char *k) {
+    if (!o || !json_object_has_member(o, k)) return nullptr;
+    JsonNode *n = json_object_get_member(o, k);
+    return JSON_NODE_HOLDS_OBJECT(n) ? json_node_get_object(n) : nullptr;
+}
+JsonArray *jarr(JsonObject *o, const char *k) {
+    if (!o || !json_object_has_member(o, k)) return nullptr;
+    JsonNode *n = json_object_get_member(o, k);
+    return JSON_NODE_HOLDS_ARRAY(n) ? json_node_get_array(n) : nullptr;
+}
+bool jbool(JsonObject *o, const char *k) {
+    if (!o || !json_object_has_member(o, k)) return false;
+    JsonNode *n = json_object_get_member(o, k);
+    return JSON_NODE_HOLDS_VALUE(n) && json_node_get_value_type(n) == G_TYPE_BOOLEAN && json_node_get_boolean(n);
+}
+std::string to_json(JsonNode *n) {
+    gchar *s = json_to_string(n, FALSE);
+    std::string r = s ? s : "";
+    g_free(s);
+    return r;
+}
+
+// The text of a tool result: a string, or a list of {type: text, text}.
+std::string result_text(JsonNode *content) {
+    if (!content) return "";
+    if (JSON_NODE_HOLDS_VALUE(content) && json_node_get_value_type(content) == G_TYPE_STRING)
+        return json_node_get_string(content);
+    std::string out;
+    if (JSON_NODE_HOLDS_ARRAY(content)) {
+        JsonArray *a = json_node_get_array(content);
+        for (guint i = 0; i < json_array_get_length(a); ++i) {
+            JsonObject *b = json_array_get_object_element(a, i);
+            if (const char *t = jstr(b, "text")) out += t;
+            else if (const char *ty = jstr(b, "type")) out += std::string("[") + ty + "]";
+            out += "\n";
+        }
+    }
+    return out;
+}
+
+std::string shorten(std::string s, size_t n) {
+    for (char &c : s)
+        if (c == '\n' || c == '\t') c = ' ';
+    if (g_utf8_strlen(s.c_str(), -1) > static_cast<glong>(n)) {
+        gchar *cut = g_utf8_substring(s.c_str(), 0, static_cast<glong>(n));
+        s = std::string(cut) + "…";
+        g_free(cut);
+    }
+    return s;
+}
+
+// What a tool works on, in a few words: its command, file, pattern, address …
+std::string tool_summary(JsonObject *input) {
+    for (const char *k : {"command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description",
+                          "prompt", "skill"})
+        if (const char *s = jstr(input, k)) return shorten(s, 140);
+    return "";
+}
+
+// ---- the tab ----------------------------------------------------------------------------------------------------
+
+Usage g_usage;                                     // the last limits Claude told
+
+// rate_limit_event.rate_limit_info → g_usage
+void read_usage(JsonObject *info) {
+    if (!info) return;
+    if (const char *st = jstr(info, "status")) g_usage.status = st;
+    JsonObject *w = jobj(info, "unifiedWindows");
+    auto window = [&](const char *name, double *util, gint64 *reset) {
+        JsonObject *o = jobj(w, name);
+        if (!o) return;
+        if (json_object_has_member(o, "utilization")) *util = json_object_get_double_member(o, "utilization");
+        if (json_object_has_member(o, "resetsAt")) *reset = json_object_get_int_member(o, "resetsAt");
+        g_usage.known = true;
+    };
+    window("five_hour", &g_usage.five_hour, &g_usage.five_hour_reset);
+    window("seven_day", &g_usage.week, &g_usage.week_reset);
+}
+
+const char *const kPerms[] = {"Ask before changes", "Edit files freely", "Only plan", nullptr};
+const char *const kPermIds[] = {"", "acceptEdits", "plan"};
+
+// The versions of the models: the ones known now, corrected by Claude Code itself ("model" when it starts).
+std::map<std::string, std::string> &model_versions() {
+    static std::map<std::string, std::string> m = {{"opus", "5.5"}, {"sonnet", "5.5"}, {"haiku", "5.5"}, {"fable", "5.2"}};
+    return m;
+}
+std::string g_default_family;                      // what "Default model" turned out to be (opus …)
+
+// "claude-opus-5-5" / "claude-sonnet-4-5-20250929" → family "opus", version "5.5"
+bool parse_model(const std::string &id, std::string *family, std::string *version) {
+    gchar **parts = g_strsplit(id.c_str(), "-", -1);
+    int i = 0;
+    if (parts[i] && !strcmp(parts[i], "claude")) ++i;
+    if (!parts[i]) { g_strfreev(parts); return false; }
+    *family = parts[i++];
+    version->clear();
+    for (; parts[i]; ++i) {
+        size_t n = strlen(parts[i]);
+        bool digits = n > 0 && n <= 2 && strspn(parts[i], "0123456789") == n;
+        if (!digits) break;
+        *version += (version->empty() ? "" : ".") + std::string(parts[i]);
+    }
+    g_strfreev(parts);
+    return !version->empty();
+}
+
+const char *const kModelIds[] = {"", "opus", "sonnet", "haiku", "fable"};
+const char *const kModelDesc[] = {"Best for everyday complex tasks", "For complex work and everyday tasks",
+                                  "The most efficient, for simple tasks", "The fastest, for quick answers",
+                                  "For your toughest challenges"};
+const char *const kEfforts[] = {"Default", "Low", "Medium", "High", "Extra high", "Max", nullptr};
+const char *const kEffortIds[] = {"", "low", "medium", "high", "xhigh", "max"};
+
+std::string model_label(guint i);
+guint model_index(const std::string &id) {
+    for (guint i = 0; i < G_N_ELEMENTS(kModelIds); ++i)
+        if (id == kModelIds[i]) return i;
+    return 0;
+}
+
+std::string model_label(guint i) {
+    static const char *const fam[] = {"", "opus", "sonnet", "haiku", "fable"};
+    auto name = [](const std::string &f) {
+        std::string n = f;
+        if (!n.empty()) n[0] = static_cast<char>(g_ascii_toupper(n[0]));
+        auto it = model_versions().find(f);
+        return it != model_versions().end() ? n + " " + it->second : n;
+    };
+    if (i == 0) return g_default_family.empty() ? "Default model" : "Default (" + name(g_default_family) + ")";
+    return i < G_N_ELEMENTS(fam) ? name(fam[i]) : "?";
+}
+
+struct View;
+
+struct Ask {                                       // a permission card waiting for a click
+    View *v = nullptr;
+    std::string request_id, tool, input_json;
+    GtkWidget *card = nullptr, *buttons = nullptr;
+};
+
+struct View {
+    FilePanel *panel = nullptr;
+    std::string dir, model, perm;                  // perm: the permission mode of this tab
+    GtkWidget *root = nullptr, *title = nullptr, *list = nullptr, *scroll = nullptr, *input = nullptr;
+    GtkWidget *send = nullptr, *stop = nullptr, *busy = nullptr, *busy_label = nullptr, *chips = nullptr;
+    GtkWidget *welcome = nullptr;
+    std::vector<std::string> attach;               // files for the next message
+
+    GSubprocess *proc = nullptr;
+    GOutputStream *in = nullptr;
+    GDataInputStream *out = nullptr, *err = nullptr;
+    std::string err_tail;                          // the end of its stderr (shown when it ends badly)
+    std::string session;                           // the conversation (a restarted program goes on with --resume)
+    bool busy_now = false;
+    gint64 turn_start = 0;
+    guint stop_timer = 0;
+    int interrupt_no = 0;
+
+    GtkWidget *stream = nullptr;                   // the label the answer is written into now
+    std::string stream_text;
+    std::map<std::string, GtkWidget *> tools;      // tool_use_id → its expander
+    std::set<std::string> always;                  // tools allowed without asking (in this tab)
+    std::vector<Ask *> asks;
+
+    GtkWidget *usage = nullptr;                    // the limits in the head ("5 h 68 % · week 35 %")
+    GtkWidget *model_btn = nullptr;                // the chip "Opus 5.5 · High": opens the choice of the model
+    std::string effort;                            // --effort of this tab ("" = Claude's default)
+    GtkWidget *mic = nullptr;                      // dictation: recording → whisper-cli → the text into the input
+    GSubprocess *rec = nullptr;
+    std::string rec_file;
+    bool transcribing = false;
+
+    int pending = 0;                               // reads on the way (the View lives until they come back)
+    bool dead = false;
+};
+
+void release(View *v) {
+    if (v->dead && v->pending == 0) delete v;
+}
+
+// To the end at every frame until the height has stayed the same for a few frames (new rows get their height only
+// in a later layout; a formatted answer replaces the plain one). The tick goes with the widget.
+void scroll_down(View *v) {
+    GtkWidget *sw = v->scroll;
+    g_object_set_data(G_OBJECT(sw), "opusfm-calm", GINT_TO_POINTER(0));
+    if (g_object_get_data(G_OBJECT(sw), "opusfm-tick")) return;     // already running: it counts again
+    guint id = gtk_widget_add_tick_callback(sw, [](GtkWidget *w, GdkFrameClock *, gpointer) -> gboolean {
+        GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+        int upper = static_cast<int>(gtk_adjustment_get_upper(a));
+        int last = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "opusfm-last-upper"));
+        int calm = upper == last ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "opusfm-calm")) + 1 : 0;
+        g_object_set_data(G_OBJECT(w), "opusfm-last-upper", GINT_TO_POINTER(upper));
+        g_object_set_data(G_OBJECT(w), "opusfm-calm", GINT_TO_POINTER(calm));
+        double end = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+        if (gtk_adjustment_get_value(a) < end) gtk_adjustment_set_value(a, end);
+        if (calm < 6) return G_SOURCE_CONTINUE;
+        g_object_set_data(G_OBJECT(w), "opusfm-tick", nullptr);
+        return G_SOURCE_REMOVE;
+    }, nullptr, nullptr);
+    g_object_set_data(G_OBJECT(sw), "opusfm-tick", GUINT_TO_POINTER(id));
+}
+
+void add_row(View *v, GtkWidget *w) {
+    if (v->welcome) {
+        gtk_box_remove(GTK_BOX(v->list), v->welcome);
+        v->welcome = nullptr;
+    }
+    gtk_box_append(GTK_BOX(v->list), w);
+    scroll_down(v);
+}
+
+GtkWidget *note(const std::string &text, const char *css) {
+    GtkWidget *l = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+    gtk_widget_add_css_class(l, css);
+    return l;
+}
+
+void set_busy(View *v, bool on, const std::string &what = "Claude is working…") {
+    v->busy_now = on;
+    gtk_widget_set_visible(v->busy, on);
+    gtk_label_set_text(GTK_LABEL(v->busy_label), what.c_str());
+    gtk_widget_set_visible(v->stop, on);
+    if (on && !v->turn_start) v->turn_start = g_get_monotonic_time();
+    if (!on) v->turn_start = 0;
+}
+
+void update_title(View *v, const std::string &model = "") {
+    gchar *base = g_path_get_basename(v->dir.c_str());
+    std::string t = std::string("Claude  ·  ") + base + (model.empty() ? "" : "  ·  " + model);
+    g_free(base);
+    gtk_label_set_text(GTK_LABEL(v->title), t.c_str());
+}
+
+// ---- the program ------------------------------------------------------------------------------------------------
+
+void write_line(View *v, JsonNode *n) {
+    if (!v->in) return;
+    std::string s = to_json(n) + "\n";
+    GError *e = nullptr;
+    if (!g_output_stream_write_all(v->in, s.data(), s.size(), nullptr, nullptr, &e) ||
+        !g_output_stream_flush(v->in, nullptr, &e)) {
+        add_row(v, note(std::string("Cannot talk to Claude: ") + (e ? e->message : "?"), "claude-error"));
+        g_clear_error(&e);
+    }
+}
+
+void handle_line(View *v, const std::string &line);
+void update_chip(View *v);
+void stopped(View *v);
+
+void on_err_line(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    --v->pending;
+    gsize len = 0;
+    char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, &len, nullptr);
+    if (v->dead || !line || G_DATA_INPUT_STREAM(src) != v->err) {   // gone, ended, or of a program before
+        g_free(line);
+        release(v);
+        return;
+    }
+    v->err_tail += line;
+    v->err_tail += "\n";
+    if (v->err_tail.size() > 4000) v->err_tail.erase(0, v->err_tail.size() - 4000);
+    g_free(line);
+    ++v->pending;
+    g_data_input_stream_read_line_async(v->err, G_PRIORITY_DEFAULT, nullptr, on_err_line, v);
+}
+
+void on_out_line(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    --v->pending;
+    gsize len = 0;
+    char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, &len, nullptr);
+    if (v->dead || G_DATA_INPUT_STREAM(src) != v->out) {   // the tab is gone, or a program stopped before (restart)
+        g_free(line);
+        release(v);
+        return;
+    }
+    if (!line) {                                   // the program ended
+        stopped(v);
+        return;
+    }
+    if (len) handle_line(v, line);
+    g_free(line);
+    if (v->dead || G_DATA_INPUT_STREAM(src) != v->out) return;
+    ++v->pending;
+    g_data_input_stream_read_line_async(v->out, G_PRIORITY_DEFAULT, nullptr, on_out_line, v);
+}
+
+void kill_program(View *v) {
+    if (v->stop_timer) g_source_remove(v->stop_timer);
+    v->stop_timer = 0;
+    if (v->proc) {
+        g_subprocess_force_exit(v->proc);
+        g_object_unref(v->proc);
+    }
+    v->proc = nullptr;
+    v->in = nullptr;                               // owned by the subprocess
+    g_clear_object(&v->out);
+    g_clear_object(&v->err);
+}
+
+void stopped(View *v) {
+    bool was_busy = v->busy_now;
+    std::string tail = v->err_tail;
+    kill_program(v);
+    set_busy(v, false);
+    if (was_busy) {
+        while (!tail.empty() && (tail.back() == '\n' || tail.back() == ' ')) tail.pop_back();
+        add_row(v, note("Claude stopped." + (tail.empty() ? std::string() : "\n" + tail), "claude-error"));
+    }
+    v->err_tail.clear();
+}
+
+bool start(View *v) {
+    std::string prog = program();
+    if (prog.empty()) {
+        add_row(v, note("The program claude was not found. Install Claude Code (or its extension of VS Code), "
+                        "or set its path in Settings → Services → Claude.", "claude-error"));
+        return false;
+    }
+    std::vector<std::string> args = {prog, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                                     "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
+                                     "--append-system-prompt", kSystemNote};
+    std::string model = v->model.empty() ? g_model : v->model;
+    if (!model.empty() && model != "default") { args.push_back("--model"); args.push_back(model); }
+    if (!v->perm.empty()) { args.push_back("--permission-mode"); args.push_back(v->perm); }
+    if (!v->effort.empty()) { args.push_back("--effort"); args.push_back(v->effort); }
+    if (!v->session.empty()) { args.push_back("--resume"); args.push_back(v->session); }
+    std::vector<const char *> argv;
+    for (const auto &a : args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+
+    GSubprocessLauncher *l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
+        G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE));
+    g_subprocess_launcher_set_cwd(l, v->dir.c_str());
+    g_subprocess_launcher_unsetenv(l, "CLAUDECODE");       // OpusFM started from a Claude Code terminal
+    {   // its own folder first in PATH: Claude can run `claude …` itself (the program of VS Code is not in PATH)
+        gchar *pdir = g_path_get_dirname(prog.c_str());
+        const char *path = g_getenv("PATH");
+        std::string np = std::string(pdir) + (path && *path ? std::string(":") + path : std::string());
+        g_subprocess_launcher_setenv(l, "PATH", np.c_str(), TRUE);
+        g_free(pdir);
+    }
+    GError *e = nullptr;
+    v->proc = g_subprocess_launcher_spawnv(l, argv.data(), &e);
+    g_object_unref(l);
+    if (!v->proc) {
+        add_row(v, note(std::string("Cannot start Claude: ") + (e ? e->message : "?"), "claude-error"));
+        g_clear_error(&e);
+        return false;
+    }
+    v->in = g_subprocess_get_stdin_pipe(v->proc);
+    v->out = g_data_input_stream_new(g_subprocess_get_stdout_pipe(v->proc));
+    v->err = g_data_input_stream_new(g_subprocess_get_stderr_pipe(v->proc));
+    g_data_input_stream_set_newline_type(v->out, G_DATA_STREAM_NEWLINE_TYPE_LF);
+    v->pending += 2;
+    g_data_input_stream_read_line_async(v->out, G_PRIORITY_DEFAULT, nullptr, on_out_line, v);
+    g_data_input_stream_read_line_async(v->err, G_PRIORITY_DEFAULT, nullptr, on_err_line, v);
+    return true;
+}
+
+// ---- what Claude says -------------------------------------------------------------------------------------------
+
+void end_stream(View *v) {
+    v->stream = nullptr;
+    v->stream_text.clear();
+}
+
+void stream_delta(View *v, const char *text) {
+    if (!v->stream) {
+        v->stream = note("", "claude-text");
+        gtk_label_set_selectable(GTK_LABEL(v->stream), FALSE);   // while it is written (a selection would jump)
+        add_row(v, v->stream);
+    }
+    v->stream_text += text;
+    gtk_label_set_text(GTK_LABEL(v->stream), v->stream_text.c_str());
+    scroll_down(v);
+}
+
+// A finished text block: formatted (Markdown) in place of the plain label it was written into.
+void text_block(View *v, const char *text) {
+    GtkWidget *md = mdview::text_widget(text);
+    gtk_widget_add_css_class(md, "claude-text");
+    if (v->stream) {
+        gtk_box_insert_child_after(GTK_BOX(v->list), md, v->stream);
+        gtk_box_remove(GTK_BOX(v->list), v->stream);
+        scroll_down(v);
+    } else {
+        add_row(v, md);
+    }
+    end_stream(v);
+}
+
+void tool_use(View *v, JsonObject *b) {
+    const char *id = jstr(b, "id");
+    const char *name = jstr(b, "name");
+    std::string what = tool_summary(jobj(b, "input"));
+    gchar *head = g_markup_printf_escaped("<b>%s</b>  <span alpha='70%%'>%s</span>", name ? name : "?", what.c_str());
+    GtkWidget *x = gtk_expander_new(head);
+    g_free(head);
+    gtk_expander_set_use_markup(GTK_EXPANDER(x), TRUE);
+    if (GtkWidget *lbl = gtk_expander_get_label_widget(GTK_EXPANDER(x)); lbl && GTK_IS_LABEL(lbl)) {
+        gtk_label_set_ellipsize(GTK_LABEL(lbl), PANGO_ELLIPSIZE_END);
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    }
+    gtk_widget_add_css_class(x, "claude-tool");
+    gtk_expander_set_child(GTK_EXPANDER(x), note("…", "claude-tool-out"));
+    if (id) v->tools[id] = x;
+    add_row(v, x);
+}
+
+void tool_result(View *v, JsonObject *b) {
+    const char *id = jstr(b, "tool_use_id");
+    auto it = id ? v->tools.find(id) : v->tools.end();
+    if (it == v->tools.end()) return;
+    std::string text = result_text(json_object_has_member(b, "content") ? json_object_get_member(b, "content") : nullptr);
+    if (text.size() > 8000) text = text.substr(0, 8000) + "\n…";
+    while (!text.empty() && text.back() == '\n') text.pop_back();
+    GtkWidget *out = note(text.empty() ? "(nothing)" : text, "claude-tool-out");
+    gtk_expander_set_child(GTK_EXPANDER(it->second), out);
+    if (jbool(b, "is_error")) gtk_widget_add_css_class(it->second, "failed");
+    else gtk_widget_add_css_class(it->second, "done");
+}
+
+// ---- permissions ------------------------------------------------------------------------------------------------
+
+void answer(View *v, const std::string &request_id, bool allow, const std::string &input_json) {
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "type");
+    json_builder_add_string_value(b, "control_response");
+    json_builder_set_member_name(b, "response");
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "subtype");
+    json_builder_add_string_value(b, "success");
+    json_builder_set_member_name(b, "request_id");
+    json_builder_add_string_value(b, request_id.c_str());
+    json_builder_set_member_name(b, "response");
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "behavior");
+    json_builder_add_string_value(b, allow ? "allow" : "deny");
+    if (allow) {
+        json_builder_set_member_name(b, "updatedInput");
+        JsonNode *in = json_from_string(input_json.empty() ? "{}" : input_json.c_str(), nullptr);
+        json_builder_add_value(b, in ? in : json_node_init_object(json_node_alloc(), json_object_new()));
+    } else {
+        json_builder_set_member_name(b, "message");
+        json_builder_add_string_value(b, "The user did not allow this (in the OpusFM tab).");
+    }
+    json_builder_end_object(b);
+    json_builder_end_object(b);
+    json_builder_end_object(b);
+    JsonNode *root = json_builder_get_root(b);
+    write_line(v, root);
+    json_node_unref(root);
+    g_object_unref(b);
+}
+
+void ask_done(Ask *a, int how) {                   // 0 deny, 1 allow, 2 allow always (this tool, this tab)
+    View *v = a->v;
+    if (how == 2) v->always.insert(a->tool);
+    answer(v, a->request_id, how != 0, a->input_json);
+    GtkWidget *res = gtk_label_new(how == 0 ? "Not allowed" : how == 1 ? "Allowed" : ("Allowed: " + a->tool + " always in this tab").c_str());
+    gtk_widget_add_css_class(res, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(res), 0.0f);
+    gtk_box_insert_child_after(GTK_BOX(a->card), res, a->buttons);
+    gtk_box_remove(GTK_BOX(a->card), a->buttons);
+    gtk_widget_add_css_class(a->card, how ? "allowed" : "denied");
+    v->asks.erase(std::remove(v->asks.begin(), v->asks.end(), a), v->asks.end());
+    delete a;
+    set_busy(v, true);
+}
+
+void on_allow(GtkButton *, gpointer p) { ask_done(static_cast<Ask *>(p), 1); }
+void on_always(GtkButton *, gpointer p) { ask_done(static_cast<Ask *>(p), 2); }
+void on_deny(GtkButton *, gpointer p) { ask_done(static_cast<Ask *>(p), 0); }
+
+// What will happen, shown on the card: the command, the file and the beginning of its new text, the change …
+std::string ask_details(const std::string &tool, JsonObject *in) {
+    std::string d;
+    auto add = [&](const char *label, const char *key, size_t max) {
+        if (const char *s = jstr(in, key)) {
+            std::string t = s;
+            if (t.size() > max) t = t.substr(0, max) + "\n…";
+            d += (d.empty() ? "" : "\n") + std::string(label) + t;
+        }
+    };
+    if (tool == "Bash") {
+        add("", "command", 2000);
+        add("# ", "description", 300);
+    } else if (tool == "Write") {
+        add("", "file_path", 500);
+        add("\n", "content", 1200);
+    } else if (tool == "Edit" || tool == "MultiEdit") {
+        add("", "file_path", 500);
+        add("\n− ", "old_string", 800);
+        add("\n+ ", "new_string", 800);
+    } else {
+        std::string s = tool_summary(in);
+        if (!s.empty()) d = s;
+        else if (in) {
+            JsonNode *n = json_node_init_object(json_node_alloc(), in);
+            d = shorten(to_json(n), 600);
+            json_node_unref(n);
+        }
+    }
+    return d;
+}
+
+void can_use_tool(View *v, const char *request_id, JsonObject *req) {
+    const char *tool = jstr(req, "tool_name");
+    JsonObject *in = jobj(req, "input");
+    std::string input_json = "{}";
+    if (json_object_has_member(req, "input")) input_json = to_json(json_object_get_member(req, "input"));
+    if (tool && v->always.count(tool)) {
+        answer(v, request_id, true, input_json);
+        return;
+    }
+    end_stream(v);
+    auto *a = new Ask;
+    a->v = v;
+    a->request_id = request_id;
+    a->tool = tool ? tool : "?";
+    a->input_json = input_json;
+    a->card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(a->card, "claude-ask");
+    const char *desc = jstr(req, "description");
+    std::string head = "Claude wants to use " + a->tool + (desc && *desc ? std::string(": ") + desc : std::string());
+    GtkWidget *h = note(head, "claude-ask-head");
+    gtk_box_append(GTK_BOX(a->card), h);
+    std::string details = ask_details(a->tool, in);
+    if (!details.empty()) gtk_box_append(GTK_BOX(a->card), note(details, "claude-ask-body"));
+    a->buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *yes = gtk_button_new_with_label("Allow");
+    gtk_widget_add_css_class(yes, "suggested-action");
+    GtkWidget *always = gtk_button_new_with_label(("Always " + a->tool + " in this tab").c_str());
+    GtkWidget *no = gtk_button_new_with_label("Do not allow");
+    g_signal_connect(yes, "clicked", G_CALLBACK(on_allow), a);
+    g_signal_connect(always, "clicked", G_CALLBACK(on_always), a);
+    g_signal_connect(no, "clicked", G_CALLBACK(on_deny), a);
+    gtk_box_append(GTK_BOX(a->buttons), yes);
+    gtk_box_append(GTK_BOX(a->buttons), always);
+    gtk_box_append(GTK_BOX(a->buttons), no);
+    gtk_box_append(GTK_BOX(a->card), a->buttons);
+    v->asks.push_back(a);
+    add_row(v, a->card);
+    set_busy(v, true, "Claude waits for your answer above");
+    if (gtk_widget_get_root(yes)) gtk_widget_grab_focus(yes);
+}
+
+void control_request(View *v, JsonObject *o) {
+    const char *id = jstr(o, "request_id");
+    JsonObject *req = jobj(o, "request");
+    const char *sub = jstr(req, "subtype");
+    if (!id || !sub) return;
+    if (!strcmp(sub, "can_use_tool")) {
+        can_use_tool(v, id, req);
+        return;
+    }
+    // anything else (hooks, MCP …) is not offered by this tab: an error answer, so that nothing waits for it
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "type");
+    json_builder_add_string_value(b, "control_response");
+    json_builder_set_member_name(b, "response");
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "subtype");
+    json_builder_add_string_value(b, "error");
+    json_builder_set_member_name(b, "request_id");
+    json_builder_add_string_value(b, id);
+    json_builder_set_member_name(b, "error");
+    json_builder_add_string_value(b, "Not supported by the OpusFM tab.");
+    json_builder_end_object(b);
+    json_builder_end_object(b);
+    JsonNode *root = json_builder_get_root(b);
+    write_line(v, root);
+    json_node_unref(root);
+    g_object_unref(b);
+}
+
+void result(View *v, JsonObject *o) {
+    end_stream(v);
+    bool stopping = v->stop_timer != 0;            // the end of a turn you stopped: no error for it
+    if (v->stop_timer) g_source_remove(v->stop_timer);
+    v->stop_timer = 0;
+    double secs = v->turn_start ? (g_get_monotonic_time() - v->turn_start) / 1e6 : 0;
+    set_busy(v, false);
+    if (stopping) {
+        add_row(v, note("Stopped.", "claude-done"));
+        return;
+    }
+    const char *sub = jstr(o, "subtype");
+    if (jbool(o, "is_error") || (sub && strcmp(sub, "success"))) {
+        const char *r = jstr(o, "result");
+        std::string why = r && *r ? r : (sub ? sub : "error");
+        add_row(v, note("Claude: " + why, "claude-error"));
+        return;
+    }
+    char buf[64];
+    if (secs >= 60) g_snprintf(buf, sizeof buf, "✓  %d min %d s", static_cast<int>(secs) / 60, static_cast<int>(secs) % 60);
+    else g_snprintf(buf, sizeof buf, "✓  %.0f s", secs);
+    add_row(v, note(buf, "claude-done"));
+}
+
+void handle_line(View *v, const std::string &line) {
+    JsonParser *p = json_parser_new();
+    if (!json_parser_load_from_data(p, line.c_str(), static_cast<gssize>(line.size()), nullptr) ||
+        !JSON_NODE_HOLDS_OBJECT(json_parser_get_root(p))) {
+        g_object_unref(p);
+        return;
+    }
+    JsonObject *o = json_node_get_object(json_parser_get_root(p));
+    const char *type = jstr(o, "type");
+    const char *parent = jstr(o, "parent_tool_use_id");   // set = inside a sub-agent: not shown
+    if (!type) {
+    } else if (!strcmp(type, "system")) {
+        const char *sub = jstr(o, "subtype");
+        if (sub && !strcmp(sub, "init")) {
+            if (const char *s = jstr(o, "session_id")) v->session = s;
+            const char *m = jstr(o, "model");
+            update_title(v, m ? m : "");
+            std::string fam, ver;
+            if (m && parse_model(m, &fam, &ver)) {
+                model_versions()[fam] = ver;
+                if (v->model.empty()) g_default_family = fam;
+                update_chip(v);
+            }
+        }
+    } else if (!strcmp(type, "stream_event") && !parent) {
+        JsonObject *ev = jobj(o, "event");
+        const char *et = jstr(ev, "type");
+        if (et && !strcmp(et, "content_block_delta")) {
+            JsonObject *d = jobj(ev, "delta");
+            const char *dt = jstr(d, "type");
+            if (dt && !strcmp(dt, "text_delta"))
+                if (const char *t = jstr(d, "text")) stream_delta(v, t);
+        }
+    } else if (!strcmp(type, "assistant") && !parent) {
+        JsonArray *content = jarr(jobj(o, "message"), "content");
+        for (guint i = 0; content && i < json_array_get_length(content); ++i) {
+            JsonObject *b = json_array_get_object_element(content, i);
+            const char *bt = jstr(b, "type");
+            if (!bt) continue;
+            if (!strcmp(bt, "text")) {
+                if (const char *t = jstr(b, "text"); t && *t) text_block(v, t);
+            } else if (!strcmp(bt, "tool_use")) {
+                end_stream(v);
+                tool_use(v, b);
+            }
+        }
+    } else if (!strcmp(type, "user")) {
+        JsonArray *content = jarr(jobj(o, "message"), "content");
+        for (guint i = 0; content && i < json_array_get_length(content); ++i) {
+            JsonObject *b = json_array_get_object_element(content, i);
+            const char *bt = jstr(b, "type");
+            if (bt && !strcmp(bt, "tool_result")) tool_result(v, b);
+        }
+    } else if (!strcmp(type, "rate_limit_event")) {
+        read_usage(jobj(o, "rate_limit_info"));
+        if (v->usage && g_usage.known) {
+            gtk_label_set_text(GTK_LABEL(v->usage), usage_text(g_usage, false).c_str());
+            gtk_widget_set_tooltip_text(v->usage, usage_text(g_usage, true).c_str());
+            gtk_widget_remove_css_class(v->usage, "warn");
+            if (g_usage.five_hour >= 0.85 || g_usage.week >= 0.85) gtk_widget_add_css_class(v->usage, "warn");
+            gtk_widget_set_visible(v->usage, TRUE);
+        }
+    } else if (!strcmp(type, "control_request")) {
+        control_request(v, o);
+    } else if (!strcmp(type, "result")) {
+        result(v, o);
+    }
+    g_object_unref(p);
+}
+
+// ---- what you say -----------------------------------------------------------------------------------------------
+
+void show_chips(View *v) {
+    while (GtkWidget *c = gtk_widget_get_first_child(v->chips)) gtk_box_remove(GTK_BOX(v->chips), c);
+    for (size_t i = 0; i < v->attach.size(); ++i) {
+        gchar *base = g_path_get_basename(v->attach[i].c_str());
+        GtkWidget *chip = gtk_button_new_with_label((std::string(base) + "  ✕").c_str());
+        g_free(base);
+        gtk_widget_add_css_class(chip, "claude-chip");
+        gtk_widget_set_tooltip_text(chip, (v->attach[i] + "\nClick: leave it out").c_str());
+        g_object_set_data(G_OBJECT(chip), "index", GINT_TO_POINTER(static_cast<int>(i)));
+        g_signal_connect(chip, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            size_t i = static_cast<size_t>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "index")));
+            if (i < v->attach.size()) v->attach.erase(v->attach.begin() + static_cast<long>(i));
+            show_chips(v);
+        }), v);
+        gtk_box_append(GTK_BOX(v->chips), chip);
+    }
+    gtk_widget_set_visible(v->chips, !v->attach.empty());
+}
+
+void send_message(View *v) {
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
+    GtkTextIter a, b;
+    gtk_text_buffer_get_bounds(buf, &a, &b);
+    gchar *raw = gtk_text_buffer_get_text(buf, &a, &b, FALSE);
+    std::string text = raw ? raw : "";
+    g_free(raw);
+    while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+    if (text.empty() && v->attach.empty()) return;
+    if (!v->asks.empty()) return;                  // first the question above
+
+    std::string content = text;
+    std::string shown = text;
+    if (!v->attach.empty()) {
+        content += std::string(content.empty() ? "" : "\n\n") + "Files from OpusFM:";
+        for (const auto &f : v->attach) content += "\n- " + f;
+        for (const auto &f : v->attach) {
+            gchar *base = g_path_get_basename(f.c_str());
+            shown += std::string(shown.empty() ? "" : "\n") + "📎 " + base;
+            g_free(base);
+        }
+    }
+    if (!v->proc && !start(v)) return;
+
+    GtkWidget *bubble = note(shown, "claude-user");
+    gtk_widget_set_halign(bubble, GTK_ALIGN_END);
+    add_row(v, bubble);
+    gtk_text_buffer_set_text(buf, "", 0);
+    v->attach.clear();
+    show_chips(v);
+    end_stream(v);
+
+    JsonBuilder *jb = json_builder_new();
+    json_builder_begin_object(jb);
+    json_builder_set_member_name(jb, "type");
+    json_builder_add_string_value(jb, "user");
+    json_builder_set_member_name(jb, "message");
+    json_builder_begin_object(jb);
+    json_builder_set_member_name(jb, "role");
+    json_builder_add_string_value(jb, "user");
+    json_builder_set_member_name(jb, "content");
+    json_builder_add_string_value(jb, content.c_str());
+    json_builder_end_object(jb);
+    json_builder_end_object(jb);
+    JsonNode *root = json_builder_get_root(jb);
+    write_line(v, root);
+    json_node_unref(root);
+    g_object_unref(jb);
+    set_busy(v, true);
+}
+
+// Stop: Claude is asked to stop the turn; if it does not answer soon, the program goes (the next message continues
+// the same conversation with --resume).
+void stop_turn(View *v) {
+    if (!v->proc) return;
+    for (Ask *a : std::vector<Ask *>(v->asks)) ask_done(a, 0);
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "type");
+    json_builder_add_string_value(b, "control_request");
+    json_builder_set_member_name(b, "request_id");
+    json_builder_add_string_value(b, ("opusfm-stop-" + std::to_string(++v->interrupt_no)).c_str());
+    json_builder_set_member_name(b, "request");
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "subtype");
+    json_builder_add_string_value(b, "interrupt");
+    json_builder_end_object(b);
+    json_builder_end_object(b);
+    JsonNode *root = json_builder_get_root(b);
+    write_line(v, root);
+    json_node_unref(root);
+    g_object_unref(b);
+    set_busy(v, true, "Stopping…");
+    if (v->stop_timer) g_source_remove(v->stop_timer);
+    v->stop_timer = g_timeout_add_seconds_once(4, [](gpointer p) {
+        auto *v = static_cast<View *>(p);
+        v->stop_timer = 0;
+        if (!v->busy_now) return;
+        kill_program(v);
+        set_busy(v, false);
+        end_stream(v);
+        add_row(v, note("Stopped.", "claude-done"));
+    }, v);
+}
+
+void new_conversation(View *v) {
+    kill_program(v);
+    for (Ask *a : v->asks) delete a;
+    v->asks.clear();
+    v->session.clear();
+    v->tools.clear();
+    v->always.clear();
+    end_stream(v);
+    set_busy(v, false);
+    while (GtkWidget *c = gtk_widget_get_first_child(v->list)) gtk_box_remove(GTK_BOX(v->list), c);
+    gchar *base = g_path_get_basename(v->dir.c_str());
+    v->welcome = note(std::string("Ask Claude about the files in ") + base + " (" + v->dir + ").\n\n"
+                      "Copy (F5) in the other lister adds the selected files to the message.\n"
+                      "Enter sends, Shift+Enter starts a new line. Claude asks here before it changes anything.",
+                      "claude-welcome");
+    g_free(base);
+    gtk_box_append(GTK_BOX(v->list), v->welcome);
+    update_title(v);
+}
+
+void mic_click(View *v);                           // dictation (below)
+
+// ---- the history: the conversations Claude Code keeps of this folder (~/.claude/projects/<folder>/*.jsonl) ----
+
+std::string projects_dir(const std::string &dir) {
+    std::string enc;                               // Claude Code: every character but a letter or digit is "-"
+    for (char c : dir) enc += g_ascii_isalnum(c) ? c : '-';
+    const char *cfg = g_getenv("CLAUDE_CONFIG_DIR");
+    std::string base = cfg && *cfg ? cfg : std::string(g_get_home_dir()) + "/.claude";
+    return base + "/projects/" + enc;
+}
+
+struct Past { std::string id, title; gint64 mtime = 0; };
+
+// The text a person wrote (a string, or its text blocks without the notes added by the program: "<…>")
+std::string user_text(JsonObject *msg) {
+    if (!msg || !json_object_has_member(msg, "content")) return "";
+    JsonNode *c = json_object_get_member(msg, "content");
+    if (JSON_NODE_HOLDS_VALUE(c) && json_node_get_value_type(c) == G_TYPE_STRING) {
+        const char *t = json_node_get_string(c);
+        return t && *t != '<' ? t : "";
+    }
+    std::string out;
+    if (JSON_NODE_HOLDS_ARRAY(c)) {
+        JsonArray *a = json_node_get_array(c);
+        for (guint i = 0; i < json_array_get_length(a); ++i) {
+            JsonObject *b = json_array_get_object_element(a, i);
+            const char *bt = jstr(b, "type");
+            const char *t = jstr(b, "text");
+            if (bt && !strcmp(bt, "text") && t && *t != '<') out += std::string(out.empty() ? "" : "\n") + t;
+        }
+    }
+    return out;
+}
+
+std::vector<Past> past_conversations(const std::string &dir) {
+    std::vector<Past> all;
+    std::string pdir = projects_dir(dir);
+    GDir *d = g_dir_open(pdir.c_str(), 0, nullptr);
+    if (!d) return all;
+    while (const char *name = g_dir_read_name(d)) {
+        if (!g_str_has_suffix(name, ".jsonl")) continue;
+        GStatBuf st;
+        std::string path = pdir + "/" + name;
+        if (g_stat(path.c_str(), &st) != 0) continue;
+        Past p;
+        p.id = std::string(name, strlen(name) - 6);
+        p.mtime = st.st_mtime;
+        all.push_back(p);
+    }
+    g_dir_close(d);
+    std::sort(all.begin(), all.end(), [](const Past &a, const Past &b) { return a.mtime > b.mtime; });
+    std::vector<Past> out;
+    for (auto &p : all) {                          // the newest 40 with a title (the name Claude gave, or the 1st question)
+        if (out.size() >= 40) break;
+        gchar *data = nullptr;
+        if (!g_file_get_contents((pdir + "/" + p.id + ".jsonl").c_str(), &data, nullptr, nullptr)) continue;
+        std::string first, title;
+        for (char *line = data, *nl; line && *line; line = nl ? nl + 1 : nullptr) {
+            nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            bool t = strstr(line, "\"ai-title\"") != nullptr;
+            bool u = first.empty() && strstr(line, "\"type\":\"user\"") != nullptr;
+            if (!t && !u) continue;
+            JsonParser *jp = json_parser_new();
+            if (json_parser_load_from_data(jp, line, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
+                JsonObject *o = json_node_get_object(json_parser_get_root(jp));
+                if (t) { if (const char *s = jstr(o, "aiTitle")) title = s; }
+                else if (!jbool(o, "isSidechain") && !jbool(o, "isMeta")) first = user_text(jobj(o, "message"));
+            }
+            g_object_unref(jp);
+        }
+        g_free(data);
+        if (first.empty() && title.empty()) continue;          // nothing said in it
+        if (first.rfind("Reply with the single word OK.", 0) == 0) continue;   // the old checks of the limits
+        p.title = shorten(title.empty() ? first : title, 70);
+        out.push_back(p);
+    }
+    return out;
+}
+
+void open_conversation(View *v, const std::string &id) {
+    new_conversation(v);
+    v->session = id;                               // the next message goes on with --resume <id>
+    gtk_box_remove(GTK_BOX(v->list), v->welcome);
+    v->welcome = nullptr;
+    gchar *data = nullptr;
+    if (!g_file_get_contents((projects_dir(v->dir) + "/" + id + ".jsonl").c_str(), &data, nullptr, nullptr)) {
+        add_row(v, note("This conversation cannot be read.", "claude-error"));
+        return;
+    }
+    int shown = 0;
+    for (char *line = data, *nl; line && *line; line = nl ? nl + 1 : nullptr) {
+        nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        bool is_user = strstr(line, "\"type\":\"user\"") != nullptr;
+        bool is_asst = strstr(line, "\"type\":\"assistant\"") != nullptr;
+        if (!is_user && !is_asst) continue;
+        JsonParser *jp = json_parser_new();
+        if (json_parser_load_from_data(jp, line, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
+            JsonObject *o = json_node_get_object(json_parser_get_root(jp));
+            const char *type = jstr(o, "type");
+            JsonObject *msg = jobj(o, "message");
+            if (type && !jbool(o, "isSidechain") && !jbool(o, "isMeta")) {
+                if (!strcmp(type, "user")) {
+                    std::string t = user_text(msg);
+                    if (!t.empty()) {
+                        GtkWidget *bubble = note(t, "claude-user");
+                        gtk_widget_set_halign(bubble, GTK_ALIGN_END);
+                        gtk_box_append(GTK_BOX(v->list), bubble);
+                        ++shown;
+                    }
+                    JsonArray *c = jarr(msg, "content");
+                    for (guint i = 0; c && i < json_array_get_length(c); ++i) {
+                        JsonObject *b = json_array_get_object_element(c, i);
+                        const char *bt = jstr(b, "type");
+                        if (bt && !strcmp(bt, "tool_result")) tool_result(v, b);
+                    }
+                } else {
+                    JsonArray *c = jarr(msg, "content");
+                    for (guint i = 0; c && i < json_array_get_length(c); ++i) {
+                        JsonObject *b = json_array_get_object_element(c, i);
+                        const char *bt = jstr(b, "type");
+                        if (!bt) continue;
+                        if (!strcmp(bt, "text")) {
+                            if (const char *t = jstr(b, "text"); t && *t) {
+                                GtkWidget *md = mdview::text_widget(t);
+                                gtk_widget_add_css_class(md, "claude-text");
+                                gtk_box_append(GTK_BOX(v->list), md);
+                                ++shown;
+                            }
+                        } else if (!strcmp(bt, "tool_use")) {
+                            tool_use(v, b);
+                        }
+                    }
+                }
+            }
+        }
+        g_object_unref(jp);
+    }
+    g_free(data);
+    add_row(v, note(shown ? "— an earlier conversation: write and it goes on —" : "This conversation has no messages.",
+                    "claude-done"));
+}
+
+// Delete = to the trash of the system (it can be taken back): the conversation and its folder (sub-agents, outputs).
+bool trash_conversation(const std::string &dir, const std::string &id) {
+    std::string base = projects_dir(dir) + "/" + id;
+    GFile *f = g_file_new_for_path((base + ".jsonl").c_str());
+    bool ok = g_file_trash(f, nullptr, nullptr);
+    g_object_unref(f);
+    if (g_file_test(base.c_str(), G_FILE_TEST_IS_DIR)) {
+        GFile *d = g_file_new_for_path(base.c_str());
+        g_file_trash(d, nullptr, nullptr);
+        g_object_unref(d);
+    }
+    return ok;
+}
+
+void on_trash_click(GtkButton *b, gpointer pv) {
+    auto *v = static_cast<View *>(pv);
+    if (!g_object_get_data(G_OBJECT(b), "armed")) {          // the first click asks
+        g_object_set_data(G_OBJECT(b), "armed", GINT_TO_POINTER(1));
+        gtk_button_set_child(b, nullptr);
+        gtk_button_set_label(b, "Delete?");
+        gtk_widget_add_css_class(GTK_WIDGET(b), "destructive-action");
+        return;
+    }
+    const char *id = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "session"));
+    if (!id) return;
+    std::string sid = id;
+    if (!trash_conversation(v->dir, sid)) {
+        gtk_button_set_label(b, "Cannot");
+        return;
+    }
+    // the row goes from the list; the conversation in the tab, if it was this one, ends
+    if (GtkWidget *row = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_LIST_BOX_ROW))
+        gtk_list_box_remove(GTK_LIST_BOX(gtk_widget_get_parent(row)), row);
+    if (sid == v->session && !v->busy_now) new_conversation(v);
+}
+
+void show_history(View *v, GtkWidget *button) {
+    std::vector<Past> past = past_conversations(v->dir);
+    GtkWidget *pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, button);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *p, gpointer) {
+        g_idle_add_once([](gpointer w) { gtk_widget_unparent(GTK_WIDGET(w)); g_object_unref(w); }, g_object_ref(p));
+    }), nullptr);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gchar *base = g_path_get_basename(v->dir.c_str());
+    GtkWidget *head = gtk_label_new((std::string("Conversations in ") + base).c_str());
+    g_free(base);
+    gtk_widget_add_css_class(head, "heading");
+    gtk_label_set_xalign(GTK_LABEL(head), 0.0f);
+    gtk_box_append(GTK_BOX(box), head);
+    if (past.empty()) {
+        GtkWidget *none = gtk_label_new("No earlier conversations in this folder.");
+        gtk_widget_add_css_class(none, "dim-label");
+        gtk_box_append(GTK_BOX(box), none);
+    }
+    GtkWidget *list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
+    gtk_widget_add_css_class(list, "claude-history");
+    for (const auto &p : past) {
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+        gtk_widget_set_hexpand(row, TRUE);
+        GtkWidget *t = gtk_label_new(p.title.c_str());
+        gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+        gtk_label_set_max_width_chars(GTK_LABEL(t), 1);       // as wide as the list, not as the text
+        if (p.id == v->session) gtk_widget_add_css_class(t, "heading");   // the one in the tab now
+        GDateTime *dt = g_date_time_new_from_unix_local(p.mtime);
+        gchar *ds = g_date_time_format(dt, "%d.%m.%Y %H:%M");
+        GtkWidget *date = gtk_label_new(ds);
+        g_free(ds);
+        g_date_time_unref(dt);
+        gtk_widget_add_css_class(date, "dim-label");
+        gtk_label_set_xalign(GTK_LABEL(date), 0.0f);
+        gtk_box_append(GTK_BOX(row), t);
+        gtk_box_append(GTK_BOX(row), date);
+        gtk_box_append(GTK_BOX(line), row);
+        GtkWidget *trash = gtk_button_new_from_icon_name("opusfm-trash-symbolic");
+        gtk_widget_add_css_class(trash, "flat");
+        gtk_widget_set_valign(trash, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(trash, "Delete this conversation (to the trash; click twice)");
+        g_object_set_data_full(G_OBJECT(trash), "session", g_strdup(p.id.c_str()), g_free);
+        g_signal_connect(trash, "clicked", G_CALLBACK(on_trash_click), v);
+        gtk_box_append(GTK_BOX(line), trash);
+        gtk_list_box_append(GTK_LIST_BOX(list), line);
+        GtkWidget *lrow = gtk_widget_get_parent(line);
+        g_object_set_data_full(G_OBJECT(lrow), "session", g_strdup(p.id.c_str()), g_free);
+    }
+    g_object_set_data(G_OBJECT(list), "popover", pop);
+    g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox *l, GtkListBoxRow *row, gpointer pv) {
+        auto *v = static_cast<View *>(pv);
+        const char *id = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "session"));
+        std::string sid = id ? id : "";
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(l), "popover")));
+        if (!sid.empty() && !v->busy_now) open_conversation(v, sid);
+    }), v);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 520);
+    int width = gtk_widget_get_width(v->root) - 60;           // as wide as the tab (a little narrower)
+    gtk_widget_set_size_request(sw, std::max(width, 420), -1);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), list);
+    gtk_box_append(GTK_BOX(box), sw);
+    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    gtk_popover_popup(GTK_POPOVER(pop));
+}
+
+gboolean on_input_key(GtkEventControllerKey *, guint key, guint, GdkModifierType st, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    if ((key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) && !(st & (GDK_SHIFT_MASK | GDK_CONTROL_MASK))) {
+        if (!v->busy_now) send_message(v);
+        return TRUE;
+    }
+    if ((key == GDK_KEY_m || key == GDK_KEY_M) && (st & GDK_CONTROL_MASK) && v->mic) {
+        mic_click(v);
+        return TRUE;
+    }
+    if (key == GDK_KEY_Escape && v->busy_now) {
+        stop_turn(v);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+// ---- dictation: the microphone records (PipeWire), whisper.cpp writes it down into the input ----
+
+std::string voice_language() {
+    if (!g_voice_lang.empty()) return g_voice_lang;
+    const char *const *langs = g_get_language_names();      // e.g. cs_CZ.UTF-8, cs_CZ, cs, C
+    for (int i = 0; langs && langs[i]; ++i) {
+        std::string l = langs[i];
+        if (l.size() == 2 && l != "C") return l;
+    }
+    return "auto";
+}
+
+void mic_state(View *v) {
+    if (!v->mic) return;
+    gtk_widget_remove_css_class(v->mic, "recording");
+    if (v->rec) {
+        gtk_widget_add_css_class(v->mic, "recording");
+        gtk_widget_set_tooltip_text(v->mic, "Recording… click again to write it down");
+    } else {
+        gtk_widget_set_tooltip_text(v->mic, v->transcribing ? "Writing it down…" : "Dictate: click, speak, click again");
+    }
+    gtk_widget_set_sensitive(v->mic, !v->transcribing);
+}
+
+// How loud the recording is (the RMS of its 16-bit samples, 0 … 32767): whisper "hears" sentences in silence.
+double loudness(const std::string &wav) {
+    gchar *data = nullptr;
+    gsize len = 0;
+    if (!g_file_get_contents(wav.c_str(), &data, &len, nullptr)) return 0;
+    double sum = 0;
+    size_t n = 0;
+    for (gsize i = 44; i + 1 < len; i += 2) {      // after the header of the WAV file
+        int16_t smp = static_cast<int16_t>(static_cast<guint8>(data[i]) | (static_cast<guint8>(data[i + 1]) << 8));
+        sum += static_cast<double>(smp) * smp;
+        ++n;
+    }
+    g_free(data);
+    return n > 8000 ? std::sqrt(sum / static_cast<double>(n)) : 0;   // under half a second: nothing
+}
+
+// Sentences whisper makes up when it hears no speech (it learnt from subtitles): left out.
+bool made_up(const std::string &sentence) {
+    static const char *const phrases[] = {"titulky vytvořil", "titulky:", "děkuji za pozornost", "děkuji za sledování",
+                                          "subtitles by", "thanks for watching", "thank you for watching",
+                                          "amara.org", "www.", "sledujte nás"};
+    gchar *low = g_utf8_strdown(sentence.c_str(), -1);
+    bool hit = false;
+    for (const char *ph : phrases)
+        if (strstr(low, ph)) hit = true;
+    g_free(low);
+    return hit;
+}
+
+void insert_dictation(View *v, std::string text) {
+    {   // sentence by sentence, without the made-up ones
+        std::string kept, cur;
+        for (char c : text) {
+            cur += c;
+            if (c == '.' || c == '!' || c == '?' || c == '\n') {
+                if (!made_up(cur)) kept += cur;
+                cur.clear();
+            }
+        }
+        if (!made_up(cur)) kept += cur;
+        text = kept;
+    }
+    // whisper's marks of no speech ("[BLANK_AUDIO]", "(music)" …) out; the lines become one text
+    std::string clean;
+    bool skip = false;
+    for (char c : text) {
+        if (c == '[' || c == '(') { skip = true; continue; }
+        if (c == ']' || c == ')') { skip = false; continue; }
+        if (!skip) clean += c == '\n' ? ' ' : c;
+    }
+    gchar *t = g_strstrip(g_strdup(clean.c_str()));
+    std::string out = t;
+    g_free(t);
+    if (out.empty()) {
+        gtk_label_set_text(GTK_LABEL(v->busy_label), "Nothing was heard.");
+        return;
+    }
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buf, &end);
+    if (gtk_text_buffer_get_char_count(buf) > 0) out = " " + out;
+    gtk_text_buffer_insert(buf, &end, out.c_str(), -1);
+    if (gtk_widget_get_root(v->input)) gtk_widget_grab_focus(v->input);
+}
+
+void transcribe(View *v) {
+    if (loudness(v->rec_file) < 250) {             // silence (or a click of the button): nothing to write down
+        g_remove(v->rec_file.c_str());
+        gtk_widget_set_visible(v->busy, TRUE);
+        gtk_label_set_text(GTK_LABEL(v->busy_label), "Nothing was heard (the microphone is quiet?).");
+        ++v->pending;
+        g_timeout_add_seconds_once(3, [](gpointer d) {
+            auto *v = static_cast<View *>(d);
+            --v->pending;
+            if (v->dead) { release(v); return; }
+            if (!v->busy_now && !v->transcribing) gtk_widget_set_visible(v->busy, FALSE);
+        }, v);
+        return;
+    }
+    std::string model = voice_model();
+    if (model.empty()) {
+        add_row(v, note("No Whisper model: put a ggml model of whisper.cpp into ~/.local/share/whisper "
+                        "(e.g. ggml-large-v3-turbo-q5_0.bin) or set it in Settings → Services → Claude.", "claude-error"));
+        g_remove(v->rec_file.c_str());
+        return;
+    }
+    std::string lang = voice_language();
+    const char *argv[] = {"whisper-cli", "-m", model.c_str(), "-l", lang.c_str(), "-nt", "-np", "-f", v->rec_file.c_str(), nullptr};
+    GError *e = nullptr;
+    GSubprocess *p = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                                                          G_SUBPROCESS_FLAGS_STDERR_SILENCE), &e);
+    if (!p) {
+        add_row(v, note(std::string("Cannot start whisper-cli: ") + (e ? e->message : "?"), "claude-error"));
+        g_clear_error(&e);
+        g_remove(v->rec_file.c_str());
+        return;
+    }
+    v->transcribing = true;
+    mic_state(v);
+    gtk_widget_set_visible(v->busy, TRUE);
+    gtk_label_set_text(GTK_LABEL(v->busy_label), "Writing down what you said…");
+    ++v->pending;
+    g_subprocess_communicate_utf8_async(p, nullptr, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+        auto *v = static_cast<View *>(d);
+        --v->pending;
+        char *out = nullptr;
+        bool ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, nullptr, nullptr);
+        g_object_unref(src);
+        if (v->dead) {
+            g_free(out);
+            release(v);
+            return;
+        }
+        g_remove(v->rec_file.c_str());
+        v->transcribing = false;
+        mic_state(v);
+        gtk_widget_set_visible(v->busy, v->busy_now);
+        if (ok && out) insert_dictation(v, out);
+        g_free(out);
+    }, v);
+}
+
+void mic_click(View *v) {
+    if (v->transcribing) return;
+    if (v->rec) {                                  // stop: SIGINT lets the recorder finish the file
+        g_subprocess_send_signal(v->rec, SIGINT);
+        return;
+    }
+    gchar *tmpl = g_build_filename(g_get_user_runtime_dir(), "opusfm-dictation-XXXXXX.wav", nullptr);
+    int fd = g_mkstemp(tmpl);
+    if (fd >= 0) close(fd);
+    v->rec_file = tmpl;
+    g_free(tmpl);
+    gchar *pw = g_find_program_in_path("pw-record");
+    std::vector<std::string> args;
+    if (pw) args = {pw, "--rate", "16000", "--channels", "1", "--format", "s16", v->rec_file};
+    else args = {"parecord", "--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav", v->rec_file};
+    g_free(pw);
+    std::vector<const char *> argv;
+    for (const auto &a : args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    GError *e = nullptr;
+    v->rec = g_subprocess_newv(argv.data(), G_SUBPROCESS_FLAGS_STDERR_SILENCE, &e);
+    if (!v->rec) {
+        add_row(v, note(std::string("Cannot record: ") + (e ? e->message : "?"), "claude-error"));
+        g_clear_error(&e);
+        return;
+    }
+    mic_state(v);
+    ++v->pending;
+    g_subprocess_wait_async(v->rec, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+        auto *v = static_cast<View *>(d);
+        --v->pending;
+        g_subprocess_wait_finish(G_SUBPROCESS(src), res, nullptr);
+        if (v->rec == G_SUBPROCESS(src)) {
+            g_object_unref(v->rec);
+            v->rec = nullptr;
+        }
+        if (v->dead) {
+            release(v);
+            return;
+        }
+        mic_state(v);
+        transcribe(v);
+    }, v);
+}
+
+GtkWidget *head_button(const char *icon, const char *tip, GCallback cb, View *v) {
+    GtkWidget *b = gtk_button_new_from_icon_name(icon);
+    gtk_widget_add_css_class(b, "flat");
+    gtk_widget_set_focusable(b, FALSE);
+    gtk_widget_set_tooltip_text(b, tip);
+    g_signal_connect(b, "clicked", cb, v);
+    return b;
+}
+
+
+
+void update_chip(View *v) {
+    if (!v->model_btn) return;
+    std::string t = model_label(model_index(v->model));
+    if (!v->effort.empty()) {
+        for (guint i = 0; i < G_N_ELEMENTS(kEffortIds); ++i)
+            if (v->effort == kEffortIds[i]) t += std::string("  ·  ") + kEfforts[i];
+    }
+    gtk_button_set_label(GTK_BUTTON(v->model_btn), (t + "  ▾").c_str());
+}
+
+// The choice of the model (like VS Code): each with what it is good for, the chosen one ticked; the effort below.
+void show_models(View *v, GtkWidget *button) {
+    GtkWidget *pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, button);
+    gtk_widget_add_css_class(pop, "claude-models");
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *p, gpointer) {
+        g_idle_add_once([](gpointer w) { gtk_widget_unparent(GTK_WIDGET(w)); g_object_unref(w); }, g_object_ref(p));
+    }), nullptr);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *head = gtk_label_new("Select a model");
+    gtk_widget_add_css_class(head, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(head), 0.0f);
+    gtk_box_append(GTK_BOX(box), head);
+    GtkWidget *list = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
+    guint chosen = model_index(v->model);
+    for (guint i = 0; i < G_N_ELEMENTS(kModelIds); ++i) {
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+        gtk_widget_set_hexpand(texts, TRUE);
+        std::string name = i == 0 ? "Default (recommended)" : model_label(i);
+        std::string desc = kModelDesc[i];
+        if (i == 0 && !g_default_family.empty()) {        // "Default (Opus 5.5)" → "Opus 5.5  ·  …"
+            std::string l = model_label(0);
+            size_t a = l.find('('), b = l.rfind(')');
+            if (a != std::string::npos && b != std::string::npos && b > a) desc = l.substr(a + 1, b - a - 1) + "  ·  " + desc;
+        }
+        GtkWidget *n = gtk_label_new(name.c_str());
+        gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
+        GtkWidget *d = gtk_label_new(desc.c_str());
+        gtk_label_set_xalign(GTK_LABEL(d), 0.0f);
+        gtk_widget_add_css_class(d, "dim-label");
+        gtk_widget_add_css_class(d, "claude-model-desc");
+        gtk_box_append(GTK_BOX(texts), n);
+        gtk_box_append(GTK_BOX(texts), d);
+        gtk_box_append(GTK_BOX(line), texts);
+        GtkWidget *tick = gtk_label_new(i == chosen ? "✓" : "");
+        gtk_widget_add_css_class(tick, "claude-tick");
+        gtk_box_append(GTK_BOX(line), tick);
+        gtk_list_box_append(GTK_LIST_BOX(list), line);
+        g_object_set_data(G_OBJECT(gtk_widget_get_parent(line)), "index", GUINT_TO_POINTER(i));
+    }
+    g_object_set_data(G_OBJECT(list), "popover", pop);
+    g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox *l, GtkListBoxRow *row, gpointer pv) {
+        auto *v = static_cast<View *>(pv);
+        guint i = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(row), "index"));
+        v->model = i < G_N_ELEMENTS(kModelIds) ? kModelIds[i] : "";
+        if (v->proc && !v->busy_now) kill_program(v);   // the next message: the new model, the same conversation
+        update_chip(v);
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(l), "popover")));
+    }), v);
+    gtk_box_append(GTK_BOX(box), list);
+    gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    GtkWidget *erow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(erow, "claude-effort");
+    GtkWidget *el = gtk_label_new("Effort");
+    gtk_widget_set_hexpand(el, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(el), 0.0f);
+    gtk_widget_set_tooltip_text(el, "How much Claude thinks before it answers: more = better and slower (and more of your limits)");
+    GtkWidget *ed = gtk_drop_down_new_from_strings(kEfforts);
+    for (guint i = 0; i < G_N_ELEMENTS(kEffortIds); ++i)
+        if (v->effort == kEffortIds[i]) gtk_drop_down_set_selected(GTK_DROP_DOWN(ed), i);
+    g_signal_connect(ed, "notify::selected", G_CALLBACK(+[](GObject *dd, GParamSpec *, gpointer pv) {
+        auto *v = static_cast<View *>(pv);
+        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(dd));
+        v->effort = i < G_N_ELEMENTS(kEffortIds) ? kEffortIds[i] : "";
+        if (v->proc && !v->busy_now) kill_program(v);
+        update_chip(v);
+    }), v);
+    gtk_box_append(GTK_BOX(erow), el);
+    gtk_box_append(GTK_BOX(erow), ed);
+    gtk_box_append(GTK_BOX(box), erow);
+    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    gtk_popover_popup(GTK_POPOVER(pop));
+}
+
+void on_perm(GObject *dd, GParamSpec *, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(dd));
+    v->perm = i < G_N_ELEMENTS(kPermIds) ? kPermIds[i] : "";
+    if (v->proc && !v->busy_now) kill_program(v);   // the next message starts it so (the same conversation)
+}
+
+void on_destroy(GtkWidget *, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    v->dead = true;
+    kill_program(v);
+    if (v->rec) g_subprocess_send_signal(v->rec, SIGINT);
+    for (Ask *a : v->asks) delete a;
+    v->asks.clear();
+    release(v);
+}
+
+void ensure_css() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    GtkCssProvider *cp = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(cp,
+        ".claude-head { padding: 6px 8px 6px 14px; border-bottom: 1px solid alpha(currentColor, 0.1); }"
+        ".claude-head .title { font-weight: 700; }"
+        ".claude-usage { opacity: 0.6; font-size: 0.9em; margin: 0 8px; }"
+        ".claude-history row { padding: 6px 8px; border-radius: 6px; }"
+        ".claude-usage.warn { opacity: 1; color: @warning_color; }"
+        ".claude-head button, .claude-head dropdown > button { min-height: 30px; min-width: 30px; padding: 0 6px;"
+        "  border-radius: 8px; }"
+        ".claude-head dropdown > button { padding: 0 10px; }"
+        ".claude-list { padding: 12px 14px; }"
+        ".claude-welcome { opacity: 0.6; padding: 24px 8px; }"
+        ".claude-user { background: alpha(#c15f3c, 0.25); border-radius: 12px 12px 2px 12px;"
+        "  padding: 8px 12px; margin: 10px 0 4px 60px; }"
+        ".claude-text { border-left: 3px solid alpha(#c15f3c, 0.8); padding: 2px 0 2px 10px; margin: 4px 0; }"
+        "textview.md-inline, textview.md-inline text { background: transparent; }"
+        ".claude-tool { margin: 1px 0 1px 13px; opacity: 0.85; }"
+        ".claude-tool.failed > title { color: @error_color; }"
+        ".claude-tool-out { font-family: monospace; font-size: 0.9em; opacity: 0.8; padding: 4px 0 6px 18px; }"
+        ".claude-ask { border: 1px solid alpha(@warning_color, 0.8); border-radius: 8px; padding: 10px 12px;"
+        "  margin: 8px 0; background: alpha(@warning_color, 0.08); }"
+        ".claude-ask.allowed { border-color: alpha(@success_color, 0.6); background: none; }"
+        ".claude-ask.denied { border-color: alpha(@error_color, 0.6); background: none; }"
+        ".claude-ask-head { font-weight: 700; }"
+        ".claude-ask-body { font-family: monospace; font-size: 0.9em; }"
+        ".claude-done { opacity: 0.45; font-size: 0.9em; margin: 2px 0 6px 13px; }"
+        ".claude-error { color: @error_color; margin: 6px 0; }"
+        ".claude-busy { padding: 4px 14px; opacity: 0.7; }"
+        ".claude-chips { padding: 4px 10px 0 10px; }"
+        ".claude-chip { padding: 2px 8px; min-height: 0; font-size: 0.9em; }"
+        ".claude-inputbox { padding: 8px 10px 10px 10px; }"
+        /* one frame (like VS Code): three lines of JetBrains Mono, under them the bar of buttons */
+        ".claude-composer { background: alpha(currentColor, 0.05); border: 1px solid alpha(currentColor, 0.15);"
+        "  border-radius: 8px; }"
+        ".claude-composer:focus-within { border-color: #c15f3c; }"
+        /* the frame of the active panel while it shows a Claude tab: Claude's colour */
+        ".pane.active.claude-pane { border-color: #c15f3c; }"
+        ".claude-input { background: none; border: none; }"
+        ".claude-bar { padding: 2px 6px 6px 6px; }"
+        ".claude-bar button { min-height: 30px; min-width: 30px; padding: 0 6px; border-radius: 6px; }"
+        ".claude-chip-dd > button, .claude-bar .claude-chip-btn { min-height: 28px; padding: 0 12px;"
+        "  border-radius: 999px; background: alpha(currentColor, 0.08); font-size: 0.92em; box-shadow: none; }"
+        ".claude-models list { background: none; }"
+        ".claude-models row { padding: 6px 10px; border-radius: 6px; }"
+        ".claude-model-desc { font-size: 0.85em; }"
+        ".claude-tick { color: #c15f3c; font-weight: 700; }"
+        ".claude-effort { padding: 6px 10px 2px 10px; }"
+        ".claude-input textview, .claude-input textview text { background: transparent;"
+        "  font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font\", monospace; }"
+        ".claude-placeholder { opacity: 0.45; margin: 7px 0 0 9px;"
+        "  font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font\", monospace; }"
+        /* the buttons as high as the field; Send in Claude's own colour */
+        ".claude-bar .claude-send { min-width: 34px; min-height: 30px; padding: 0; border-radius: 6px; }"
+        ".claude-send { background: #c15f3c; color: white; }"
+        ".claude-send:hover { background: #d06b46; }"
+        ".claude-send:active { background: #a94f30; }"
+        ".claude-mic.recording { background: @error_color; color: white; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(cp);
+}
+
+View *view_of(FilePanel *tab) {
+    GtkWidget *root = tab ? tab->chat_widget() : nullptr;
+    return root ? static_cast<View *>(g_object_get_data(G_OBJECT(root), "claude-view")) : nullptr;
+}
+
+}  // namespace
+
+GtkWidget *create(FilePanel *panel, const std::string &pk) {
+    ensure_css();
+    auto *v = new View;
+    v->panel = panel;
+    v->dir = pk.size() > std::strlen(kPrefix) + 1 ? pk.substr(std::strlen(kPrefix) + 1) : g_get_home_dir();
+    if (!g_file_test(v->dir.c_str(), G_FILE_TEST_IS_DIR)) v->dir = g_get_home_dir();
+    v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_add_css_class(head, "claude-head");
+    v->title = gtk_label_new("Claude");
+    gtk_widget_add_css_class(v->title, "title");
+    gtk_label_set_xalign(GTK_LABEL(v->title), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(v->title), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(v->title, TRUE);
+    gtk_widget_set_tooltip_text(v->title, v->dir.c_str());
+    gtk_box_append(GTK_BOX(head), v->title);
+    v->usage = gtk_label_new(usage_text(g_usage, false).c_str());
+    gtk_widget_add_css_class(v->usage, "claude-usage");
+    gtk_widget_set_tooltip_text(v->usage, usage_text(g_usage, true).c_str());
+    gtk_widget_set_visible(v->usage, g_usage.known);
+    gtk_box_append(GTK_BOX(head), v->usage);
+    v->stop = head_button("opusfm-pause-symbolic", "Stop Claude (Esc)", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        stop_turn(static_cast<View *>(p));
+    }), v);
+    gtk_widget_set_visible(v->stop, FALSE);
+    gtk_box_append(GTK_BOX(head), v->stop);
+    gtk_box_append(GTK_BOX(head), head_button("opusfm-add-symbolic", "New conversation", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        new_conversation(static_cast<View *>(p));
+    }), v));
+    gtk_box_append(GTK_BOX(head), head_button("opusfm-folder-symbolic", "Close: this tab shows a folder again",
+                                              G_CALLBACK(+[](GtkButton *, gpointer p) {
+        static_cast<View *>(p)->panel->close_chat();
+    }), v));
+    gtk_box_append(GTK_BOX(v->root), head);
+
+    v->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_add_css_class(v->list, "claude-list");
+    v->scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(v->scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->scroll), v->list);
+    gtk_widget_set_vexpand(v->scroll, TRUE);
+    gtk_box_append(GTK_BOX(v->root), v->scroll);
+
+    v->busy = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(v->busy, "claude-busy");
+    GtkWidget *spin = gtk_spinner_new();
+    gtk_spinner_start(GTK_SPINNER(spin));
+    v->busy_label = gtk_label_new("");
+    gtk_box_append(GTK_BOX(v->busy), spin);
+    gtk_box_append(GTK_BOX(v->busy), v->busy_label);
+    gtk_widget_set_visible(v->busy, FALSE);
+    gtk_box_append(GTK_BOX(v->root), v->busy);
+
+    v->chips = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_add_css_class(v->chips, "claude-chips");
+    gtk_widget_set_visible(v->chips, FALSE);
+    gtk_box_append(GTK_BOX(v->root), v->chips);
+
+    GtkWidget *ibox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(ibox, "claude-inputbox");
+    GtkWidget *composer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // one frame: the field, under it the bar
+    gtk_widget_add_css_class(composer, "claude-composer");
+    gtk_box_append(GTK_BOX(ibox), composer);
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_add_css_class(bar, "claude-bar");
+    v->input = gtk_text_view_new();
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(v->input), GTK_WRAP_WORD_CHAR);
+    for (auto set : {gtk_text_view_set_left_margin, gtk_text_view_set_right_margin, gtk_text_view_set_top_margin,
+                     gtk_text_view_set_bottom_margin})
+        set(GTK_TEXT_VIEW(v->input), 6);
+    GtkWidget *isw = gtk_scrolled_window_new();
+    gtk_widget_add_css_class(isw, "claude-input");
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(isw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(isw), TRUE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(isw), 66);   // three lines
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(isw), 220);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(isw), v->input);
+    gtk_widget_set_hexpand(isw, TRUE);
+    // the hint while it is empty (a text view has no placeholder of its own)
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), isw);
+    GtkWidget *hint = gtk_label_new("Write to Claude…   (Enter sends, Shift+Enter new line)");
+    gtk_widget_add_css_class(hint, "claude-placeholder");
+    gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_halign(hint, GTK_ALIGN_START);
+    gtk_widget_set_valign(hint, GTK_ALIGN_START);
+    gtk_widget_set_can_target(hint, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
+    gtk_widget_set_hexpand(overlay, TRUE);
+    g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input)), "changed",
+                     G_CALLBACK(+[](GtkTextBuffer *b, gpointer h) {
+        gtk_widget_set_visible(GTK_WIDGET(h), gtk_text_buffer_get_char_count(b) == 0);
+    }), hint);
+    GtkEventController *k = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
+    g_signal_connect(k, "key-pressed", G_CALLBACK(on_input_key), v);
+    gtk_widget_add_controller(v->input, k);
+    v->send = gtk_button_new_from_icon_name("opusfm-send-symbolic");
+    gtk_widget_set_tooltip_text(v->send, "Send (Enter)");
+    gtk_widget_set_valign(v->send, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(v->send, "claude-send");
+    g_signal_connect(v->send, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (!v->busy_now) send_message(v);
+    }), v);
+    gtk_box_append(GTK_BOX(composer), overlay);
+    gtk_box_append(GTK_BOX(composer), bar);
+    // left: earlier conversations, the model, the permissions (files come with F5 from the other lister)
+    gtk_box_append(GTK_BOX(bar), head_button("opusfm-history-symbolic", "Earlier conversations in this folder",
+                                             G_CALLBACK(+[](GtkButton *b, gpointer p) {
+        show_history(static_cast<View *>(p), GTK_WIDGET(b));
+    }), v));
+    v->model = g_model;
+    v->model_btn = gtk_button_new_with_label("");
+    gtk_widget_add_css_class(v->model_btn, "claude-chip-btn");
+    gtk_widget_set_focusable(v->model_btn, FALSE);
+    gtk_widget_set_tooltip_text(v->model_btn, "The model and the effort of this tab");
+    g_signal_connect(v->model_btn, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+        show_models(static_cast<View *>(p), GTK_WIDGET(b));
+    }), v);
+    gtk_box_append(GTK_BOX(bar), v->model_btn);
+    update_chip(v);
+    v->perm = g_perm;
+    GtkWidget *perm = gtk_drop_down_new_from_strings(kPerms);
+    for (guint i = 0; i < G_N_ELEMENTS(kPermIds); ++i)
+        if (g_perm == kPermIds[i]) gtk_drop_down_set_selected(GTK_DROP_DOWN(perm), i);
+    gtk_widget_add_css_class(perm, "flat");
+    gtk_widget_add_css_class(perm, "claude-chip-dd");
+    gtk_widget_set_focusable(perm, FALSE);
+    gtk_widget_set_tooltip_text(perm, "What Claude may do without asking, in this tab");
+    g_signal_connect(perm, "notify::selected", G_CALLBACK(on_perm), v);
+    gtk_box_append(GTK_BOX(bar), perm);
+    GtkWidget *gap = gtk_label_new("");
+    gtk_widget_set_hexpand(gap, TRUE);
+    gtk_box_append(GTK_BOX(bar), gap);
+    // right: the microphone and Send
+    if (voice_available()) {
+        v->mic = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
+        gtk_widget_add_css_class(v->mic, "claude-mic");
+        gtk_widget_add_css_class(v->mic, "flat");
+        gtk_widget_set_valign(v->mic, GTK_ALIGN_CENTER);
+        gtk_widget_set_focusable(v->mic, FALSE);
+        g_signal_connect(v->mic, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+            mic_click(static_cast<View *>(p));
+        }), v);
+        mic_state(v);
+        gtk_box_append(GTK_BOX(bar), v->mic);
+    }
+    gtk_box_append(GTK_BOX(bar), v->send);
+    gtk_box_append(GTK_BOX(v->root), ibox);
+
+    g_object_set_data(G_OBJECT(v->root), "focus", v->input);
+    g_object_set_data(G_OBJECT(v->root), "claude-view", v);
+    auto mark_pane = [](GtkWidget *w, bool on) {
+        for (GtkWidget *a = gtk_widget_get_parent(w); a; a = gtk_widget_get_parent(a))
+            if (gtk_widget_has_css_class(a, "pane")) {
+                if (on) gtk_widget_add_css_class(a, "claude-pane");
+                else gtk_widget_remove_css_class(a, "claude-pane");
+                return;
+            }
+    };
+    static void (*mark)(GtkWidget *, bool) = mark_pane;
+    g_signal_connect(v->root, "map", G_CALLBACK(+[](GtkWidget *w, gpointer) { mark(w, true); }), nullptr);
+    g_signal_connect(v->root, "unmap", G_CALLBACK(+[](GtkWidget *w, gpointer) { mark(w, false); }), nullptr);
+    g_signal_connect(v->root, "destroy", G_CALLBACK(on_destroy), v);
+    new_conversation(v);
+    gchar *base = g_path_get_basename(v->dir.c_str());
+    panel->set_chat_title(std::string("Claude · ") + base);
+    g_free(base);
+    return v->root;
+}
+
+void add_files(FilePanel *tab, const std::vector<std::string> &paths, GtkWindow *) {
+    View *v = view_of(tab);
+    if (!v) return;
+    for (const auto &p : paths)
+        if (std::find(v->attach.begin(), v->attach.end(), p) == v->attach.end()) v->attach.push_back(p);
+    show_chips(v);
+    if (gtk_widget_get_root(v->input)) gtk_widget_grab_focus(v->input);
+}
+
+const Usage &last_usage() { return g_usage; }
+
+namespace {
+struct UsageJob {
+    std::function<void(const Usage &, const std::string &)> done;
+    GDataInputStream *out = nullptr;
+    GSubprocess *proc = nullptr;
+    bool told = false;
+};
+void usage_line(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *j = static_cast<UsageJob *>(p);
+    char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, nullptr, nullptr);
+    if (line) {
+        JsonParser *jp = json_parser_new();
+        if (json_parser_load_from_data(jp, line, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
+            JsonObject *o = json_node_get_object(json_parser_get_root(jp));
+            const char *t = jstr(o, "type");
+            if (t && !strcmp(t, "rate_limit_event")) read_usage(jobj(o, "rate_limit_info"));
+        }
+        g_object_unref(jp);
+        g_free(line);
+        g_data_input_stream_read_line_async(j->out, G_PRIORITY_DEFAULT, nullptr, usage_line, j);
+        return;
+    }
+    if (j->done) j->done(g_usage, g_usage.known ? "" : "Claude did not tell the limits (logged in?).");
+    g_object_unref(j->out);
+    g_object_unref(j->proc);
+    delete j;
+}
+}  // namespace
+
+void usage_check(std::function<void(const Usage &, const std::string &)> done) {
+    std::string prog = program();
+    if (prog.empty()) {
+        if (done) done(g_usage, "The program claude was not found.");
+        return;
+    }
+    // no tools (--tools takes several values: it stands before the other options, the prompt is the last word)
+    const char *argv[] = {prog.c_str(), "-p", "--tools", "", "--model", "haiku", "--output-format", "stream-json",
+                          "--verbose", "--no-session-persistence", "Reply with the single word OK.", nullptr};
+    GSubprocessLauncher *l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                                                                     G_SUBPROCESS_FLAGS_STDERR_SILENCE));
+    g_subprocess_launcher_set_cwd(l, g_get_home_dir());
+    g_subprocess_launcher_unsetenv(l, "CLAUDECODE");
+    GError *e = nullptr;
+    GSubprocess *p = g_subprocess_launcher_spawnv(l, argv, &e);
+    g_object_unref(l);
+    if (!p) {
+        if (done) done(g_usage, e ? e->message : "cannot start claude");
+        g_clear_error(&e);
+        return;
+    }
+    auto *j = new UsageJob;
+    j->done = std::move(done);
+    j->proc = p;
+    j->out = g_data_input_stream_new(g_subprocess_get_stdout_pipe(p));
+    g_data_input_stream_read_line_async(j->out, G_PRIORITY_DEFAULT, nullptr, usage_line, j);
+}
+
+void auth_status(std::function<void(const Auth &)> done) {
+    std::string prog = program();
+    if (prog.empty()) {
+        Auth a;
+        a.err = "The program claude was not found.";
+        if (done) done(a);
+        return;
+    }
+    const char *argv[] = {prog.c_str(), "auth", "status", "--json", nullptr};
+    GError *e = nullptr;
+    GSubprocess *p = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                                                          G_SUBPROCESS_FLAGS_STDERR_MERGE), &e);
+    if (!p) {
+        Auth a;
+        a.err = e ? e->message : "cannot start claude";
+        g_clear_error(&e);
+        if (done) done(a);
+        return;
+    }
+    auto *cb = new std::function<void(const Auth &)>(std::move(done));
+    g_subprocess_communicate_utf8_async(p, nullptr, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+        auto *cb = static_cast<std::function<void(const Auth &)> *>(d);
+        char *out = nullptr;
+        Auth a;
+        GError *e = nullptr;
+        if (!g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, nullptr, &e)) {
+            a.err = e ? e->message : "?";
+            g_clear_error(&e);
+        } else {
+            JsonParser *jp = json_parser_new();
+            if (out && json_parser_load_from_data(jp, out, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
+                JsonObject *o = json_node_get_object(json_parser_get_root(jp));
+                a.logged_in = jbool(o, "loggedIn");
+                if (const char *s = jstr(o, "email")) a.email = s;
+                if (const char *s = jstr(o, "authMethod")) a.method = s;
+                if (const char *s = jstr(o, "subscriptionType")) a.method += std::string(a.method.empty() ? "" : ", ") + s;
+                if (const char *s = jstr(o, "orgName")) a.org = s;
+                if (const char *s = jstr(o, "loginExpiresAt")) a.expires = s;
+            } else {
+                a.err = out && *out ? out : "no answer";
+            }
+            g_object_unref(jp);
+        }
+        g_free(out);
+        if (*cb) (*cb)(a);
+        delete cb;
+        g_object_unref(src);
+    }, cb);
+}
+
+#endif  // HAVE_CLAUDE
+
+}  // namespace claudepane

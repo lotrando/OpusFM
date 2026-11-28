@@ -11,6 +11,8 @@ Lister::Lister(const std::string &start_path, FilePanel::Edge edge) : edge_(edge
     gtk_widget_set_hexpand(root_, TRUE);
 
     notebook_ = gtk_notebook_new();
+    // when the window goes (quitting), notebook_ becomes null: late callbacks do not touch a freed widget
+    g_object_add_weak_pointer(G_OBJECT(notebook_), reinterpret_cast<gpointer *>(&notebook_));
     gtk_widget_set_hexpand(notebook_, TRUE);
     gtk_widget_set_vexpand(notebook_, TRUE);
     gtk_notebook_set_scrollable(GTK_NOTEBOOK(notebook_), TRUE);
@@ -191,7 +193,7 @@ void Lister::update_tab_label(FilePanel *p) {
 }
 
 FilePanel &Lister::current() {
-    int i = gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_));
+    int i = notebook_ ? gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_)) : -1;
     if (i < 0 || i >= static_cast<int>(tabs_.size())) {      // "+" page selected: the tab that was active before
         int j = last_panel_ ? index_of(last_panel_) : -1;
         i = j >= 0 ? j : ((last_real_ >= 0 && last_real_ < static_cast<int>(tabs_.size())) ? last_real_ : 0);

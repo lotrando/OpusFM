@@ -477,6 +477,41 @@ void FilePanel::set_path_bottom(bool bottom) {
     for (FilePanel *p : all_panels_) p->relayout();
 }
 
+int FilePanel::nav_pos_from(const std::string &s) {
+    if (s == "right") return 1;
+    if (s == "around") return 2;
+    if (s == "hidden") return 3;
+    return 0;
+}
+
+void FilePanel::set_nav_pos(int side, int pos) {
+    if (side < 0 || side > 1) return;
+    nav_pos_[side] = pos < 0 || pos > 3 ? 0 : pos;
+    for (FilePanel *p : all_panels_)
+        if (p->side_ == side) p->place_nav();
+}
+
+void FilePanel::place_nav() {
+    if (!path_row_ || !nav_back_ || !nav_fwd_ || !path_entry_) return;
+    int pos = nav_pos_[side_];
+    gtk_widget_set_visible(nav_back_, pos != 3);
+    gtk_widget_set_visible(nav_fwd_, pos != 3);
+    GtkBox *box = GTK_BOX(path_row_);
+    if (pos == 1) {                                      // [path][◀][▶]
+        gtk_box_reorder_child_after(box, path_entry_, nullptr);
+        gtk_box_reorder_child_after(box, nav_back_, path_entry_);
+        gtk_box_reorder_child_after(box, nav_fwd_, nav_back_);
+    } else if (pos == 2) {                               // [◀][path][▶]
+        gtk_box_reorder_child_after(box, nav_back_, nullptr);
+        gtk_box_reorder_child_after(box, path_entry_, nav_back_);
+        gtk_box_reorder_child_after(box, nav_fwd_, path_entry_);
+    } else {                                             // [◀][▶][path] (also when hidden)
+        gtk_box_reorder_child_after(box, nav_back_, nullptr);
+        gtk_box_reorder_child_after(box, nav_fwd_, nav_back_);
+        gtk_box_reorder_child_after(box, path_entry_, nav_fwd_);
+    }
+}
+
 void FilePanel::set_status_bottom(bool bottom) {
     status_at_bottom_ = bottom;
     for (FilePanel *p : all_panels_) p->relayout();
@@ -485,6 +520,7 @@ void FilePanel::set_status_bottom(bool bottom) {
 FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     side_ = edge == Edge::Right ? 1 : 0;      // which lister: its own set of columns (see set_columns)
     root_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    g_object_add_weak_pointer(G_OBJECT(root_), reinterpret_cast<gpointer *>(&root_));   // null once destroyed
     gtk_widget_add_css_class(root_, "pane");
 
     // A click anywhere in the panel (empty space, status line, …) makes it the active one.
@@ -531,6 +567,7 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     }), this);
     gtk_box_append(GTK_BOX(path_row_), path_entry_);
     gtk_box_append(GTK_BOX(root_), path_row_);                   // the final order: relayout()
+    place_nav();
     update_nav();
     g_signal_connect(path_entry_, "activate", G_CALLBACK(on_path_entered), this);
 
@@ -1694,6 +1731,7 @@ void FilePanel::after_loaded() {
     }
     pending_select_.clear();
     apply_size_cache();
+    if (auto_fit_ && !grid_mode_ && !chat_) fit_columns();   // everything of the new folder readable
     update_status();
 }
 
@@ -1925,12 +1963,15 @@ void FilePanel::set_chat_title(const std::string &t) {
 void FilePanel::grab_list_focus() {
     if (chat_) {                                         // the chat: its text field (or the list of contacts)
         auto *f = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(chat_), "focus"));
+        if (f && !gtk_widget_get_root(f)) f = nullptr;   // a stale field not in the window any more
+        if (!gtk_widget_get_root(f ? f : chat_)) return;
         // a text field gets the focus without selecting its text: a click into it would otherwise grab the whole
         // selection and drag it away
         if (f && GTK_IS_ENTRY(f)) gtk_entry_grab_focus_without_selecting(GTK_ENTRY(f));
         else gtk_widget_grab_focus(f ? f : chat_);
         return;
     }
+    if (!gtk_widget_get_root(grid_mode_ ? grid_ : list_)) return;   // not in a window (yet)
     if (grid_mode_) {
         gtk_widget_grab_focus(grid_);
         if (n_items() > 0) set_cursor(cursor_);
@@ -2168,7 +2209,7 @@ void FilePanel::update_nav() {
     gtk_widget_set_tooltip_text(nav_fwd_, tf.c_str());
 }
 
-void FilePanel::focus_path_entry() { gtk_widget_grab_focus(path_entry_); }
+void FilePanel::focus_path_entry() { if (gtk_widget_get_root(path_entry_)) gtk_widget_grab_focus(path_entry_); }
 
 std::string FilePanel::dir_name() const {
     if (chat_) return chat_title_;

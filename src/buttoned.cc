@@ -57,6 +57,79 @@ const CommandInfo *command_at(int index) {
     return index >= 0 && index < static_cast<int>(ed->host.commands.size()) ? &ed->host.commands[index] : nullptr;
 }
 
+// The list of internal commands: one list, a heading over each group (the host gives them sorted by group).
+GtkWidget *command_dropdown() {
+    GtkStringList *names = gtk_string_list_new(nullptr);
+    for (const auto &c : ed->host.commands) gtk_string_list_append(names, c.title.c_str());
+    int group_no = 0;                                    // the number of the group (in the order of the host)
+    for (guint i = 0; i < ed->host.commands.size(); ++i) {
+        if (i > 0 && ed->host.commands[i].category != ed->host.commands[i - 1].category) ++group_no;
+        GObject *o = G_OBJECT(g_list_model_get_item(G_LIST_MODEL(names), i));
+        g_object_set_data(o, "group", const_cast<char *>(ed->host.commands[i].category.c_str()));
+        g_object_set_data(o, "group-no", GINT_TO_POINTER(group_no + 1));
+        bool first = i == 0 || ed->host.commands[i].category != ed->host.commands[i - 1].category;
+        g_object_set_data(o, "group-first", GINT_TO_POINTER(first ? 1 : 0));   // its row shows the group's name
+        g_object_unref(o);
+    }
+    // the sections: by the group number (the list is in that order already, so nothing moves)
+    GtkCustomSorter *by_group = gtk_custom_sorter_new(+[](gconstpointer a, gconstpointer b, gpointer) -> int {
+        int ga = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "group-no"));
+        int gb = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "group-no"));
+        return ga < gb ? GTK_ORDERING_SMALLER : ga > gb ? GTK_ORDERING_LARGER : GTK_ORDERING_EQUAL;
+    }, nullptr, nullptr);
+    GtkSortListModel *sections = gtk_sort_list_model_new(G_LIST_MODEL(names), nullptr);
+    gtk_sort_list_model_set_section_sorter(sections, GTK_SORTER(by_group));
+    g_object_unref(by_group);
+    GtkWidget *dd = gtk_drop_down_new(G_LIST_MODEL(sections),
+                                      gtk_property_expression_new(GTK_TYPE_STRING_OBJECT, nullptr, "string"));
+    // between two groups only a line (none above the first one)
+    GtkListItemFactory *head = gtk_signal_list_item_factory_new();
+    g_signal_connect(head, "setup", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer) {
+        GtkWidget *line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+        gtk_widget_set_margin_top(line, 6);
+        gtk_widget_set_margin_bottom(line, 6);
+        gtk_list_header_set_child(GTK_LIST_HEADER(o), line);
+    }), nullptr);
+    g_signal_connect(head, "bind", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer) {
+        gtk_widget_set_visible(gtk_list_header_get_child(GTK_LIST_HEADER(o)),
+                               gtk_list_header_get_start(GTK_LIST_HEADER(o)) > 0);
+    }), nullptr);
+    // a row of the open list: the command, and on the right of the first one of a group the group's name (dimmed)
+    GtkListItemFactory *rows = gtk_signal_list_item_factory_new();
+    g_signal_connect(rows, "setup", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer) {
+        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 24);
+        GtkWidget *title = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+        gtk_widget_set_hexpand(title, TRUE);
+        gtk_widget_set_valign(title, GTK_ALIGN_CENTER);
+        GtkWidget *group = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(group), 1.0f);
+        gtk_widget_set_valign(group, GTK_ALIGN_CENTER);
+        gtk_widget_add_css_class(group, "dim-label");    // bold by its attributes: ".heading" of the settings window
+        PangoAttrList *bold = pango_attr_list_new();      // has a top margin and a bigger font (it would sit lower)
+        pango_attr_list_insert(bold, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+        gtk_label_set_attributes(GTK_LABEL(group), bold);
+        pango_attr_list_unref(bold);
+        gtk_box_append(GTK_BOX(box), title);
+        gtk_box_append(GTK_BOX(box), group);
+        gtk_list_item_set_child(GTK_LIST_ITEM(o), box);
+    }), nullptr);
+    g_signal_connect(rows, "bind", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer) {
+        GObject *item = G_OBJECT(gtk_list_item_get_item(GTK_LIST_ITEM(o)));
+        GtkWidget *title = gtk_widget_get_first_child(gtk_list_item_get_child(GTK_LIST_ITEM(o)));
+        GtkWidget *group = gtk_widget_get_next_sibling(title);
+        gtk_label_set_text(GTK_LABEL(title), item ? gtk_string_object_get_string(GTK_STRING_OBJECT(item)) : "");
+        bool first = item && g_object_get_data(item, "group-first");
+        const char *g = item ? static_cast<const char *>(g_object_get_data(item, "group")) : nullptr;
+        gtk_label_set_text(GTK_LABEL(group), first && g ? g : "");
+    }), nullptr);
+    gtk_drop_down_set_list_factory(GTK_DROP_DOWN(dd), rows);
+    g_object_unref(rows);
+    gtk_drop_down_set_header_factory(GTK_DROP_DOWN(dd), head);
+    g_object_unref(head);
+    return dd;
+}
+
 void say(const std::string &text) { gtk_label_set_text(GTK_LABEL(ed->status), text.c_str()); }
 
 // The last "bank" of the selector is the column of path buttons.
@@ -526,10 +599,7 @@ GtkWidget *build_side(int side) {
     f.type = gtk_drop_down_new_from_strings(types);
     captioned(grid, 3, "Function", f.type);
 
-    std::vector<const char *> names;
-    for (const auto &c : ed->host.commands) names.push_back(c.title.c_str());
-    names.push_back(nullptr);
-    f.func = gtk_drop_down_new_from_strings(names.data());
+    f.func = command_dropdown();
     captioned(grid, 4, "Which internal", f.func);
     gtk_widget_set_tooltip_text(f.func,
         "This lister = the active one (with the coloured frame), the other = the other side.\n"

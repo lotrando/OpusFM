@@ -16,6 +16,7 @@ namespace buttoned {
 struct CommandInfo {
     std::string id, title;
     std::string arg_label;      // empty = the function takes no argument
+    std::string category;       // heading of its group in the list (the list comes sorted by group, then title)
 };
 
 struct Host {

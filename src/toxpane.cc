@@ -178,7 +178,9 @@ void ensure_css() {
         ".tox-in { background: alpha(currentColor, 0.08); }"
         ".tox-out { background: alpha(#3584e4, 0.30); }"
         ".tox-meta { font-size: 85%; opacity: 0.6; }"
-        ".tox-input { padding: 6px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
+        ".tox-input { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
+        ".tox-input entry { min-height: 44px; }"
+        ".tox-send { min-width: 52px; padding: 0; border-radius: 6px; }"
         ".tox-dot-on { color: #57e389; } .tox-dot-away { color: #f6d32d; } .tox-dot-off { color: alpha(currentColor, 0.35); }"
         ".tox-badge { background: #e01b24; color: white; border-radius: 9px; padding: 0 6px; font-weight: 700; }"
         ".tox-call { padding: 4px 10px; background: alpha(#26a269, 0.30); }"
@@ -610,18 +612,31 @@ void stick_bottom(View *v) {
     g_object_set_data(G_OBJECT(a), "opusfm-stick-timer", GUINT_TO_POINTER(t));
 }
 
+// To the end, at every frame until the height of the conversation has stayed the same for a few frames: a new bubble
+// gets its real height only in a later layout (otherwise its lower part stays behind the input panel).
 void scroll_bottom(View *v) {
     if (!v->scroller) return;
     stick_bottom(v);
-    g_idle_add_full(G_PRIORITY_LOW, [](gpointer p) -> gboolean {
-        auto *sw = static_cast<GtkWidget *>(p);
-        if (gtk_widget_get_parent(sw)) {
-            GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));
-            gtk_adjustment_set_value(a, gtk_adjustment_get_upper(a));
-        }
-        g_object_unref(sw);
+    auto *sw = v->scroller;
+    if (g_object_get_data(G_OBJECT(sw), "opusfm-tick")) {               // already running: count again
+        g_object_set_data(G_OBJECT(sw), "opusfm-calm", GINT_TO_POINTER(0));
+        return;
+    }
+    g_object_set_data(G_OBJECT(sw), "opusfm-calm", GINT_TO_POINTER(0));
+    guint id = gtk_widget_add_tick_callback(sw, [](GtkWidget *w, GdkFrameClock *, gpointer) -> gboolean {
+        GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(w));
+        double end = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+        double last = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "opusfm-last-upper"));
+        int calm = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "opusfm-calm"));
+        calm = static_cast<int>(gtk_adjustment_get_upper(a)) == static_cast<int>(last) ? calm + 1 : 0;
+        g_object_set_data(G_OBJECT(w), "opusfm-last-upper", GINT_TO_POINTER(static_cast<int>(gtk_adjustment_get_upper(a))));
+        g_object_set_data(G_OBJECT(w), "opusfm-calm", GINT_TO_POINTER(calm));
+        if (gtk_adjustment_get_value(a) < end) gtk_adjustment_set_value(a, end);
+        if (calm < 6) return G_SOURCE_CONTINUE;                         // 6 frames without growing: done
+        g_object_set_data(G_OBJECT(w), "opusfm-tick", nullptr);
         return G_SOURCE_REMOVE;
-    }, g_object_ref(v->scroller), nullptr);
+    }, nullptr, nullptr);
+    g_object_set_data(G_OBJECT(sw), "opusfm-tick", GUINT_TO_POINTER(id));
 }
 
 void on_reveal_clicked(GtkButton *b, gpointer vp) {
@@ -996,7 +1011,7 @@ void build_chat(View *v) {
     v->msgs = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_valign(v->msgs, GTK_ALIGN_END);
     gtk_widget_set_margin_top(v->msgs, 6);
-    gtk_widget_set_margin_bottom(v->msgs, 6);
+    gtk_widget_set_margin_bottom(v->msgs, 12);              // the last bubble keeps a gap above the input panel
     v->scroller = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(v->scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->scroller), v->msgs);
@@ -1018,6 +1033,8 @@ void build_chat(View *v) {
     gtk_box_append(GTK_BOX(in), v->entry);
     GtkWidget *send = icon_button("send", "Send (Enter)");
     gtk_widget_add_css_class(send, "suggested-action");
+    gtk_widget_add_css_class(send, "tox-send");
+    gtk_widget_set_valign(send, GTK_ALIGN_FILL);
     g_signal_connect(send, "clicked", G_CALLBACK(on_send), v);
     gtk_box_append(GTK_BOX(in), send);
     gtk_box_append(GTK_BOX(v->root), in);

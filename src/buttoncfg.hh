@@ -64,6 +64,8 @@ struct Config {
     std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
     std::string status_pos;                         // "top" / "bottom": the status line of each panel (default bottom, above the address line)
     std::string path_pos;                           // "top" / "bottom": the address line of each panel (default bottom)
+    std::string fit_auto;                           // "0": do not fit the columns to each folder that opens (default on)
+    std::string nav_left, nav_right;                // ◀ ▶ by the path of the left / right lister: "left" (default), "right", "around", "hidden"
     std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width
     std::string text_wrap;                          // "1": word wrap in the text viewer / editor
     std::string yt_audio;                           // audio format of the YouTube downloads: "opus" (default), "mp3", "m4a" ...
@@ -100,6 +102,10 @@ struct Config {
     std::string torrent_pass;                          // only without a keyring (otherwise the keyring keeps it)
     std::string github_user, github_token;             // GitHub tab (the token only without a keyring)
     std::string github_https;                          // "1" = clone with https:// (default: SSH, your key)
+    // Claude tab: the program ("" = found by itself), the e-mail for the login page, the model ("" = Claude's
+    // default; opus, sonnet, haiku …), the permissions ("" = ask, "acceptEdits" = edits without asking, "plan")
+    std::string claude_path, claude_email, claude_model, claude_perm;
+    std::string claude_voice_model, claude_voice_lang;    // dictation: whisper.cpp model ("" = found), language ("" = system)
     std::string web_adblock;                           // "0" = no blocking of ads in the web views (default: on)
     std::string web_force_dark;                        // "1" = every page dark (colours inverted, pictures kept)
     std::string web_filters;                           // addresses of WebKit content blocker lists, one per line ("" = EasyList)

@@ -526,6 +526,24 @@ GtkWidget *widget(const std::string &path) {
     return sw;
 }
 
+GtkWidget *text_widget(const std::string &src) {
+    auto *v = new View;
+    GtkWidget *sw = build_text(v, src);
+    // only the text view: the message sits in the scrolled conversation, the margins come from its bubble
+    g_object_ref(v->text);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), nullptr);
+    g_object_ref_sink(sw);
+    g_object_unref(sw);
+    for (auto set : {gtk_text_view_set_left_margin, gtk_text_view_set_right_margin, gtk_text_view_set_top_margin,
+                     gtk_text_view_set_bottom_margin})
+        set(GTK_TEXT_VIEW(v->text), 0);
+    gtk_widget_add_css_class(v->text, "md-inline");
+    GtkWidget *w = v->text;
+    g_signal_connect(w, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<View *>(p); }), v);
+    g_object_force_floating(G_OBJECT(w));   // our reference becomes the floating one: the parent that adds it owns it
+    return w;
+}
+
 void set_code_font(const std::string &desc) {
     std::string fam = "monospace";
     if (!desc.empty())
