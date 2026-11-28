@@ -102,6 +102,8 @@ struct Config {
     std::string media_fg, media_bg;                    // look of the automatic buttons of mounted media (empty = default)
     std::string torrent_url, torrent_user;             // Transmission RPC (Settings → Services); "" = localhost
     std::string torrent_pass;                          // only without a keyring (otherwise the keyring keeps it)
+    std::string torrent_sort;
+    std::string torrent_compact;                       // "1" = the Torrents tab without progress bars                          // Torrents tab: name (default), added, progress, speed, size
     std::string github_user, github_token;             // GitHub tab (the token only without a keyring)
     std::string github_https;                          // "1" = clone with https:// (default: SSH, your key)
     // Claude tab: the program ("" = found by itself), the e-mail for the login page, the model ("" = Claude's

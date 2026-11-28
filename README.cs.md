@@ -361,7 +361,10 @@ Funkce **`torrents`** otevře v aktivním listeru záložku s torrenty **Transmi
 nebo transmission-qt / -gtk se zapnutým vzdáleným přístupem (*Preferences → Remote → Allow remote access*).
 OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (jeho RPC přes HTTP).
 
-- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav.
+- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Řazení** (Sort)
+  v hlavičce záložky: podle názvu (A → Z, výchozí), přidání (nejnovější nahoře), průběhu, rychlosti nebo
+  velikosti; zapamatuje se. **Kompaktní seznam** (Settings → Services → Torrents): bez pruhů průběhu, jeden řádek
+  na torrent, rozestupy jako v listeru.
 - **Mezerník** pozastaví / spustí vybrané, **Delete** je odebere (s daty, nebo bez nich), **Enter / dvojklik** otevře
   složku torrentu ve druhém listeru (torrent s jedním souborem ukáže v jeho složce; v Settings → Services jde
   přepnout na „jen ukázat“). Tlačítka v hlavičce dělají totéž, **+** přidá magnet odkaz.

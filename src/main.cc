@@ -1733,6 +1733,13 @@ GtkWidget *build_services_page() {
     gtk_box_append(GTK_BOX(row), btns);
     gen_add(t, row);
 
+    gen_add(t, check("Compact list: no progress bars, one line per torrent (spaced like the lister)",
+                     g_state.buttons.torrent_compact == "1", [](bool on) {
+        g_state.buttons.torrent_compact = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        torrentpane::set_compact(on);
+    }));
     gen_add(t, check("Enter on a torrent opens its folder (off: shows it selected in the download folder)",
                      g_state.buttons.torrent_open != "0", [](bool on) {
         g_state.buttons.torrent_open = on ? "1" : "0";
@@ -3239,7 +3246,7 @@ void load_css() {
         ".pane columnview > header > button { min-height: 30px; padding: 4px 8px; border-radius: 0; font-weight: 600;"
         " background: alpha(#3584e4, 0.22); border-bottom: 2px solid alpha(#3584e4, 0.7); }"
         ".pane columnview > header > button:hover { background: alpha(#3584e4, 0.4); }"
-        ".button-area { padding: 2px 0 4px 0; }"
+        ".button-area { padding: 2px 0 0 0; }"   /* below: the status bar has its own 3 px: the same gap as above and at the sides */
         ".player-dock { padding: 3px 8px; background: alpha(#000, 0.25); }"
         ".player-dock scale trough { background-color: alpha(currentColor, 0.22); min-height: 5px; border-radius: 3px; }"
         ".player-dock scale highlight { min-height: 5px; border-radius: 3px; }"
@@ -5266,6 +5273,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
         FilePanel::auto_fit_ = early.fit_auto != "0";
         claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm);
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
+        torrentpane::set_compact(early.torrent_compact == "1");
+        torrentpane::set_sort(early.torrent_sort, [](const std::string &order) {   // the order of the Torrents tab
+            g_state.buttons.torrent_sort = order == "name" ? "" : order;
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
         FilePanel::nav_pos_[0] = FilePanel::nav_pos_from(early.nav_left);
         FilePanel::nav_pos_[1] = FilePanel::nav_pos_from(early.nav_right);
         FilePanel::set_up_width(early.up_width.empty() ? 36 : std::atoi(early.up_width.c_str()));

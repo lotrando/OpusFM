@@ -352,7 +352,9 @@ select photos, put the cursor on GIMP, F5, and they open in GIMP.
 -gtk with remote access on (*Preferences → Remote → Allow remote access*). OpusFM does not download anything
 itself; it shows and controls what Transmission does (its RPC over HTTP).
 
-- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state.
+- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Sort** in the head of
+  the tab: by name (A → Z, the default), added (newest first), progress, speed or size; it is remembered.
+  **Compact list** (Settings → Services → Torrents): no progress bars, one line per torrent, spaced like the lister.
 - **Space** pauses / resumes, **Delete / F8** removes (with or without the data), **Enter** opens the torrent's
   folder in the other lister. **+** adds a magnet link.
 - **F5 into the Torrents tab** adds the `.torrent` files selected in the other lister (also to a daemon on
