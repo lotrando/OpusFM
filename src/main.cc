@@ -5152,6 +5152,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     seed_config_from_user();
     migrate_ini_to_conf();
+    bcfg::ensure_default();               // first start: the default layout becomes buttons.conf (before anything reads it)
 
     // ---- file types (row colours, openers)
     if (!ftypes::load(g_state.rules)) g_state.rules = ftypes::defaults();
@@ -5317,15 +5318,14 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_paned_set_shrink_end_child(GTK_PANED(paned), FALSE);
     gtk_paned_set_position(GTK_PANED(paned), 600);
     g_state.paned = paned;
-    if (g_state.restored)
-        gtk_widget_add_tick_callback(paned, ratio_tick, new RatioFix{sv.ratio},
-                                     [](gpointer p) { delete static_cast<RatioFix *>(p); });
+    // the saved ratio of the two listers; the first start (nothing saved): half and half
+    gtk_widget_add_tick_callback(paned, ratio_tick, new RatioFix{g_state.restored ? sv.ratio : 0.5},
+                                 [](gpointer p) { delete static_cast<RatioFix *>(p); });
 
     // ---- button area: [path buttons | button bank], below it the bar with bank, time, disk, RAM
     g_state.base_banks = build_buttons();
     g_state.base_path = default_path_buttons(g_state.bar_rows);
-    bcfg::ensure_default();               // first start: the default layout becomes buttons.conf
-    bcfg::load(g_state.buttons);          // the user's own file (buttons.conf)
+    bcfg::load(g_state.buttons);          // the user's own file (buttons.conf; written at the start if there was none)
     apply_ui_css();
     g_state.bar = std::make_unique<ButtonBar>(bar_rows(), bar_cols());
     g_state.path_bar = std::make_unique<ButtonBar>(path_rows(), 1);
