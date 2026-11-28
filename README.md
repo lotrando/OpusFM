@@ -296,6 +296,11 @@ Settings → Preview); Ctrl+P again, or closing the tab, ends it.
 `--version`), **Comment** (a file note like on the Amiga, stored as an extended attribute), **Directory sizes**,
 **YouTube viewer** (search, play, download audio / video with `yt-dlp`, no account needed).
 
+**Calculator** (the function `calculator`): the normal keys and, with *Scientific*, sin / cos / tan and their
+inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. The result shows while you type; Enter or `=`
+takes it, Esc clears (and closes when empty), the copy button puts the result into the clipboard. The keyboard
+works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too).
+
 ### Magnet links
 
 The **+** of the Torrents tab adds a magnet link (one in the clipboard is already in the field). A magnet clicked

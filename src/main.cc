@@ -10,6 +10,7 @@
 #include "githubpane.hh"
 #include "claudepane.hh"
 #include "report.hh"
+#include "calc.hh"
 #include "gitops.hh"
 #include "appspane.hh"
 #include "syntaxtheme.hh"
@@ -3446,6 +3447,7 @@ const Cmd kCommands[] = {
     {"play",           "Play in the built-in mpv window",   nullptr},
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
     {"settings",       "Settings window",                   nullptr},
+    {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
     {"terminal",       "Terminal in the current folder",    nullptr},
     {"terminal_root",  "Terminal as root in the current folder (sudo)", nullptr},
@@ -3484,7 +3486,7 @@ int cmd_group(const std::string &id) {
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
-            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "as_root"},
+            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "as_root"},
             {"settings", "documentation", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
@@ -4140,6 +4142,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         });
     };
     if (id == "report")    return [] { report::open(GTK_WINDOW(g_state.win), false); };
+    if (id == "calculator") return [] { calc::open(GTK_WINDOW(g_state.win)); };
     if (id == "claude")    return [] {
         if (!claudepane::available()) {
             fileops::show_message(active_panel().window(), "Claude",

@@ -1,0 +1,18 @@
+// calc – a small calculator window: the normal keys (+ − × ÷ % ±) and a scientific panel (sin, cos, tan and their
+// inverses, ln, log, √, powers, n!, π, e, brackets; degrees / radians). The result shows while typing; Enter or "="
+// takes it, Esc clears (and closes when it is empty). The keyboard works as well as the buttons; "," and "." both
+// mean the decimal point.
+#pragma once
+
+#include <gtk/gtk.h>
+
+#include <string>
+
+namespace calc {
+
+void open(GtkWindow *parent);
+
+// The value of an expression ("2*sin(30)+1"); ok false = it cannot be computed. degrees: sin / cos / tan take degrees.
+double evaluate(const std::string &expr, bool degrees, bool *ok);
+
+}  // namespace calc

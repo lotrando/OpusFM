@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpusFM — dual-panel file manager for Linux, inspired by Directory Opus</title>
+<meta name="description" content="OpusFM: a modern open-source dual-panel file manager for Linux in GTK 4, inspired by Directory Opus 4.12 from the Amiga. Two listers, banks of colour buttons you program yourself, Git, archives, remote servers, live HTML preview and a player.">
+<meta name="keywords" content="OpusFM, file manager, Linux, GTK 4, Directory Opus, Amiga, dual-panel, open source">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<link rel="alternate" hreflang="en" href="https://opusfm.works/">
+<link rel="alternate" hreflang="cs" href="https://opusfm.works/cs/">
+<link rel="alternate" hreflang="x-default" href="https://opusfm.works/">
+<script>try{if(localStorage.getItem('opusfm-lang')==='cs')location.replace('/cs/'+location.hash)}catch(e){}</script>
+<link rel="canonical" href="https://opusfm.works/">
+<meta name="theme-color" content="#0055aa">
+<!-- link previews: Messenger, WhatsApp, Facebook, LinkedIn, Discord, Slack… -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="OpusFM">
+<meta property="og:url" content="https://opusfm.works/">
+<meta property="og:title" content="OpusFM — dual-panel file manager for Linux">
+<meta property="og:description" content="The spirit of Directory Opus 4.12 from the Amiga, reborn for Linux. Two listers, a wall of buttons you colour and program yourself.">
+<meta property="og:image" content="https://opusfm.works/img/og.jpg?v=2">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="OpusFM: two listers and the bank of coloured buttons">
+<meta property="og:locale" content="en_US">
+<!-- X / Twitter -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="OpusFM — dual-panel file manager for Linux">
+<meta name="twitter:description" content="The spirit of Directory Opus 4.12 from the Amiga, reborn for Linux.">
+<meta name="twitter:image" content="https://opusfm.works/img/og.jpg?v=2">
+<!-- Google: structured data -->
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"OpusFM","url":"https://opusfm.works/",
+ "applicationCategory":"UtilitiesApplication","operatingSystem":"Linux",
+ "description":"A modern open-source dual-panel file manager for Linux in GTK 4, inspired by Directory Opus 4.12 from the Amiga.",
+ "image":"https://opusfm.works/img/og.jpg?v=2","license":"https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
+ "inLanguage":"en"}
+</script>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20256%20256%22%20width%3D%22256%22%20height%3D%22256%22%3E%0A%20%20%0A%20%20%3Crect%20x%3D%220%22%20y%3D%220%22%20width%3D%22256%22%20height%3D%22256%22%20fill%3D%22%2324272e%22%20/%3E%0A%0A%20%20%0A%20%20%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22106%22%20height%3D%22134%22%20rx%3D%226%22%20fill%3D%22%232c3038%22%20stroke%3D%22%231e66f5%22%20stroke-width%3D%225%22%20/%3E%0A%20%20%0A%20%20%3Crect%20x%3D%2228%22%20y%3D%2232%22%20width%3D%2258%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23abb2bf%22%20/%3E%0A%20%20%3Crect%20x%3D%2228%22%20y%3D%2246%22%20width%3D%2276%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%2228%22%20y%3D%2260%22%20width%3D%2266%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%2228%22%20y%3D%2274%22%20width%3D%2272%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%2228%22%20y%3D%2288%22%20width%3D%2254%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%0A%20%20%0A%20%20%3Crect%20x%3D%22134%22%20y%3D%2216%22%20width%3D%22106%22%20height%3D%22134%22%20rx%3D%226%22%20fill%3D%22%232c3038%22%20stroke%3D%22%234b5263%22%20stroke-width%3D%224%22%20/%3E%0A%20%20%0A%20%20%3Crect%20x%3D%22146%22%20y%3D%2232%22%20width%3D%2272%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%22146%22%20y%3D%2246%22%20width%3D%2260%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%22146%22%20y%3D%2260%22%20width%3D%2276%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%22146%22%20y%3D%2274%22%20width%3D%2256%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%20%20%3Crect%20x%3D%22146%22%20y%3D%2288%22%20width%3D%2268%22%20height%3D%226%22%20rx%3D%223%22%20fill%3D%22%23636d83%22%20/%3E%0A%0A%20%20%0A%20%20%0A%20%20%3Crect%20x%3D%2216%22%20y%3D%22162%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%20%20%3Crect%20x%3D%2274%22%20y%3D%22162%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%23f5c211%22%20/%3E%0A%20%20%3Crect%20x%3D%22131%22%20y%3D%22162%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%23f5c211%22%20/%3E%0A%20%20%3Crect%20x%3D%22188%22%20y%3D%22162%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%0A%20%20%0A%20%20%3Crect%20x%3D%2216%22%20y%3D%22187%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%20%20%3Crect%20x%3D%2274%22%20y%3D%22187%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%20%20%3Crect%20x%3D%22131%22%20y%3D%22187%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%23e01b24%22%20/%3E%0A%20%20%3Crect%20x%3D%22188%22%20y%3D%22187%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%0A%20%20%0A%20%20%3Crect%20x%3D%2216%22%20y%3D%22212%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%23c01c28%22%20/%3E%0A%20%20%3Crect%20x%3D%2274%22%20y%3D%22212%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%20%20%3Crect%20x%3D%22131%22%20y%3D%22212%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%234b5263%22%20/%3E%0A%20%20%3Crect%20x%3D%22188%22%20y%3D%22212%22%20width%3D%2252%22%20height%3D%2220%22%20rx%3D%225%22%20fill%3D%22%231e66f5%22%20/%3E%0A%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="image" type="image/webp" fetchpriority="high"
+  imagesrcset="/img/2026-11-28-191345-800.webp 800w, /img/2026-11-28-191345-1600.webp 1600w, /img/2026-11-28-191345-2560.webp 2560w"
+  imagesizes="(max-width:1240px) 92vw, 1200px">
+<!-- fonts load without blocking the first paint -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&family=Roboto+Condensed:wght@400;500&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&family=Roboto+Condensed:wght@400;500&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"></noscript>
+<style>
+:root{--bg:#141518;--panel:#1f2125;--panel2:#272a2f;--ink:#ecebe8;--dim:#a2a09b;--line:#363940;--blue:#0055aa;--sky:#8fbcf0;
+--y:#f6d32d;--o:#ff7800;--b:#62a0ea;--g:#2ec27e;--p:#dc8add;--r:#e01b24;--a:#f0a040;--v:#9141ac}
+*{box-sizing:border-box;margin:0}
+html{color-scheme:dark}
+body{min-height:100vh;background:var(--bg);color:var(--ink);font:400 18px/1.55 "Roboto Condensed",system-ui,sans-serif;overflow-x:hidden;display:flex;flex-direction:column}
+a{color:var(--sky)}
+/* drifting colour blobs */
+.blobs{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.blobs i{position:absolute;border-radius:50%;filter:blur(90px);opacity:.33;animation:drift 22s ease-in-out infinite alternate}
+.blobs i:nth-child(1){width:46vw;height:46vw;left:-12vw;top:-14vw;background:var(--blue)}
+.blobs i:nth-child(2){width:34vw;height:34vw;right:-10vw;top:10vh;background:var(--v);animation-duration:27s}
+.blobs i:nth-child(3){width:30vw;height:30vw;left:30vw;bottom:-16vw;background:var(--o);opacity:.2;animation-duration:31s}
+@keyframes drift{to{transform:translate(6vw,5vh) scale(1.15)}}
+/* top bar: the title bar of OpusFM */
+header{position:relative;z-index:2;background:var(--blue);display:flex;align-items:center;gap:12px;padding:8px 18px;box-shadow:0 2px 0 rgba(0,0,0,.35)}
+header .t{font:700 15px "JetBrains Mono",monospace;letter-spacing:.02em;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .mini{width:26px;height:26px;border-radius:5px;overflow:hidden;flex:none}
+header .mini svg{width:100%;height:100%;display:block}
+.langs{display:flex;gap:4px;justify-content:center;margin-top:14px}
+.langs a{text-decoration:none;font:700 13px "JetBrains Mono",monospace;color:var(--dim);background:transparent;border:1px solid var(--line);border-radius:4px;padding:4px 9px;cursor:pointer}
+.langs a[aria-current=page]{background:var(--sky);color:#10243d;border-color:var(--sky)}
+main{position:relative;z-index:1;flex:1;display:grid;grid-template-columns:1fr;gap:clamp(34px,5vw,60px);align-content:start;justify-items:center;text-align:center;
+  max-width:1240px;margin:0 auto;padding:clamp(34px,6vw,80px) clamp(18px,4vw,40px)}
+main>section:first-child{max-width:820px;display:flex;flex-direction:column;align-items:center}
+.chips{justify-content:center}
+.logo{width:clamp(84px,9vw,112px);aspect-ratio:1;border-radius:18px;overflow:hidden;box-shadow:0 18px 50px -12px rgba(30,102,245,.6);animation:pop .9s cubic-bezier(.2,1.4,.4,1) both}
+.logo-svg{width:100%;height:100%;display:block}
+@keyframes pop{from{transform:scale(.6) rotate(-8deg);opacity:0}}
+.badge{display:inline-flex;align-items:center;gap:9px;margin:0 0 16px;font:500 17px "Roboto Condensed",system-ui,sans-serif;
+  color:var(--y);border:1px solid rgba(246,211,45,.45);background:rgba(246,211,45,.08);padding:6px 12px;border-radius:999px}
+.badge b{width:8px;height:8px;border-radius:50%;background:var(--y);box-shadow:0 0 0 0 rgba(246,211,45,.7);animation:pulse 1.8s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 10px rgba(246,211,45,0)}100%{box-shadow:0 0 0 0 rgba(246,211,45,0)}}
+h1{font:900 clamp(50px,7.5vw,96px)/.95 Inter,sans-serif;letter-spacing:-.04em}
+h1 .dom{display:block;font-size:.36em;letter-spacing:-.01em;margin-top:12px;color:var(--sky)}
+h1 .dom em{font-style:normal;color:var(--y)}
+.lead{font-size:clamp(19px,1.8vw,23px);color:#d6d4cf;margin:22px 0 0;max-width:34em}
+.soon{margin:18px 0 0;font-size:clamp(19px,1.8vw,23px);color:var(--sky)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0 0;padding:0;list-style:none}
+.chips li{font:500 14px "JetBrains Mono",monospace;padding:6px 11px;border-radius:5px;background:var(--panel2);border:1px solid var(--line);color:#d8d6d1}
+.chips li::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;background:var(--c,var(--sky));vertical-align:1px}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.btn{display:inline-flex;align-items:center;gap:9px;font:700 16px Inter,sans-serif;text-decoration:none;padding:13px 20px;border-radius:6px;transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-2px)}
+.btn.pri{background:var(--y);color:#1d1b12;box-shadow:0 10px 30px -10px rgba(246,211,45,.6)}
+.btn.sec{border:1px solid var(--line);color:var(--ink);background:rgba(255,255,255,.03)}
+.btn.sec span{font:500 12px "JetBrains Mono",monospace;color:var(--dim)}
+
+/* the animated OpusFM */
+.app{border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 40px 90px -30px rgba(0,0,0,.9);overflow:hidden;
+  transform:perspective(1400px) rotateY(-9deg) rotateX(4deg);transition:transform .6s;font:500 12.5px "JetBrains Mono",monospace}
+.app:hover{transform:none}
+@media(max-width:900px){.app{transform:none}}
+.listers{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px}
+.lister{background:#1a1c20;border:1px solid var(--line);border-radius:4px;min-height:236px;display:flex;flex-direction:column}
+.lister.act{border-color:var(--b)}
+.path{padding:6px 9px;border-bottom:1px solid var(--line);color:var(--sky);display:flex;gap:7px;align-items:center;white-space:nowrap;overflow:hidden}
+.path i{flex:none}
+.path i{font-style:normal;color:#5d6a7d}
+.rows{flex:1;padding:4px 0;position:relative}
+.row{display:flex;justify-content:space-between;gap:8px;padding:3px 9px;color:#c9c7c2;white-space:nowrap;transition:background .25s,color .25s,opacity .4s,transform .4s}
+.row span:last-child{color:#7f8792}
+.row.dir{color:var(--b)}
+.row.sel{background:#2d4a72;color:#fff}
+.row.new{animation:land .5s ease-out both}
+@keyframes land{from{opacity:0;transform:translateX(-24px)}}
+.row.gone{opacity:.25}
+.status{border-top:1px solid var(--line);padding:5px 9px;color:var(--dim);text-align:center;font-size:11.5px}
+.job{margin:0 6px 6px;border:1px solid var(--line);border-radius:4px;padding:8px 10px;background:#1a1c20;display:flex;align-items:center;gap:10px;opacity:0;transition:opacity .3s}
+.job.on{opacity:1}
+.bar{flex:1;height:12px;border-radius:3px;background:#2a2d33;overflow:hidden}
+.bar b{display:block;height:100%;width:0;background:var(--b);
+  background-image:linear-gradient(135deg,rgba(255,255,255,.22) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.22) 50%,rgba(255,255,255,.22) 75%,transparent 75%,transparent);
+  background-size:24px 24px;animation:stripes .8s linear infinite}
+@keyframes stripes{to{background-position:24px 0}}
+.job .pct{width:38px;text-align:right;color:#fff}
+.bank{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;padding:0 6px 6px}
+.bank span{font:500 11.5px Inter,sans-serif;text-align:center;padding:6px 2px;border-radius:3px;color:#111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:filter .2s,transform .2s}
+.bank span.hit{filter:brightness(1.35);transform:translateY(1px)}
+.cap{margin-top:14px;text-align:center;color:var(--dim);font-size:15px}
+
+.shot{width:100%;max-width:1200px}
+.stage{perspective:1600px}
+.win{margin:0;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#000;cursor:zoom-in;transform-origin:50% 100%;
+  box-shadow:0 40px 100px -30px rgba(0,0,0,.9),0 0 0 1px rgba(143,188,240,.08);will-change:transform}
+.win{position:relative}
+.win img{display:block;width:100%;height:auto;opacity:0;transition:opacity 1.2s ease}
+.win img+img{position:absolute;inset:0}
+.win img.on{opacity:1}
+@media (prefers-reduced-motion: reduce){.win img{transition:none}}
+.lb{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:2vmin;background:rgba(10,11,14,.93);
+  backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .3s;cursor:zoom-out}
+.lb.on{opacity:1;pointer-events:auto}
+.lb img{max-width:100%;max-height:100%;border:1px solid var(--line);border-radius:6px;transform:scale(.92);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.lb.on img{transform:none}
+/* offer of the Czech page to Czech browsers */
+.hint{position:relative;z-index:3;display:flex;justify-content:center;align-items:center;gap:14px;padding:8px 14px;background:var(--blue);font:500 16px "Roboto Condensed",system-ui,sans-serif}
+.hint[hidden]{display:none}
+.hint a{color:#fff;text-decoration:none;border-bottom:1px solid rgba(255,255,255,.5)}
+.hint button{background:none;border:0;color:#cfe0f5;font-size:22px;line-height:1;cursor:pointer;padding:0 4px}
+/* in-page navigation */
+.nav{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin-top:26px;font:500 15px "JetBrains Mono",monospace}
+.nav a{text-decoration:none;border-bottom:1px solid rgba(143,188,240,.35)}
+.nav a:hover{border-bottom-color:var(--sky)}
+/* sections with H2 headings */
+h2{font:900 clamp(28px,3.4vw,40px)/1.1 Inter,sans-serif;letter-spacing:-.025em;margin-bottom:14px}
+.sec{width:100%;max-width:1100px;scroll-margin-top:24px}
+.sec>p{color:#d6d4cf;max-width:44em;margin:0 auto}
+.shot h2{margin-bottom:22px}
+.feats{display:flex;flex-wrap:wrap;justify-content:center;gap:14px;margin-top:28px;text-align:left}
+.feat{flex:0 1 calc((100% - 28px)/3);background:rgba(31,33,37,.82);border:1px solid var(--line);border-top:3px solid var(--c,var(--sky));border-radius:6px;padding:16px 18px}
+.feat h3{font:700 19px/1.25 Inter,sans-serif;margin-bottom:6px}
+.feat p{color:#cfcdc8;font-size:16.5px}
+@media(max-width:980px){.feat{flex-basis:calc((100% - 14px)/2)}}
+@media(max-width:640px){.feat{flex-basis:100%}}
+.about p+p{margin-top:12px}
+footer{position:relative;z-index:1;text-align:center;padding:22px 18px 30px;color:var(--dim);font-size:15px;border-top:1px solid rgba(255,255,255,.06)}
+footer .slogan{font:700 clamp(11px,3vw,19px) Inter,sans-serif;color:var(--sky);margin-bottom:8px}
+footer .slogan a{color:var(--a);text-decoration:none;border-bottom:1px solid rgba(240,160,64,.4)}
+footer .slogan a:hover{border-bottom-color:var(--a)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="hint" id="hint" lang="cs" hidden><a href="/cs/" hreflang="cs">Česky? Přepnout do češtiny →</a><button type="button" aria-label="Zavřít">×</button></div>
+<div class="blobs" aria-hidden="true"><i></i><i></i><i></i></div>
+
+
+<main>
+  <section>
+    <div class="logo" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="logo-svg" aria-hidden="true">
+  
+  <rect x="0" y="0" class="logo-svg" aria-hidden="true" fill="#24272e" />
+
+  
+  <rect x="16" y="16" width="106" height="134" rx="6" fill="#2c3038" stroke="#1e66f5" stroke-width="5" />
+  
+  <rect x="28" y="32" width="58" height="6" rx="3" fill="#abb2bf" />
+  <rect x="28" y="46" width="76" height="6" rx="3" fill="#636d83" />
+  <rect x="28" y="60" width="66" height="6" rx="3" fill="#636d83" />
+  <rect x="28" y="74" width="72" height="6" rx="3" fill="#636d83" />
+  <rect x="28" y="88" width="54" height="6" rx="3" fill="#636d83" />
+
+  
+  <rect x="134" y="16" width="106" height="134" rx="6" fill="#2c3038" stroke="#4b5263" stroke-width="4" />
+  
+  <rect x="146" y="32" width="72" height="6" rx="3" fill="#636d83" />
+  <rect x="146" y="46" width="60" height="6" rx="3" fill="#636d83" />
+  <rect x="146" y="60" width="76" height="6" rx="3" fill="#636d83" />
+  <rect x="146" y="74" width="56" height="6" rx="3" fill="#636d83" />
+  <rect x="146" y="88" width="68" height="6" rx="3" fill="#636d83" />
+
+  
+  
+  <rect x="16" y="162" width="52" height="20" rx="5" fill="#4b5263" />
+  <rect x="74" y="162" width="52" height="20" rx="5" fill="#f5c211" />
+  <rect x="131" y="162" width="52" height="20" rx="5" fill="#f5c211" />
+  <rect x="188" y="162" width="52" height="20" rx="5" fill="#4b5263" />
+
+  
+  <rect x="16" y="187" width="52" height="20" rx="5" fill="#4b5263" />
+  <rect x="74" y="187" width="52" height="20" rx="5" fill="#4b5263" />
+  <rect x="131" y="187" width="52" height="20" rx="5" fill="#e01b24" />
+  <rect x="188" y="187" width="52" height="20" rx="5" fill="#4b5263" />
+
+  
+  <rect x="16" y="212" width="52" height="20" rx="5" fill="#c01c28" />
+  <rect x="74" y="212" width="52" height="20" rx="5" fill="#4b5263" />
+  <rect x="131" y="212" width="52" height="20" rx="5" fill="#4b5263" />
+  <rect x="188" y="212" width="52" height="20" rx="5" fill="#1e66f5" />
+</svg></div>
+    <h1>OpusFM<span class="dom">opusfm<em>.works</em></span></h1>
+    <p class="lead">The spirit of Directory Opus 4.12 from the Amiga, reborn for Linux. Two listers, a wall of buttons you colour and configure yourself - and everything else a file manager should have done long ago.</p>
+    <p class="soon">Soon in the open-source world — something to look forward to.</p>
+    <ul class="chips">
+      <li style="--c:var(--b)">GTK 4 · C++17</li>
+      <li style="--c:var(--y)">Button banks</li>
+      <li style="--c:var(--g)">Git · GitHub</li>
+      <li style="--c:var(--o)">Live HTML</li>
+      <li style="--c:var(--p)">Player</li>
+      <li style="--c:var(--r)">Torrents</li>
+      <li style="--c:var(--v)">Tox</li>
+      <li style="--c:var(--o)">Claude AI</li>
+      <li style="--c:var(--a)">Archives · servers</li>
+    </ul>
+    <nav class="nav" aria-label="Sections">
+      <a href="/#screenshots">Screenshots</a>
+      <a href="/#features">Features</a>
+      <a href="/#directory-opus">Why Directory Opus 4.12</a>
+    </nav>
+  </section>
+
+  <section class="shot sec" id="screenshots">
+    <h2>Screenshots of the file manager</h2>
+    <div class="stage"><figure class="win" id="win">
+      <img class="on" src="/img/2026-11-28-191345-1600.webp"
+        srcset="/img/2026-11-28-191345-800.webp 800w, /img/2026-11-28-191345-1600.webp 1600w, /img/2026-11-28-191345-2560.webp 2560w"
+        sizes="(max-width:1240px) 92vw, 1200px" width="2560" height="1440" fetchpriority="high" decoding="async"
+        alt="OpusFM: two listers, the path line, the status lines and the bank of coloured buttons">
+      <img src="/img/2026-11-28-191413-1600.webp"
+        srcset="/img/2026-11-28-191413-800.webp 800w, /img/2026-11-28-191413-1600.webp 1600w, /img/2026-11-28-191413-2560.webp 2560w"
+        sizes="(max-width:1240px) 92vw, 1200px" width="2560" height="1440" loading="lazy" decoding="async" alt="OpusFM screenshot">
+      <img src="/img/2026-11-28-191509-1600.webp"
+        srcset="/img/2026-11-28-191509-800.webp 800w, /img/2026-11-28-191509-1600.webp 1600w, /img/2026-11-28-191509-2560.webp 2560w"
+        sizes="(max-width:1240px) 92vw, 1200px" width="2560" height="1440" loading="lazy" decoding="async" alt="OpusFM screenshot">
+    </figure></div>
+    <p class="cap">The real thing — click to see it big.</p>
+  </section>
+
+  <section class="sec" id="features">
+    <h2>Features of the dual-panel file manager</h2>
+    <p>Everything for working with files in one window: two listers, built-in viewers and a player, archives and remote servers, Git, torrents, chat and the AI assistant Claude.</p>
+    <div class="feats">
+      <article class="feat" style="--c:var(--b)">
+        <h3>Two listers with tabs</h3>
+        <p>Two panels side by side, each with its own tabs. One is the source, the other the target: copy, move and compare in a moment.</p>
+      </article>
+      <article class="feat" style="--c:var(--y)">
+        <h3>Banks of buttons you program</h3>
+        <p>A grid of coloured buttons in several banks. Every button has a function for the left and the right click, its own colours and shortcut.</p>
+      </article>
+      <article class="feat" style="--c:var(--o)">
+        <h3>Viewers, editor and live HTML</h3>
+        <p>Text viewer and editor, picture viewer, Markdown viewer, a preview window and an HTML page viewer that refreshes as you save.</p>
+      </article>
+      <article class="feat" style="--c:var(--p)">
+        <h3>Video and music player</h3>
+        <p>A built-in player based on mpv plays video and music right inside the file manager.</p>
+      </article>
+      <article class="feat" style="--c:var(--a)">
+        <h3>Archives as folders</h3>
+        <p>Enter opens zip, tar, 7z, rar, deb or rpm as an ordinary folder, and you copy files out of it like from a disk.</p>
+      </article>
+      <article class="feat" style="--c:var(--sky)">
+        <h3>Remote servers: SFTP, FTP, SMB, WebDAV</h3>
+        <p>Servers open as folders. Saved connections keep their passwords in the system keyring, never in a file.</p>
+      </article>
+      <article class="feat" style="--c:var(--g)">
+        <h3>Git and GitHub</h3>
+        <p>The state of every file in a column, pull, push, commit, history and diff on buttons, and your GitHub repositories in a tab.</p>
+      </article>
+      <article class="feat" style="--c:var(--r)">
+        <h3>Torrents with Transmission</h3>
+        <p>A tab shows and controls the torrents of Transmission, also on another computer; magnet links are added with one key.</p>
+      </article>
+      <article class="feat" style="--c:var(--v)">
+        <h3>Tox chat and calls</h3>
+        <p>Private messages, files and voice calls over Tox, with no server in between. Send files straight from the other lister.</p>
+      </article>
+      <article class="feat" style="--c:var(--o)">
+        <h3>Claude, the AI assistant, in a tab</h3>
+        <p>Connect your <a href="https://www.anthropic.com/claude-code">Claude Code</a> account and Claude works in the folder of the lister: it reads, writes and runs commands, always after asking you. Files are added with Copy (F5), and you can dictate instead of typing.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="sec about" id="directory-opus">
+    <h2>Inspired by Directory Opus 4.12 from the Amiga</h2>
+    <p><a href="https://en.wikipedia.org/wiki/Directory_Opus">Directory Opus 4.12</a> was the file manager of the Amiga: two lists of files and a wall of buttons that did exactly what you told them. OpusFM brings that way of working to a modern Linux desktop, built on <a href="https://www.gtk.org/">GTK 4</a>.</p>
+    <p>It is free and open-source software under the <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.html">GPL-2</a> licence. See the <a href="/#screenshots">screenshots</a> or the list of <a href="/#features">features</a>.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="slogan">OpusFM: made by a <a href="https://github.com/lotrando">Human</a> with an idea, with help from <a href="https://www.anthropic.com/claude">Opus</a></div>
+  Free software (GPL-2), written entirely from scratch: no code from Directory Opus 4.12 or any other program.
+  Not affiliated with GPSoftware.
+  <nav class="langs" aria-label="Language">
+    <a href="/" hreflang="en" aria-current="page">EN</a>
+    <a href="/cs/" hreflang="cs" lang="cs">CZ</a>
+  </nav>
+</footer>
+
+<script>
+(() => {
+  // a click on EN / CZ is remembered: the English page then sends a Czech choice straight to /cs/
+  document.querySelectorAll('a[hreflang]').forEach(a => a.addEventListener('click', () => {
+    try { localStorage.setItem('opusfm-lang', a.hreflang); } catch (e) {}
+  }));
+  // a Czech browser without a choice yet: offer the Czech page (× keeps English)
+  const hint = document.getElementById('hint');
+  let saved = null;
+  try { saved = localStorage.getItem('opusfm-lang'); } catch (e) {}
+  if (!saved && /^cs\b/i.test(navigator.language || '')) hint.hidden = false;
+  hint.querySelector('button').addEventListener('click', () => {
+    hint.hidden = true;
+    try { localStorage.setItem('opusfm-lang', 'en'); } catch (e) {}
+  });
+
+  // the screenshot: straight, leans back a little as the page scrolls; a click shows it over the whole screen
+  const win = document.getElementById('win');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lean = () => {
+    const r = win.parentElement.getBoundingClientRect();
+    const p = still ? 0 : Math.max(0, Math.min(1, (innerHeight * 0.55 - r.top) / (r.height + innerHeight * 0.3)));
+    win.style.transform = `rotateX(${(p * 26).toFixed(2)}deg) scale(${(1 - p * 0.06).toFixed(3)})`;
+  };
+  addEventListener('scroll', () => requestAnimationFrame(lean), { passive: true });
+  addEventListener('resize', lean); lean();
+  const lb = document.createElement('div'); lb.className = 'lb'; lb.innerHTML = '<img alt="">';
+  document.body.appendChild(lb);
+  // the screenshots take turns every 5 s (cross-fade); paused while the big view is open
+  const shots = [...win.querySelectorAll('img')];
+  let cur = 0;
+  setInterval(() => {
+    if (lb.classList.contains('on') || document.hidden) return;
+    shots[cur].classList.remove('on');
+    cur = (cur + 1) % shots.length;
+    shots[cur].classList.add('on');
+  }, 5000);
+  win.addEventListener('click', () => { const i = shots[cur]; lb.firstChild.src = i.currentSrc || i.src; lb.firstChild.alt = i.alt; lb.classList.add('on'); });
+  lb.addEventListener('click', () => lb.classList.remove('on'));
+  addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('on'); });
+})();
+</script>
+</body>
+</html>

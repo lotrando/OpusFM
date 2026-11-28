@@ -297,6 +297,13 @@ stránku (barvy se převrátí, obrázky zůstanou).
 textu, obsah složky nebo informace o souboru. Otevře se jako **záložka druhého listeru** (nebo v okně, podle
 nastavení); znovu Ctrl+P nebo zavření záložky ho ukončí. Klávesnice zůstává v hlavním okně.
 
+### Kalkulačka
+
+Funkce **`calculator`** otevře kalkulačku: běžná tlačítka a s přepínačem *Scientific* i sin / cos / tan a inverzní
+funkce, ln, log, √, mocniny, n!, π, e, závorky, stupně nebo radiány. Výsledek se ukazuje už při psaní; Enter nebo
+`=` ho potvrdí, Esc smaže (a když je prázdno, zavře ji), tlačítko kopírování dá výsledek do schránky. Píše se i
+z klávesnice (`,` i `.` je desetinná čárka; funguje i `2π`, `3(4+1)`, `200*15%`).
+
 ### Magnet linky
 
 Tlačítko **+** v záložce Torrents přidá magnet link (ten ze schránky je už v poli). Magnet, na který klikneš na
