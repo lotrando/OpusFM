@@ -1326,15 +1326,35 @@ const char *player_key_action(guint keyval, GdkModifierType state) {
     return nullptr;
 }
 
-// A key as written in buttons.conf ("<Control>f") the way people read it ("Ctrl+F").
+// A key as written in buttons.conf ("<Control>f") the way people read it ("Ctrl+F"), always in English like the
+// rest of OpusFM (GTK's own labels follow the system language: "Mezerník", "Šipka doleva" …).
 std::string key_label(const std::string &accel) {
     guint k = 0;
     GdkModifierType m = static_cast<GdkModifierType>(0);
     if (accel.empty() || !gtk_accelerator_parse(accel.c_str(), &k, &m) || !k) return accel;
-    gchar *l = gtk_accelerator_get_label(k, m);
-    std::string s = l ? l : accel;
-    g_free(l);
-    return s;
+    std::string s;
+    if (m & GDK_CONTROL_MASK) s += "Ctrl+";
+    if (m & GDK_ALT_MASK) s += "Alt+";
+    if (m & GDK_SUPER_MASK) s += "Super+";
+    if (m & GDK_SHIFT_MASK) s += "Shift+";
+    static const std::pair<guint, const char *> names[] = {
+        {GDK_KEY_Escape, "Esc"}, {GDK_KEY_space, "Space"}, {GDK_KEY_Return, "Enter"}, {GDK_KEY_KP_Enter, "Enter"},
+        {GDK_KEY_Left, "←"}, {GDK_KEY_Right, "→"}, {GDK_KEY_Up, "↑"}, {GDK_KEY_Down, "↓"},
+        {GDK_KEY_Page_Up, "PgUp"}, {GDK_KEY_Page_Down, "PgDn"}, {GDK_KEY_Home, "Home"}, {GDK_KEY_End, "End"},
+        {GDK_KEY_Delete, "Delete"}, {GDK_KEY_Insert, "Insert"}, {GDK_KEY_BackSpace, "Backspace"}, {GDK_KEY_Tab, "Tab"},
+        {GDK_KEY_comma, ","}, {GDK_KEY_period, "."}, {GDK_KEY_question, "?"}, {GDK_KEY_slash, "/"},
+        {GDK_KEY_minus, "−"}, {GDK_KEY_plus, "+"}, {GDK_KEY_equal, "="},
+    };
+    for (const auto &n : names)
+        if (k == n.first) return s + n.second;
+    guint32 ch = gdk_keyval_to_unicode(gdk_keyval_to_upper(k));
+    if (ch && g_unichar_isgraph(ch)) {                       // letters and digits: as on the key, in capitals
+        char buf[8];
+        buf[g_unichar_to_utf8(ch, buf)] = '\0';
+        return s + buf;
+    }
+    const char *nm = gdk_keyval_name(k);                     // F1 … F12 and the rest: their (English) names
+    return s + (nm ? nm : accel.c_str());
 }
 
 // Settings → Player → Keys: one key of the player; the field takes the key pressed in it (like the shortcut of a
@@ -1345,10 +1365,7 @@ std::string player_key_label(int i) {
     guint k = 0;
     GdkModifierType m = static_cast<GdkModifierType>(0);
     if (!gtk_accelerator_parse(a.c_str(), &k, &m) || !k) return a;
-    gchar *l = gtk_accelerator_get_label(k, m);
-    std::string s = l ? l : a;
-    g_free(l);
-    return s;
+    return key_label(a);
 }
 
 GtkWidget *player_key_row(int i) {
@@ -3393,7 +3410,16 @@ bool player_key_press(guint keyval, GdkModifierType state, GtkWidget *focus) {
     return true;
 }
 
+void open_shortcuts();
+
 gboolean on_key(GtkEventControllerKey *c, guint keyval, guint, GdkModifierType state, gpointer) {
+    // Ctrl+? (the keyboard shortcuts) wherever the focus is: "?" is Shift+/ on an English keyboard (some setups
+    // report the slash with Shift), Shift+, on a Czech one; Ctrl+F1 too. Esc in the dialog closes it.
+    if ((state & GDK_CONTROL_MASK) && !(state & GDK_ALT_MASK) &&
+        (keyval == GDK_KEY_question || keyval == GDK_KEY_F1 || (keyval == GDK_KEY_slash && (state & GDK_SHIFT_MASK)))) {
+        open_shortcuts();
+        return TRUE;
+    }
     {
         GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
         GtkWidget *focus = w ? gtk_root_get_focus(GTK_ROOT(w)) : nullptr;
@@ -3970,6 +3996,7 @@ void open_in_html() {
 
 // The documentation (README.md, installed with the program) in the Markdown viewer.
 // ---- Keyboard shortcuts (Ctrl+? / Ctrl+F1, the function "shortcuts"): every key of OpusFM in one window ----
+void open_documentation();
 struct KeyRow { const char *keys, *what; };
 struct KeyGroup { const char *title; std::vector<KeyRow> rows; };
 
@@ -4006,10 +4033,9 @@ const std::vector<KeyGroup> &key_groups() {
 
 void open_shortcuts() {
     GtkWidget *win = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(win), "OpusFM – keyboard shortcuts");
+    dlgframe::header(GTK_WINDOW(win), "OpusFM – keyboard shortcuts");   // the title bar of OpusFM's dialogs, with ✕
     gtk_window_set_transient_for(GTK_WINDOW(win), GTK_WINDOW(g_state.win));
     gtk_window_set_modal(GTK_WINDOW(win), TRUE);          // a dialog over OpusFM: Esc closes it
-    gtk_window_set_default_size(GTK_WINDOW(win), 1000, 760);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(win), TRUE);
     static bool css = false;
     if (!css) {
@@ -4049,58 +4075,89 @@ void open_shortcuts() {
         }
     if (!own.rows.empty()) groups.push_back(own);
 
-    GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 28);
-    gtk_widget_set_margin_start(cols, 20);
-    gtk_widget_set_margin_end(cols, 20);
-    gtk_widget_set_margin_top(cols, 14);
-    gtk_widget_set_margin_bottom(cols, 14);
-    GtkWidget *col[2];
+    // the groups as cards (like the settings), in three columns of about the same height; the keys of all the cards
+    // one width, so the descriptions start at one line; lines do not wrap (wrapped lines made GTK guess a far too
+    // tall window)
+    GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_box_set_homogeneous(GTK_BOX(cols), TRUE);
+    constexpr int kCols = 3;                           // wide and low: all of it fits a screen without scrolling
+    GtkWidget *col[kCols];
+    int height[kCols] = {0, 0, 0};
     for (GtkWidget *&c : col) {
-        c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-        gtk_widget_set_hexpand(c, TRUE);
+        c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+        gtk_widget_set_valign(c, GTK_ALIGN_START);
         gtk_box_append(GTK_BOX(cols), c);
     }
-    size_t total = 0, half = 0;
-    for (const KeyGroup &g : groups) total += g.rows.size() + 2;
-    for (const KeyGroup &g : groups) {
-        GtkWidget *c = half < total / 2 ? col[0] : col[1];
-        half += g.rows.size() + 2;
-        GtkWidget *t = gtk_label_new(g.title);
-        gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
-        gtk_label_set_wrap(GTK_LABEL(t), TRUE);
-        gtk_widget_add_css_class(t, "keys-title");
-        gtk_box_append(GTK_BOX(c), t);
+    GtkSizeGroup *caps = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+    // which column each card goes to: the biggest cards first, each into the shortest column (even heights);
+    // within a column the cards keep their order
+    std::vector<int> column_of(groups.size(), 0);
+    {
+        std::vector<size_t> by_size(groups.size());
+        for (size_t i = 0; i < by_size.size(); ++i) by_size[i] = i;
+        std::stable_sort(by_size.begin(), by_size.end(),
+                         [&](size_t x, size_t y) { return groups[x].rows.size() > groups[y].rows.size(); });
+        for (size_t i : by_size) {
+            int side = static_cast<int>(std::min_element(height, height + kCols) - height);
+            column_of[i] = side;
+            height[side] += static_cast<int>(groups[i].rows.size()) + 3;
+        }
+    }
+    for (size_t gi = 0; gi < groups.size(); ++gi) {
+        const KeyGroup &g = groups[gi];
+        int side = column_of[gi];
         GtkWidget *grid = gtk_grid_new();
-        gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
-        gtk_grid_set_row_spacing(GTK_GRID(grid), 5);
+        gtk_grid_set_column_spacing(GTK_GRID(grid), 16);
+        gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
         int r = 0;
         for (const KeyRow &k : g.rows) {
             GtkWidget *kl = gtk_label_new(k.keys);
             gtk_widget_add_css_class(kl, "keycap");
             gtk_widget_set_halign(kl, GTK_ALIGN_START);
+            GtkWidget *cell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   // the key at its natural width
+            gtk_box_append(GTK_BOX(cell), kl);
+            gtk_size_group_add_widget(caps, cell);
             GtkWidget *wl = gtk_label_new(k.what);
             gtk_label_set_xalign(GTK_LABEL(wl), 0.0f);
-            gtk_label_set_wrap(GTK_LABEL(wl), TRUE);
             gtk_widget_set_hexpand(wl, TRUE);
-            gtk_grid_attach(GTK_GRID(grid), kl, 0, r, 1, 1);
+            gtk_grid_attach(GTK_GRID(grid), cell, 0, r, 1, 1);
             gtk_grid_attach(GTK_GRID(grid), wl, 1, r, 1, 1);
             ++r;
         }
-        gtk_box_append(GTK_BOX(c), grid);
+        gtk_box_append(GTK_BOX(col[side]), settingsui::card(g.title, grid));
     }
-    GtkWidget *note = gtk_label_new("The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and work always. "
-                                    "A shortcut of your own button wins over a key of OpusFM. Esc closes this window.");
-    gtk_label_set_wrap(GTK_LABEL(note), TRUE);
+    g_object_unref(caps);
+    GtkWidget *note = gtk_label_new("The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and work always  ·  "
+                                    "A shortcut of your own button wins over a key of OpusFM  ·  Esc closes this window");
     gtk_label_set_xalign(GTK_LABEL(note), 0.0f);
-    gtk_widget_add_css_class(note, "keys-note");
-    gtk_widget_set_margin_start(note, 20);
-    gtk_widget_set_margin_end(note, 20);
-    gtk_widget_set_margin_bottom(note, 12);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(note, TRUE);
+    settingsui::note(note);
+    // the bottom line: the note across, Documentation and Close at its right end
+    GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(foot), note);
+    GtkWidget *doc = gtk_button_new_with_label("Documentation (F1)");
+    g_signal_connect_swapped(doc, "clicked", G_CALLBACK(+[](GtkWindow *w) {
+        gtk_window_close(w);
+        open_documentation();
+    }), win);
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    gtk_widget_add_css_class(close, "suggested-action");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_close), win);
+    for (GtkWidget *b : {doc, close}) {
+        gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(foot), b);
+    }
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    settingsui::page_margin(box);
+    gtk_widget_set_margin_start(box, 22);
+    gtk_widget_set_margin_end(box, 22);
     gtk_box_append(GTK_BOX(box), cols);
-    gtk_box_append(GTK_BOX(box), note);
+    gtk_box_append(GTK_BOX(box), foot);
     GtkWidget *sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);   // as big as its content …
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+    // … as high as it needs (the compositor keeps it on the screen; a small screen scrolls)
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), box);
     gtk_window_set_child(GTK_WINDOW(win), sw);
     GtkEventController *kc = gtk_event_controller_key_new();
@@ -6228,6 +6285,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_window_set_child(GTK_WINDOW(win), key_sign_overlay(vbox));   // the sign of the keys pressed over it
 
     // ---- keys. Capture phase: GtkPaned binds F6/F8 itself and would swallow them otherwise.
+    // the window's own keys first (Ctrl+?, the player's keys, Tab): added before the shortcut controllers, so they
+    // run before them (a key of a button would else take Ctrl+? as Ctrl+, / Ctrl+/)
+    GtkEventController *kc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(on_key), nullptr);
+    gtk_widget_add_controller(win, kc);
     GtkEventController *sc = gtk_shortcut_controller_new();
     gtk_event_controller_set_propagation_phase(sc, GTK_PHASE_CAPTURE);
     std::set<std::string> used;
@@ -6252,8 +6315,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     };
     default_key("<Control>comma", [] { show_settings(); });
     default_key("F1", [] { open_documentation(); });
-    default_key("<Control>question", [] { open_shortcuts(); });   // Ctrl+? : the usual key of GNOME programs
-    default_key("<Control>F1", [] { open_shortcuts(); });
+    // Ctrl+? / Ctrl+F1 (the keyboard shortcuts): on_key, before every other key (any focus, any keyboard layout)
     default_key("<Control><Shift>d", [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); });
     default_key("<Shift>F6", [] { open_batch_rename(); });
     default_key("<Control>f", [] { open_find(); });
@@ -6296,10 +6358,6 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_widget_add_controller(win, GTK_EVENT_CONTROLLER(dbg));
     dlog("OpusFM %s started", OPUSFM_VERSION);
 
-    GtkEventController *kc = gtk_event_controller_key_new();
-    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
-    g_signal_connect(kc, "key-pressed", G_CALLBACK(on_key), nullptr);
-    gtk_widget_add_controller(win, kc);
 
     gtk_window_present(GTK_WINDOW(win));
     start_tray();                                    // the icon in the panel's tray (Waybar …), if there is a tray
