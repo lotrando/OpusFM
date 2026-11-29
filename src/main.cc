@@ -1186,6 +1186,98 @@ GtkWidget *torrent_progress_row() {
     return row;
 }
 
+// The keys of the music player (Settings → Player → Keys; buttons.conf [player_keys]). They work while OpusFM has
+// the focus, in the main window and in the player's; the multimedia keys of the keyboard go through the system
+// (MPRIS) and work always, these do not stand in their way.
+struct PlayerKey { const char *title, *control, *def; };
+const PlayerKey kPlayerKeys[6] = {
+    // all with Ctrl. Ctrl+P is the Preview window while no music plays (these keys only work while it plays).
+    {"Stop and close", "stop", "<Control>Escape"},
+    {"Previous track", "prev", "<Control>Left"},
+    {"Next track", "next", "<Control>Right"},
+    {"Pause / play", "play_pause", "<Control>space"},
+    {"Dock / undock", "dock", "<Control>u"},
+    {"Track list", "list", "<Control>p"},
+};
+
+std::string player_key(int i) {
+    const std::string &k = g_state.buttons.player_keys[i];
+    return k.empty() ? kPlayerKeys[i].def : k == "-" ? "" : k;
+}
+
+// A key press that is one of the player's keys (and music plays): its control ("stop" …), else nullptr.
+const char *player_key_action(guint keyval, GdkModifierType state) {
+    GdkModifierType mods = static_cast<GdkModifierType>(state & gtk_accelerator_get_default_mod_mask());
+    guint kv = gdk_keyval_to_lower(keyval);
+    if (kv == GDK_KEY_ISO_Left_Tab) kv = GDK_KEY_Tab;
+    for (int i = 0; i < 6; ++i) {
+        std::string a = player_key(i);
+        if (a.empty()) continue;
+        guint pk = 0;
+        GdkModifierType pm = static_cast<GdkModifierType>(0);
+        if (!gtk_accelerator_parse(a.c_str(), &pk, &pm) || !pk) continue;
+        if (gdk_keyval_to_lower(pk) == kv && pm == mods) return kPlayerKeys[i].control;
+    }
+    return nullptr;
+}
+
+// Settings → Player → Keys: one key of the player; the field takes the key pressed in it (like the shortcut of a
+// button). Backspace: the default again; Delete: off.
+std::string player_key_label(int i) {
+    std::string a = player_key(i);
+    if (a.empty()) return "(off)";
+    guint k = 0;
+    GdkModifierType m = static_cast<GdkModifierType>(0);
+    if (!gtk_accelerator_parse(a.c_str(), &k, &m) || !k) return a;
+    gchar *l = gtk_accelerator_get_label(k, m);
+    std::string s = l ? l : a;
+    g_free(l);
+    return s;
+}
+
+GtkWidget *player_key_row(int i) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new(kPlayerKeys[i].title));
+    GtkWidget *e = gtk_entry_new();
+    gtk_editable_set_editable(GTK_EDITABLE(e), FALSE);
+    gtk_editable_set_text(GTK_EDITABLE(e), player_key_label(i).c_str());
+    gtk_widget_set_tooltip_text(e, "Click here and press the key (Backspace = the default, Delete = off)");
+    GtkEventController *kc = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(kc, GTK_PHASE_CAPTURE);
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *c, guint keyval, guint, GdkModifierType st,
+                                                       gpointer p) -> gboolean {
+        int idx = GPOINTER_TO_INT(p);
+        GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        switch (keyval) {
+        case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: case GDK_KEY_Control_L: case GDK_KEY_Control_R:
+        case GDK_KEY_Alt_L: case GDK_KEY_Alt_R: case GDK_KEY_Super_L: case GDK_KEY_Super_R:
+        case GDK_KEY_Meta_L: case GDK_KEY_Meta_R: case GDK_KEY_ISO_Level3_Shift:
+            return TRUE;
+        case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab:
+            return FALSE;                                   // moving on to the next field
+        default: break;
+        }
+        GdkModifierType mods = static_cast<GdkModifierType>(st & gtk_accelerator_get_default_mod_mask());
+        if (keyval == GDK_KEY_Escape && !mods) return FALSE;   // Esc closes the settings
+        std::string &field = g_state.buttons.player_keys[idx];
+        if (keyval == GDK_KEY_BackSpace && !mods) field.clear();
+        else if (keyval == GDK_KEY_Delete && !mods) field = "-";
+        else {
+            gchar *name = gtk_accelerator_name(gdk_keyval_to_lower(keyval), mods);
+            field = name ? name : "";
+            g_free(name);
+            if (field == kPlayerKeys[idx].def) field.clear();
+        }
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        gtk_editable_set_text(GTK_EDITABLE(w), player_key_label(idx).c_str());
+        return TRUE;
+    }), GINT_TO_POINTER(i));
+    gtk_widget_add_controller(e, kc);
+    gtk_box_append(GTK_BOX(row), e);
+    return row;
+}
+
 GtkWidget *hwdec_row() {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *lbl = gtk_label_new("Video decoding");
@@ -2332,6 +2424,19 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     }
     if (tray_cover_row) gen_add(pc, tray_cover_row);
     GenCard pc_player = pc;
+    {   // the keys of the music player
+        GenCard kc = card(P[0], "Keys of the music player");
+        for (int i = 0; i < 6; ++i) gen_add(kc, player_key_row(i));
+        GtkWidget *kn = gtk_label_new("Click into a field and press the key; Backspace = the default, Delete = off. "
+                                      "They work while OpusFM has the focus and music plays (in the main window and in "
+                                      "the player); without music the keys are what they were (Ctrl+P: the Preview "
+                                      "window). The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and "
+                                      "work always. In text fields (the path, search) the keys stay the text's.");
+        gtk_label_set_xalign(GTK_LABEL(kn), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(kn), TRUE);
+        gtk_widget_add_css_class(kn, "gen-note");
+        gen_add(kc, kn);
+    }
     pc = card(K[2], "Colours");
     gen_add(pc, ui_colour_row("Selected files", &g_state.buttons.ui_selected, "rgba(53,132,228,0.35)"));
     gen_add(pc, ui_colour_row("Selected text", &g_state.buttons.ui_selected_text, "#f6d32d"));
@@ -3126,12 +3231,22 @@ void show_settings() {
 
 // Tab switches between the two listers. Captured at window
 // level so the column view does not swallow it for focus traversal.
-gboolean on_key(GtkEventControllerKey *, guint keyval, guint, GdkModifierType state, gpointer) {
-    // Ctrl+Esc / Shift+Esc: stop and close the music player (docked in the bottom bar or in its window)
-    if (keyval == GDK_KEY_Escape && (state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) && !(state & GDK_ALT_MASK)) {
-        if (!mpvview::now_playing().active) return FALSE;
-        mpvview::control("stop");
-        return TRUE;
+bool player_key_press(guint keyval, GdkModifierType state, GtkWidget *focus) {
+    if (!mpvview::now_playing().active) return false;   // no music: the keys are the lister's / the fields'
+    const char *act = player_key_action(keyval, state);
+    if (!act) return false;
+    // in a text field (the path, a search …) the keys are the text's (Ctrl+arrows jump by words …); only Esc
+    // (stop) reaches the player there
+    if (keyval != GDK_KEY_Escape && focus && (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus))) return false;
+    mpvview::control(act);
+    return true;
+}
+
+gboolean on_key(GtkEventControllerKey *c, guint keyval, guint, GdkModifierType state, gpointer) {
+    {
+        GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        GtkWidget *focus = w ? gtk_root_get_focus(GTK_ROOT(w)) : nullptr;
+        if (player_key_press(keyval, state, focus)) return TRUE;
     }
     if (keyval != GDK_KEY_Tab && keyval != GDK_KEY_ISO_Left_Tab) return FALSE;
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return FALSE;
@@ -3581,7 +3696,7 @@ const Cmd kCommands[] = {
     {"image",          "View picture in the built-in image viewer", nullptr},
     {"play",           "Play in the built-in mpv window",   nullptr},
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
-    {"player_stop",    "Stop and close the music player (also Ctrl+Esc / Shift+Esc)", nullptr},
+    {"player_stop",    "Stop and close the music player (also Ctrl+Esc: Settings → Player → Keys)", nullptr},
     {"settings",       "Settings window",                   nullptr},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
@@ -3591,7 +3706,7 @@ const Cmd kCommands[] = {
     {"ssh",            "SSH session in a terminal window",  nullptr},
     {"connect",        "Connections: saved servers and connecting (SFTP, FTP, SMB, WebDAV ...)", nullptr},
     {"connections",    "Saved servers (name, host, port, user, folder)", nullptr},
-    {"preview",        "Preview window on / off",           nullptr},
+    {"preview",        "Preview window on / off (Alt+P; Ctrl+P while no music plays)",           nullptr},
     {"batch_rename",   "Batch rename the selected files",   nullptr},
     {"perms",          "Permissions and owner (chmod, chown)", nullptr},
     {"dirsize",        "Folder sizes (selected entries or the whole folder)", nullptr},
@@ -5659,6 +5774,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
     GtkWidget *dock_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the docked audio player
     gtk_widget_set_visible(dock_host, FALSE);
     mpvview::set_dock_host(dock_host);
+    mpvview::set_key_hook([](guint kv, GdkModifierType st) {   // the player's own window: the same keys
+        const char *act = player_key_action(kv, st);
+        if (!act) return false;
+        mpvview::control(act);
+        return true;
+    });
     gtk_box_append(GTK_BOX(vbox), bottom);               // the button bar is below the listers
     gtk_box_append(GTK_BOX(vbox), status_box);
     gtk_box_append(GTK_BOX(vbox), dock_host);            // the docked player: the very bottom, below the bank switch bar
@@ -5694,7 +5815,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
     default_key("<Control>f", [] { open_find(); });
     default_key("<Control><Alt>y", [] { open_youtube(); });
     default_key("<Alt>Return", [] { open_perms(); });
-    default_key("<Control>p", [] { toggle_preview(); });
+    default_key("<Control>p", [] { toggle_preview(); });   // while music plays Ctrl+P is the player's track list
+    default_key("<Alt>p", [] { toggle_preview(); });       // the Preview window always, music or not
     default_key("<Control><Shift>t", [] { open_terminal(); });
     default_key("<Control><Shift>k", [] { connections::open(active_panel().window(), connect_to); });
     default_key("<Control><Shift>c", [] { open_cmdline(); });     // Settings, also without a button
@@ -5702,6 +5824,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     default_key("<Control>w", [] { g_state.lister[g_state.active]->close_tab(); });
     default_key("<Control>Page_Down", [] { g_state.lister[g_state.active]->next_tab(); });
     default_key("<Control>Page_Up", [] { g_state.lister[g_state.active]->prev_tab(); });
+    // the keys of the music player: on_key (Settings → Player → Keys)
     gtk_widget_add_controller(win, sc);
     rebuild_shortcuts();
 

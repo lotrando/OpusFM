@@ -256,8 +256,21 @@ the picture to the trash (asks).
 - The files of the folder form the playlist. **Esc** closes (leaves full screen first).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
 - **Dock / Undock:** the audio player folds into a strip at the bottom of the main window (cover, title,
-  controls, playlist) and the music plays on. Multimedia keys and MPRIS work. **Ctrl+Esc** or **Shift+Esc** in
-  the main window stops and closes the music player (also the function `player_stop` on a button).
+  controls, playlist) and the music plays on. Multimedia keys and MPRIS work. **Ctrl+Esc** in the main window
+  stops and closes the music player (also the function `player_stop` on a button).
+- **The player from the keyboard** (while music plays, in the main window and in the player's window). The keys
+  can be changed in **Settings → Player → Keys** (click into a field and press the key; Backspace = the default,
+  Delete = off). Without music the keys do what they did before (Ctrl+P: the Preview window). The multimedia
+  keys of the keyboard go through the system (MPRIS) and work always; in text fields (the path, search) the keys
+  stay the text's.
+
+  | Key (default) | Does |
+  |---|---|
+  | Ctrl+Esc | stops and closes the music player |
+  | Ctrl+← / Ctrl+→ | previous / next track |
+  | Ctrl+Space | pause / play |
+  | Ctrl+U | docks the player into the bottom bar / back into its own window (U = undock) |
+  | Ctrl+P | opens the track list, the playlist (arrows and Enter pick a track, Esc closes it) |
 - In videos: **Audio track** and **Subtitles** lists. Decoding on the GPU where possible (`hwdec=auto-safe`).
 
 ### Markdown viewer
@@ -288,9 +301,9 @@ page dark (colours inverted, pictures kept).
 
 ### Preview window
 
-*Preview window* (Ctrl+P) follows the cursor of the active lister: a picture, the beginning of a text, the
+*Preview window* (Alt+P, or Ctrl+P while no music plays) follows the cursor of the active lister: a picture, the beginning of a text, the
 contents of a folder or information about the file. It opens as a **tab of the other lister** (or in a window:
-Settings → Preview); Ctrl+P again, or closing the tab, ends it.
+Settings → Preview); the key again, or closing the tab, ends it.
 
 ### Others
 

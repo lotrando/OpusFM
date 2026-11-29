@@ -260,7 +260,19 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
 - **Dock / Undock:** tlačítko se šipkou dolů (**Dock**) sklopí audio přehrávač do dolní části hlavního okna jako
   proužek: miniatura obalu 32 × 32, název skladby, ovládání, seznam skladeb a tlačítko **Undock**, které přehrávač vrátí jako okno.
   Hudba hraje dál a správce souborů se používá normálně. Klik na miniaturu nebo název také udělá Undock (velký obal se ukazuje jen u přehrávače v okně), ✕ přehrávání zastaví.
-  Totéž udělá **Ctrl+Esc** nebo **Shift+Esc** v hlavním okně (a funkce `player_stop` na tlačítku).
+  Totéž udělá **Ctrl+Esc** v hlavním okně (a funkce `player_stop` na tlačítku).
+- **Přehrávač z klávesnice** (když hraje hudba, v hlavním okně i v okně přehrávače). Klávesy jde změnit
+  v **Settings → Player → Keys** (klik do pole a stisk klávesy; Backspace = výchozí, Delete = vypnout).
+  Bez hudby dělají klávesy to, co dřív (Ctrl+P: náhledové okno). Multimediální klávesy klávesnice jdou přes
+  systém (MPRIS) a fungují vždycky; v textových polích (cesta, hledání) klávesy patří textu.
+
+  | Klávesa (výchozí) | Udělá |
+  |---|---|
+  | Ctrl+Esc | zastaví a zavře hudební přehrávač |
+  | Ctrl+← / Ctrl+→ | předchozí / další skladba |
+  | Ctrl+mezerník | pauza / přehrávání |
+  | Ctrl+U | sklopí přehrávač do spodní lišty / vrátí ho do vlastního okna (U = undock) |
+  | Ctrl+P | otevře seznam skladeb, playlist (šipky a Enter vyberou skladbu, Esc ho zavře) |
   Nová audio skladba nahradí tu, která hraje, a otevře se ve stejné podobě (okno nebo dock).
 
 ### Markdown viewer
@@ -295,9 +307,9 @@ stránku (barvy se převrátí, obrázky zůstanou).
 
 ### Náhledové okno
 
-*Preview window* (Ctrl+P) otevře okno, které **sleduje kurzor** v aktivním panelu: ukáže obrázek, začátek
+*Preview window* (Alt+P, nebo Ctrl+P, když nehraje hudba) otevře okno, které **sleduje kurzor** v aktivním panelu: ukáže obrázek, začátek
 textu, obsah složky nebo informace o souboru. Otevře se jako **záložka druhého listeru** (nebo v okně, podle
-nastavení); znovu Ctrl+P nebo zavření záložky ho ukončí. Klávesnice zůstává v hlavním okně.
+nastavení); znovu stejná klávesa nebo zavření záložky ho ukončí. Klávesnice zůstává v hlavním okně.
 
 ### Kalkulačka
 
@@ -615,7 +627,8 @@ Starší `buttons.conf`, který sloupec ještě obsahuje, ho tam přestěhuje s�
 | Ostatní | Run a command, Run an sh script, **Documentation**, Settings, Open OpusFM as root, Quit |
 
 Zkratky nastavené u tlačítka mají přednost před vestavěnými. Výchozí klávesy mají jen operace
-F1, F2, F5–F8, Delete, Shift+F6, Ctrl+P, Ctrl+Shift+T / C / D / K, Ctrl+, a záložky.
+F1, F2, F5–F8, Delete, Shift+F6, Ctrl+P / Alt+P, Ctrl+Shift+T / C / D / K, Ctrl+, a záložky; přehrávač
+Ctrl+Esc, Ctrl+← / →, Ctrl+mezerník, Ctrl+U a Ctrl+P, když hraje hudba (Settings → Player → Keys).
 
 ## Typy souborů
 

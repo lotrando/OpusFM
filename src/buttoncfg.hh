@@ -74,6 +74,9 @@ struct Config {
     std::string yt_audio;                           // audio format of the YouTube downloads: "opus" (default), "mp3", "m4a" ...
     std::string player_title;                       // characters: width of the track title of the docked player (default 40)
     std::string player_docked;                      // "1": the audio player starts docked at the bottom
+    // the keys of the music player (GTK accelerator names, "<Shift>Escape"; "" = the default, "-" = off):
+    // stop, previous, next, pause, dock / undock, track list
+    std::string player_keys[6];
     std::string col_comment;                       // "1" = show the Comment column (user.xdg.comment)
     // The columns of the left / right lister: "name,size,mtime,…" (see FilePanel::column_key); "" = from col_owner … above.
     std::string columns_left, columns_right;
@@ -145,6 +148,7 @@ struct Config {
     void copy_side(int bank, int from, int sf, int to, int st);
 };
 
+extern const char *const kPlayerKeyNames[6];   // buttons.conf [player_keys]: stop, prev, next, pause, dock, list
 std::string path();
 std::string paths_path();                // paths.conf: the path column (deleted: back from the default)
 bool load(Config &out);                  // false: no file / unreadable

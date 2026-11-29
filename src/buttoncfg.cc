@@ -36,6 +36,8 @@ const Override *Config::find(int bank, int slot) const {
     return it == slots.end() ? nullptr : &it->second;
 }
 
+const char *const kPlayerKeyNames[6] = {"stop", "prev", "next", "pause", "dock", "list"};
+
 std::string path() {
     if (const char *e = g_getenv("OPUSFM_BUTTONS"); e && *e) return e;
     gchar *p = g_build_filename(g_get_user_config_dir(), "opusfm", "buttons.conf", nullptr);
@@ -1061,6 +1063,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.mpv_hwdec = get(kf, "ui", "mpv_hwdec");
     out.col_owner = get(kf, "ui", "col_owner");
     out.player_docked = get(kf, "ui", "player_docked");
+    for (int i = 0; i < 6; ++i) out.player_keys[i] = get(kf, "player_keys", kPlayerKeyNames[i]);
     out.player_title = get(kf, "ui", "player_title");
     out.yt_audio = get(kf, "ui", "yt_audio");
     out.yt_layout = get(kf, "ui", "yt_layout");
@@ -1175,6 +1178,9 @@ bool save(const Config &in, std::string *error) {
     if (!in.mpv_hwdec.empty())    g_key_file_set_string(kf, "ui", "mpv_hwdec", in.mpv_hwdec.c_str());
     if (!in.col_owner.empty())    g_key_file_set_string(kf, "ui", "col_owner", in.col_owner.c_str());
     if (!in.player_docked.empty()) g_key_file_set_string(kf, "ui", "player_docked", in.player_docked.c_str());
+    for (int i = 0; i < 6; ++i)
+        if (!in.player_keys[i].empty())
+            g_key_file_set_string(kf, "player_keys", kPlayerKeyNames[i], in.player_keys[i].c_str());
     if (!in.player_title.empty()) g_key_file_set_string(kf, "ui", "player_title", in.player_title.c_str());
     if (!in.yt_audio.empty())     g_key_file_set_string(kf, "ui", "yt_audio", in.yt_audio.c_str());
     if (!in.yt_layout.empty())    g_key_file_set_string(kf, "ui", "yt_layout", in.yt_layout.c_str());

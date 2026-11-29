@@ -38,6 +38,7 @@ void on_dock_change(std::function<void(bool)>) {}
 NowPlaying now_playing() { return NowPlaying{}; }
 void control(const std::string &) {}
 void on_playing_change(std::function<void()>) {}
+void set_key_hook(std::function<bool(guint, GdkModifierType)>) {}
 
 void open(GtkWindow *, const std::string &path) {
     const char *argv[] = {"mpv", path.c_str(), nullptr};
@@ -375,12 +376,18 @@ std::string mpv_key(guint kv, GdkModifierType st) {
     return mods + k;
 }
 
+void dock(Player *p);
+void show_list(Player *p);
+std::function<bool(guint, GdkModifierType)> g_key_hook;   // the player's keys (main: Settings → Player → Keys)
+
 gboolean on_key(GtkEventControllerKey *, guint kv, guint, GdkModifierType st, gpointer pp) {
     auto *p = static_cast<Player *>(pp);
     if ((st & GDK_CONTROL_MASK) && (kv == GDK_KEY_w || kv == GDK_KEY_W)) {
         gtk_window_close(GTK_WINDOW(p->win));
         return TRUE;
     }
+    // the music player: the same keys as in the main window (Settings → Player → Keys; main decides)
+    if (p->audio && p == g_cur_audio && g_key_hook && g_key_hook(kv, st)) return TRUE;
     if (p->list_pop && gtk_widget_get_visible(p->list_pop)) return FALSE;   // the track list has the keys (Esc closes it)
     if (kv == GDK_KEY_Escape && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK))) {
         // Esc: leaves full screen first, then closes the player (like every other OpusFM window).
@@ -542,6 +549,16 @@ void dock(Player *p) {
     gtk_widget_set_visible(p->win, FALSE);
 }
 
+// The track list (Ctrl+P while music plays, P = playlist): the popover of the list button, in the dock or in the window.
+void show_list(Player *p) {
+    if (!p->list_btn) return;
+    if (!p->docked) {
+        gtk_window_present(GTK_WINDOW(p->win));
+        show_controls(p);                    // the bar with the button may be hidden
+    }
+    gtk_menu_button_popup(GTK_MENU_BUTTON(p->list_btn));
+}
+
 void undock(Player *p) {
     if (!p->docked) return;
     p->docked = false;
@@ -592,7 +609,7 @@ void build_dock_box(Player *p, const std::string &cover) {
             gtk_widget_set_halign(pic, GTK_ALIGN_CENTER);
             gtk_widget_set_valign(pic, GTK_ALIGN_CENTER);
             undock_click(p, pic);
-            gtk_widget_set_tooltip_text(pic, "Undock");
+            gtk_widget_set_tooltip_text(pic, "Undock (Ctrl+U)");
             gtk_box_append(GTK_BOX(p->dock_box), pic);
         }
     }
@@ -612,9 +629,9 @@ void build_dock_box(Player *p, const std::string &cover) {
     gtk_widget_add_css_class(tail, "osd");
     gtk_widget_add_css_class(tail, "player-tail");
     gtk_widget_set_valign(tail, GTK_ALIGN_CENTER);
-    GtkWidget *ub = tool_button("go-up-symbolic", "Undock", G_CALLBACK(on_btn_undock), p);   // the Dock arrow, pointing up
+    GtkWidget *ub = tool_button("go-up-symbolic", "Undock (Ctrl+U)", G_CALLBACK(on_btn_undock), p);   // the Dock arrow, pointing up
     gtk_box_append(GTK_BOX(tail), ub);
-    GtkWidget *cb = tool_button("window-close-symbolic", "Stop and close the player", G_CALLBACK(on_btn_close_dock), p);
+    GtkWidget *cb = tool_button("window-close-symbolic", "Stop and close the player (Ctrl+Esc)", G_CALLBACK(on_btn_close_dock), p);
     gtk_box_append(GTK_BOX(tail), cb);
     gtk_box_append(GTK_BOX(p->dock_box), tail);
 }
@@ -1013,7 +1030,10 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     p->bar = bar;
     gtk_widget_set_margin_start(bar, 6);
     gtk_widget_set_margin_end(bar, 6);
-    p->play = tool_button("media-playback-pause-symbolic", "Play / pause (Space)", G_CALLBACK(on_btn_play), p);
+    // the tooltips name the keys; music: also the ones of the main window (Settings → Player → Keys, the defaults)
+    p->play = tool_button("media-playback-pause-symbolic",
+                          p->audio ? "Play / pause (Space; in the main window Ctrl+Space)" : "Play / pause (Space)",
+                          G_CALLBACK(on_btn_play), p);
     p->seek = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 1);
     gtk_scale_set_draw_value(GTK_SCALE(p->seek), FALSE);
     gtk_widget_set_hexpand(p->seek, TRUE);
@@ -1042,9 +1062,13 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     gtk_widget_set_size_request(p->vol, 110, -1);
     gtk_widget_set_focusable(p->vol, FALSE);
     g_signal_connect(p->vol, "value-changed", G_CALLBACK(on_volume), p);
-    gtk_box_append(GTK_BOX(bar), tool_button("media-skip-backward-symbolic", "Previous file", G_CALLBACK(on_btn_prev), p));
+    gtk_box_append(GTK_BOX(bar), tool_button("media-skip-backward-symbolic",
+                                               p->audio ? "Previous track (Ctrl+←)" : "Previous file",
+                                               G_CALLBACK(on_btn_prev), p));
     gtk_box_append(GTK_BOX(bar), p->play);
-    gtk_box_append(GTK_BOX(bar), tool_button("media-skip-forward-symbolic", "Next file", G_CALLBACK(on_btn_next), p));
+    gtk_box_append(GTK_BOX(bar), tool_button("media-skip-forward-symbolic",
+                                               p->audio ? "Next track (Ctrl+→)" : "Next file",
+                                               G_CALLBACK(on_btn_next), p));
     gtk_box_append(GTK_BOX(bar), p->seek);
     gtk_box_append(GTK_BOX(bar), p->time);
     gtk_box_append(GTK_BOX(bar), gtk_image_new_from_icon_name("audio-volume-high-symbolic"));
@@ -1055,10 +1079,10 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         gtk_menu_button_set_direction(GTK_MENU_BUTTON(p->list_btn), GTK_ARROW_UP);
         gtk_menu_button_set_has_frame(GTK_MENU_BUTTON(p->list_btn), FALSE);   // like the other buttons of the row
         gtk_widget_set_focusable(p->list_btn, FALSE);
-        gtk_widget_set_tooltip_text(p->list_btn, "Track list");
+        gtk_widget_set_tooltip_text(p->list_btn, "Track list (Ctrl+P)");
         gtk_box_append(GTK_BOX(bar), p->list_btn);
         if (g_dock_host) {
-            p->dock_btn = tool_button("go-down-symbolic", "Dock",
+            p->dock_btn = tool_button("go-down-symbolic", "Dock into the main window (Ctrl+U)",
                                       G_CALLBACK(on_btn_dock), p);
             gtk_box_append(GTK_BOX(bar), p->dock_btn);
         }
@@ -1239,9 +1263,12 @@ void control(const std::string &what) {
     else if (what == "next") on_btn_next(nullptr, p);
     else if (what == "prev") on_btn_prev(nullptr, p);
     else if (what == "stop") gtk_window_destroy(GTK_WINDOW(p->win));
+    else if (what == "dock") p->docked ? undock(p) : dock(p);   // docked <-> its own window
+    else if (what == "list") show_list(p);
 }
 
 void on_playing_change(std::function<void()> hook) { g_play_hook = std::move(hook); }
+void set_key_hook(std::function<bool(guint, GdkModifierType)> hook) { g_key_hook = std::move(hook); }
 
 void set_hwdec(const std::string &mode) { g_hwdec = mode.empty() ? "auto-safe" : mode; }
 

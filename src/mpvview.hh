@@ -37,7 +37,9 @@ struct NowPlaying {
     std::string title, cover;          // cover: picture file of the album ("" = none)
 };
 NowPlaying now_playing();
-void control(const std::string &what);                      // "play_pause", "next", "prev", "stop"
-void on_playing_change(std::function<void()> hook);         // called when the music starts, stops, pauses or changes
+void control(const std::string &what);   // "play_pause", "next", "prev", "stop", "dock" (dock <-> window), "list"
+void on_playing_change(std::function<void()> hook);
+// A key pressed in the music player's window: true = it was one of the player's keys (main: Settings → Player → Keys)
+void set_key_hook(std::function<bool(guint keyval, GdkModifierType state)> hook);         // called when the music starts, stops, pauses or changes
 
 }  // namespace mpvview
