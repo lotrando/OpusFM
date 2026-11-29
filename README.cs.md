@@ -260,6 +260,7 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
 - **Dock / Undock:** tlačítko se šipkou dolů (**Dock**) sklopí audio přehrávač do dolní části hlavního okna jako
   proužek: miniatura obalu 32 × 32, název skladby, ovládání, seznam skladeb a tlačítko **Undock**, které přehrávač vrátí jako okno.
   Hudba hraje dál a správce souborů se používá normálně. Klik na miniaturu nebo název také udělá Undock (velký obal se ukazuje jen u přehrávače v okně), ✕ přehrávání zastaví.
+  Totéž udělá **Ctrl+Esc** nebo **Shift+Esc** v hlavním okně (a funkce `player_stop` na tlačítku).
   Nová audio skladba nahradí tu, která hraje, a otevře se ve stejné podobě (okno nebo dock).
 
 ### Markdown viewer

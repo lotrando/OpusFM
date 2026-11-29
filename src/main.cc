@@ -3127,6 +3127,12 @@ void show_settings() {
 // Tab switches between the two listers. Captured at window
 // level so the column view does not swallow it for focus traversal.
 gboolean on_key(GtkEventControllerKey *, guint keyval, guint, GdkModifierType state, gpointer) {
+    // Ctrl+Esc / Shift+Esc: stop and close the music player (docked in the bottom bar or in its window)
+    if (keyval == GDK_KEY_Escape && (state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) && !(state & GDK_ALT_MASK)) {
+        if (!mpvview::now_playing().active) return FALSE;
+        mpvview::control("stop");
+        return TRUE;
+    }
     if (keyval != GDK_KEY_Tab && keyval != GDK_KEY_ISO_Left_Tab) return FALSE;
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return FALSE;
     for (int i = 0; i < 2; ++i) {
@@ -3569,6 +3575,7 @@ const Cmd kCommands[] = {
     {"image",          "View picture in the built-in image viewer", nullptr},
     {"play",           "Play in the built-in mpv window",   nullptr},
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
+    {"player_stop",    "Stop and close the music player (also Ctrl+Esc / Shift+Esc)", nullptr},
     {"settings",       "Settings window",                   nullptr},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
@@ -3606,7 +3613,7 @@ int cmd_group(const std::string &id) {
             {"tab_new", "tab_close", "tab_next", "tab_prev", "switch_lister", "lister_copy", "lister_copy_back",
              "columns_fit", "columns_reset", "view_grid", "path_names", "preview", "bank_next", "bank_prev"},
             {"version", "comment", "checksum", "compare", "diff", "dirsize", "find"},
-            {"view", "edit", "markdown", "html", "image", "play", "play_url", "youtube"},
+            {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "as_root"},
@@ -4372,6 +4379,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "select_none_other")   return [] { other_panel().select_none(); };
     if (id == "select_invert_other") return [] { other_panel().invert_selection(); };
     if (id == "path_names")   return [] { toggle_path_names(); };
+    if (id == "player_stop")  return [] { mpvview::control("stop"); };
     if (id == "bank_next")    return [] { if (g_state.bar) g_state.bar->next_bank(); };
     if (id == "bank_prev")    return [] { if (g_state.bar) g_state.bar->prev_bank(); };
 

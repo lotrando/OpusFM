@@ -256,7 +256,8 @@ the picture to the trash (asks).
 - The files of the folder form the playlist. **Esc** closes (leaves full screen first).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
 - **Dock / Undock:** the audio player folds into a strip at the bottom of the main window (cover, title,
-  controls, playlist) and the music plays on. Multimedia keys and MPRIS work.
+  controls, playlist) and the music plays on. Multimedia keys and MPRIS work. **Ctrl+Esc** or **Shift+Esc** in
+  the main window stops and closes the music player (also the function `player_stop` on a button).
 - In videos: **Audio track** and **Subtitles** lists. Decoding on the GPU where possible (`hwdec=auto-safe`).
 
 ### Markdown viewer
