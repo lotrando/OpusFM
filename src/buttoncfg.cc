@@ -944,6 +944,49 @@ namespace {
 void parse(GKeyFile *kf, Config &out);
 }
 
+std::string paths_path() {
+    gchar *dir = g_path_get_dirname(path().c_str());   // next to buttons.conf
+    gchar *p = g_build_filename(dir, "paths.conf", nullptr);
+    std::string s = p;
+    g_free(p);
+    g_free(dir);
+    return s;
+}
+
+namespace {
+// The path column (its buttons, their hidden parts, its rows, the colours of the media and system folders) lives
+// in paths.conf: deleted, it comes back from the default with the user's own folders.
+bool has_paths(const Config &c) {
+    for (const auto &[key, o] : c.slots)
+        if (key.first == kPathBank && o.any()) return true;
+    return false;
+}
+
+void take_paths(Config &to, const Config &from) {
+    for (auto it = to.slots.begin(); it != to.slots.end();)
+        it = it->first.first == kPathBank ? to.slots.erase(it) : std::next(it);
+    for (auto it = to.hidden.begin(); it != to.hidden.end();)
+        it = std::get<0>(it->first) == kPathBank ? to.hidden.erase(it) : std::next(it);
+    for (const auto &[key, o] : from.slots)
+        if (key.first == kPathBank) to.slots[key] = o;
+    for (const auto &[key, o] : from.hidden)
+        if (std::get<0>(key) == kPathBank) to.hidden[key] = o;
+    to.path_rows = from.path_rows;
+    to.media_fg = from.media_fg;
+    to.media_bg = from.media_bg;
+    to.sysdir_fg = from.sysdir_fg;
+    to.sysdir_bg = from.sysdir_bg;
+}
+
+bool parse_text(const std::string &text, Config &out) {
+    GKeyFile *kf = g_key_file_new();
+    bool ok = g_key_file_load_from_data(kf, text.c_str(), text.size(), G_KEY_FILE_NONE, nullptr);
+    if (ok) parse(kf, out);
+    g_key_file_free(kf);
+    return ok;
+}
+}  // namespace
+
 bool load(Config &out) {
     GKeyFile *kf = g_key_file_new();
     if (!g_key_file_load_from_file(kf, path().c_str(), G_KEY_FILE_NONE, nullptr)) {
@@ -952,23 +995,36 @@ bool load(Config &out) {
     }
     parse(kf, out);
     g_key_file_free(kf);
+
+    gchar *text = nullptr;
+    if (g_file_get_contents(paths_path().c_str(), &text, nullptr, nullptr)) {
+        Config pc;
+        pc.owned = out.owned;                          // empty slots count in an owned set
+        parse_text(text, pc);
+        take_paths(out, pc);
+    } else if (!has_paths(out)) {
+        // no paths.conf (deleted): the default column with the user's folders (Dokumenty, Stažené …)
+        Config def;
+        if (load_default(def)) take_paths(out, def);
+        save(out);
+    } else {
+        save(out);                                     // an older buttons.conf: its column moves into paths.conf
+    }
+    g_free(text);
     return true;
 }
 
 bool load_default(Config &out) {
-    GKeyFile *kf = g_key_file_new();
-    bool ok = g_key_file_load_from_data(kf, kDefaultText, -1, G_KEY_FILE_NONE, nullptr);
-    if (ok) parse(kf, out);
-    g_key_file_free(kf);
-    return ok;
+    return parse_text(default_with_user_dirs(), out);
 }
 
 namespace {
 void parse(GKeyFile *kf, Config &out) {
     if (g_key_file_has_group(kf, "layout")) {
         GError *e = nullptr;
-        out.owned = g_key_file_get_boolean(kf, "layout", "owned", &e);
-        if (e) { g_error_free(e); out.owned = false; }
+        bool owned = g_key_file_get_boolean(kf, "layout", "owned", &e);
+        if (e) g_error_free(e);
+        else out.owned = owned;                        // paths.conf has no "owned": the caller's stays
         auto geti = [&](const char *k, int def) {
             GError *er = nullptr;
             int v = g_key_file_get_integer(kf, "layout", k, &er);
@@ -1093,7 +1149,6 @@ bool save(const Config &in, std::string *error) {
         g_key_file_set_integer(kf, "layout", "rows", in.rows);
         g_key_file_set_integer(kf, "layout", "cols", in.cols);
         g_key_file_set_integer(kf, "layout", "banks", in.banks);
-        if (in.path_rows > 0) g_key_file_set_integer(kf, "layout", "path_rows", in.path_rows);
     }
     if (!in.ui_selected.empty()) g_key_file_set_string(kf, "ui", "selected", in.ui_selected.c_str());
     if (!in.ui_selected_text.empty()) g_key_file_set_string(kf, "ui", "selected_text", in.ui_selected_text.c_str());
@@ -1159,9 +1214,6 @@ bool save(const Config &in, std::string *error) {
     if (!in.syntax_scheme.empty()) g_key_file_set_string(kf, "ui", "syntax_scheme", in.syntax_scheme.c_str());
     if (!in.icons_dirs.empty())   g_key_file_set_string(kf, "ui", "icons_dirs", in.icons_dirs.c_str());
     if (!in.icons_files.empty())  g_key_file_set_string(kf, "ui", "icons_files", in.icons_files.c_str());
-    if (!in.media_fg.empty()) g_key_file_set_string(kf, "media", "fg", in.media_fg.c_str());
-    if (!in.media_bg.empty()) g_key_file_set_string(kf, "media", "bg", in.media_bg.c_str());
-    if (!in.sysdir_fg.empty()) g_key_file_set_string(kf, "sysdirs", "fg", in.sysdir_fg.c_str());
     if (!in.torrent_url.empty()) g_key_file_set_string(kf, "torrent", "url", in.torrent_url.c_str());
     if (!in.torrent_user.empty()) g_key_file_set_string(kf, "torrent", "user", in.torrent_user.c_str());
     if (!in.torrent_pass.empty()) g_key_file_set_string(kf, "torrent", "password", in.torrent_pass.c_str());
@@ -1180,34 +1232,49 @@ bool save(const Config &in, std::string *error) {
     if (!in.claude_perm.empty())  g_key_file_set_string(kf, "claude", "permissions", in.claude_perm.c_str());
     if (!in.claude_voice_model.empty()) g_key_file_set_string(kf, "claude", "voice_model", in.claude_voice_model.c_str());
     if (!in.claude_voice_lang.empty())  g_key_file_set_string(kf, "claude", "voice_language", in.claude_voice_lang.c_str());
-    if (!in.sysdir_bg.empty()) g_key_file_set_string(kf, "sysdirs", "bg", in.sysdir_bg.c_str());
+    // the path column goes into paths.conf (pk), the rest stays in buttons.conf
+    GKeyFile *pk = g_key_file_new();
+    g_key_file_set_comment(pk, nullptr, nullptr,
+                           " OpusFM: the path column (folder buttons, media and system folder colours).\n"
+                           " Delete this file and it comes back with your own folders (~/.config/user-dirs.dirs).",
+                           nullptr);
+    if (in.path_rows > 0) g_key_file_set_integer(pk, "layout", "path_rows", in.path_rows);
+    if (!in.media_fg.empty()) g_key_file_set_string(pk, "media", "fg", in.media_fg.c_str());
+    if (!in.media_bg.empty()) g_key_file_set_string(pk, "media", "bg", in.media_bg.c_str());
+    if (!in.sysdir_fg.empty()) g_key_file_set_string(pk, "sysdirs", "fg", in.sysdir_fg.c_str());
+    if (!in.sysdir_bg.empty()) g_key_file_set_string(pk, "sysdirs", "bg", in.sysdir_bg.c_str());
     for (const auto &[key, o] : in.slots) {
         if (!o.any() && !in.owned) continue;
+        if (key.first == kPathBank && !o.any()) continue;   // an empty row of the column: nothing to keep
         std::string g = "b" + std::to_string(key.first) + "." + std::to_string(key.second);
-        write_override(kf, g, o);
+        write_override(key.first == kPathBank ? pk : kf, g, o);
     }
     for (const auto &[key, o] : in.hidden) {
         if (!o.any()) continue;
         std::string g = "h" + std::to_string(std::get<0>(key)) + "." + std::to_string(std::get<1>(key)) + "." +
                         std::to_string(std::get<2>(key));
-        write_override(kf, g, o);
+        write_override(std::get<0>(key) == kPathBank ? pk : kf, g, o);
     }
-    gsize len = 0;
-    gchar *data = g_key_file_to_data(kf, &len, nullptr);
+
+    auto write = [&](GKeyFile *k, const std::string &file) {
+        gsize len = 0;
+        gchar *data = g_key_file_to_data(k, &len, nullptr);
+        gchar *dir = g_path_get_dirname(file.c_str());
+        g_mkdir_with_parents(dir, 0700);
+        g_free(dir);
+        GError *err = nullptr;
+        bool ok = g_file_set_contents(file.c_str(), data, static_cast<gssize>(len), &err);
+        g_free(data);
+        if (!ok) {
+            if (error && err) *error = err->message;
+            if (err) g_error_free(err);
+        }
+        return ok;
+    };
+    bool ok = write(kf, path());
+    ok = write(pk, paths_path()) && ok;
     g_key_file_free(kf);
-
-    std::string file = path();
-    gchar *dir = g_path_get_dirname(file.c_str());
-    g_mkdir_with_parents(dir, 0700);
-    g_free(dir);
-
-    GError *err = nullptr;
-    bool ok = g_file_set_contents(file.c_str(), data, static_cast<gssize>(len), &err);
-    g_free(data);
-    if (!ok) {
-        if (error && err) *error = err->message;
-        if (err) g_error_free(err);
-    }
+    g_key_file_free(pk);
     return ok;
 }
 

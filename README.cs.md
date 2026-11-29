@@ -362,9 +362,10 @@ Funkce **`torrents`** otevře v aktivním listeru záložku s torrenty **Transmi
 nebo transmission-qt / -gtk se zapnutým vzdáleným přístupem (*Preferences → Remote → Allow remote access*).
 OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (jeho RPC přes HTTP).
 
-- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Řazení**: lišta
-  se sloupci jako v listeru (Name, Added, Progress, Speed, Size); klik řadí podle sloupce, druhý klik obráceně
-  (šipka ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
+- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Sloupce** jako
+  v listeru: prstenec, Name, Added (datum přidání), Progress (% z velikosti), Speed (↓ ↑) a Status (se zbývajícím
+  časem); každá hodnota stojí pod svým nadpisem. Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
+  ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
   víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,
   řádky, stavový řádek). **Průběh** (Settings → Services → Torrents): pruh pod názvem
@@ -588,11 +589,16 @@ right_label=Copy As
 right_bg=rgb(94,92,100)
 right=copy_as     # funkce pravého kliku (right_key = její zkratka)
 
-[b1000.0]         # 1000 = sloupec cest
+[b1000.0]         # 1000 = sloupec cest (v paths.conf)
 label=HOME
 left=goto ~
 right=goto_other ~
 ```
+
+**Sloupec cest** (tlačítka složek, barvy médií a systémových složek) má vlastní soubor
+`~/.config/opusfm/paths.conf`. **Když ho smažeš**, OpusFM ho při dalším spuštění zapíše znovu, s tvými skutečnými
+složkami (`~/.config/user-dirs.dirs`: na českém systému *Dokumenty*, *Stažené*…); zbytek `buttons.conf` zůstane.
+Starší `buttons.conf`, který sloupec ještě obsahuje, ho tam přestěhuje sám.
 
 ### Vestavěné funkce
 

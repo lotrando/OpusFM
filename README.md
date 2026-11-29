@@ -353,9 +353,10 @@ select photos, put the cursor on GIMP, F5, and they open in GIMP.
 -gtk with remote access on (*Preferences → Remote → Allow remote access*). OpusFM does not download anything
 itself; it shows and controls what Transmission does (its RPC over HTTP).
 
-- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Sort**: a bar with
-  columns like the lister's (Name, Added, Progress, Speed, Size); a click sorts by the column, another click the
-  other way round (the arrow shows which); it is remembered. A **status line** like the lister's (in the same
+- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Columns** like the
+  lister's: the ring, Name, Added (date), Progress (% of the size), Speed (↓ ↑) and Status (with the time left);
+  every value stands under its title. A click on a title sorts by it, another click the other way round (the
+  arrow shows which); it is remembered. A **status line** like the lister's (in the same
   place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
   torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite
   (path line, header, rows, status line).
@@ -530,11 +531,16 @@ left=copy
 right_label=Copy As
 right=copy_as
 
-[b1000.0]         # 1000 = the path column
+[b1000.0]         # 1000 = the path column (in paths.conf)
 label=HOME
 left=goto ~
 right=goto_other ~
 ```
+
+The **path column** (its folder buttons, the colours of the media and system folders) is kept in its own file,
+`~/.config/opusfm/paths.conf`. **Delete it** and OpusFM writes it again at the next start, with your own folders
+(`~/.config/user-dirs.dirs`: *Dokumenty*, *Stažené* … on a Czech system); the rest of `buttons.conf` stays.
+An older `buttons.conf` with the column inside moves it there by itself.
 
 ## File types
 

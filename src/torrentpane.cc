@@ -93,8 +93,10 @@ const char *tone_colour(int tone) {
 }
 
 struct Row {
-    GtkWidget *row = nullptr, *name = nullptr, *info = nullptr, *bar = nullptr;
-    GtkWidget *pie = nullptr;                     // the compact list: a 16×16 circle filled by the progress
+    GtkWidget *row = nullptr, *name = nullptr, *bar = nullptr;
+    GtkWidget *added_l = nullptr, *prog_l = nullptr, *speed_l = nullptr, *state_l = nullptr;   // the cells of the columns
+    GtkWidget *pie = nullptr, *pie_cell = nullptr;   // the ring (Progress: circle) in the first column
+    int64_t added = 0;                            // when it was added (unix time)
     std::string dir, title;
     int status = 0;
     int64_t id = 0;                               // the order of adding (Transmission numbers them)
@@ -109,6 +111,7 @@ struct View {
     FilePanel *panel = nullptr;
     GtkWidget *root = nullptr, *list = nullptr, *title = nullptr, *state = nullptr, *scroll = nullptr;
     GtkWidget *head = nullptr, *body = nullptr, *status = nullptr;   // placed like the lister's rows (arrange)
+    GtkColumnViewColumn *ring_col = nullptr;  // the header's column of the ring (shown with the circle only)
     double down = 0, up = 0;                  // all the torrents together (the status line)
     bool loaded = false;                      // the first answer came
     std::map<int64_t, Row> rows;
@@ -291,6 +294,17 @@ const char *status_text(int st) {
     }
 }
 
+// The date of adding, like the Modified column of the lister: 2026-11-29 00:21
+std::string added_text(int64_t t) {
+    GDateTime *d = g_date_time_new_from_unix_local(t);
+    if (!d) return "";
+    gchar *s = g_date_time_format(d, "%Y-%m-%d %H:%M");
+    std::string out = s ? s : "";
+    g_free(s);
+    g_date_time_unref(d);
+    return out;
+}
+
 void refresh(View *v);
 
 // The order (the sort bar above the list): g_sort = the column, "-" before it = the other way round. The usual
@@ -300,6 +314,20 @@ bool sort_usual() { return g_sort.empty() || g_sort[0] != '-'; }
 // ascending = A → Z, the smaller (older) first
 bool sort_ascending() { return (sort_key() == "name" || sort_key().empty()) == sort_usual(); }
 
+// The order of the states (Status, ascending): errors, downloading, checking, waiting, seeding, paused
+double status_rank(const Row &r) {
+    if (r.tone == kFailed) return 0;
+    switch (r.status) {
+    case 4: return 1;
+    case 2: return 2;
+    case 1: return 3;
+    case 3: return 4;
+    case 6: return 5;
+    case 5: return 6;
+    default: return 7;                            // 0 paused
+    }
+}
+
 int row_order(GtkListBoxRow *ra, GtkListBoxRow *rb, gpointer) {
     auto *a = static_cast<const Row *>(g_object_get_data(G_OBJECT(ra), "trow"));
     auto *b = static_cast<const Row *>(g_object_get_data(G_OBJECT(rb), "trow"));
@@ -308,15 +336,31 @@ int row_order(GtkListBoxRow *ra, GtkListBoxRow *rb, gpointer) {
     int dir = sort_ascending() ? 1 : -1;
     auto cmp = [&](double x, double y) { return x < y ? -dir : x > y ? dir : by_name(); };
     const std::string k = sort_key();
-    if (k == "added") return cmp(static_cast<double>(a->id), static_cast<double>(b->id));
+    if (k == "added") {
+        if (a->added != b->added) return cmp(static_cast<double>(a->added), static_cast<double>(b->added));
+        return cmp(static_cast<double>(a->id), static_cast<double>(b->id));
+    }
+    if (k == "status") return cmp(status_rank(*a), status_rank(*b));
     if (k == "progress") return cmp(a->pct, b->pct);
     if (k == "speed") return cmp(a->speed, b->speed);
     if (k == "size") return cmp(a->size, b->size);
     return dir * by_name();
 }
 
-const char *const kSortNames[] = {"Name", "Added", "Progress", "Speed", "Size"};
-const char *const kSortIds[] = {"name", "added", "progress", "speed", "size"};
+// The columns: the header (the sort bar) and the cells of every row have the same widths, so the values stand
+// under their titles. Width 0 = the one that takes the rest (Name). The ring has no title and does not sort.
+struct Column { const char *title, *sort; int width; };
+const Column kColumns[] = {
+    {"", nullptr, 34},
+    {"Name", "name", 0},
+    {"Added", "added", 140},
+    {"Progress", "progress", 150},
+    {"Speed", "speed", 170},
+    {"Status", "status", 160},
+};
+// The text of a header's button starts 9 px into its column (1 px + its 8 px padding, main: CSS) and ends 8 px
+// before the next one: the cells keep the same, so the values stand exactly under the titles (measured).
+constexpr int kCellStart = 9, kCellEnd = 8;
 
 // The sort bar: an empty column view (only its header shows), so it looks and works like the header of the lister.
 // A click on a column sorts by it, another click turns the order round (the arrow shows which way).
@@ -345,16 +389,22 @@ GtkWidget *make_sort_bar(View *v) {
     gtk_widget_set_vexpand(cv, FALSE);
     GtkColumnViewColumn *start = nullptr;
     const std::string key = sort_key().empty() ? "name" : sort_key();
-    for (guint i = 0; i < G_N_ELEMENTS(kSortIds); ++i) {
+    for (const Column &c : kColumns) {
         GtkListItemFactory *f = gtk_signal_list_item_factory_new();
         g_signal_connect(f, "setup", G_CALLBACK(sort_item_setup), nullptr);
-        GtkColumnViewColumn *col = gtk_column_view_column_new(kSortNames[i], f);
-        g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(kSortIds[i]));
-        gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
-        if (i == 0) gtk_column_view_column_set_expand(col, TRUE);
-        else gtk_column_view_column_set_fixed_width(col, 100);
+        GtkColumnViewColumn *col = gtk_column_view_column_new(c.title, f);
+        if (c.sort) {
+            g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(c.sort));
+            gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
+        } else {
+            v->ring_col = col;
+            gtk_column_view_column_set_visible(col, g_progress == 1);
+        }
+        gtk_column_view_column_set_resizable(col, FALSE);
+        if (c.width == 0) gtk_column_view_column_set_expand(col, TRUE);
+        else gtk_column_view_column_set_fixed_width(col, c.width);
         gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
-        if (key == kSortIds[i]) start = col;
+        if (c.sort && key == c.sort) start = col;
         g_object_unref(col);
     }
     if (start) gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(cv), start,
@@ -390,26 +440,45 @@ void draw_pie(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer) {
 void make_row(View *v, Row &r, int64_t id) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_add_css_class(box, "torrent-row");
-    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    r.name = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(r.name), 0.0f);
-    gtk_label_set_ellipsize(GTK_LABEL(r.name), PANGO_ELLIPSIZE_MIDDLE);
-    gtk_widget_set_hexpand(r.name, TRUE);
-    gtk_widget_add_css_class(r.name, "torrent-name");
-    r.info = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(r.info), 1.0f);
-    gtk_widget_add_css_class(r.info, "dim-label");
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   // the cells: as wide as the columns above
+    // the ring: the first column, like the icon of a file in the lister
+    r.pie_cell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(r.pie_cell, kColumns[0].width, -1);
     r.pie = gtk_drawing_area_new();
     gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(r.pie), 16);
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(r.pie), 16);
     gtk_widget_set_valign(r.pie, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(r.pie, GTK_ALIGN_CENTER);
+    gtk_widget_set_hexpand(r.pie, TRUE);
     g_object_set_data(G_OBJECT(r.pie), "trow", &r);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(r.pie), draw_pie, nullptr, nullptr);
-    gtk_widget_set_visible(r.pie, g_progress == 1);
-    gtk_box_append(GTK_BOX(top), r.pie);                  // first, like the icon of a file in the lister
-    gtk_box_append(GTK_BOX(top), r.name);
-    gtk_box_append(GTK_BOX(top), r.info);
+    gtk_box_append(GTK_BOX(r.pie_cell), r.pie);
+    gtk_widget_set_visible(r.pie_cell, g_progress == 1);
+    gtk_box_append(GTK_BOX(top), r.pie_cell);
+    auto cell = [&](int col, bool dim) {
+        GtkWidget *l = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(l), col == 1 ? PANGO_ELLIPSIZE_MIDDLE : PANGO_ELLIPSIZE_END);
+        gtk_label_set_single_line_mode(GTK_LABEL(l), TRUE);
+        gtk_widget_set_margin_start(l, kCellStart);
+        gtk_widget_set_margin_end(l, kCellEnd);
+        gtk_label_set_width_chars(GTK_LABEL(l), 1);
+        gtk_label_set_max_width_chars(GTK_LABEL(l), 1);   // never wider than the column (a long text ends in …)
+        if (kColumns[col].width > 0) gtk_widget_set_size_request(l, kColumns[col].width - kCellStart - kCellEnd, -1);
+        else gtk_widget_set_hexpand(l, TRUE);
+        if (dim) gtk_widget_add_css_class(l, "dim-label");
+        gtk_box_append(GTK_BOX(top), l);
+        return l;
+    };
+    r.name = cell(1, false);
+    gtk_widget_add_css_class(r.name, "torrent-name");
+    r.added_l = cell(2, true);
+    r.prog_l = cell(3, true);
+    r.speed_l = cell(4, true);
+    r.state_l = cell(5, false);
     r.bar = gtk_progress_bar_new();
+    gtk_widget_set_margin_start(r.bar, kCellStart);
+    gtk_widget_set_margin_end(r.bar, kCellEnd);
     gtk_widget_set_visible(r.bar, g_progress == 0);
     if (g_progress != 0) gtk_widget_add_css_class(box, "compact");
     gtk_box_append(GTK_BOX(box), top);
@@ -533,6 +602,7 @@ void update(View *v, JsonObject *args) {
         r.down = rd;
         r.up = ru;
         r.size = size;
+        r.added = json_object_get_int_member_with_default(t, "addedDate", 0);
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(r.bar), pct < 0 ? 0 : pct > 1 ? 1 : pct);
@@ -556,13 +626,26 @@ void update(View *v, JsonObject *args) {
                 else gtk_widget_remove_css_class(w, cls);
             }
         }
-        gtk_label_set_text(GTK_LABEL(r.info), info.c_str());
         r.info_text = info;
+        // the cells of the columns
+        gtk_label_set_text(GTK_LABEL(r.added_l), r.added > 0 ? added_text(r.added).c_str() : "");
+        gtk_label_set_text(GTK_LABEL(r.prog_l), (std::to_string(static_cast<int>(pct * 100)) + " % of " + size_text(size)).c_str());
+        std::string sp;
+        if (rd > 0) sp = "↓ " + size_text(rd) + "/s";
+        if (ru > 0) sp += (sp.empty() ? "" : "  ") + std::string("↑ ") + size_text(ru) + "/s";
+        gtk_label_set_text(GTK_LABEL(r.speed_l), sp.c_str());
+        std::string st = error ? "Error: " + std::string(json_object_get_string_member_with_default(t, "errorString", ""))
+                               : status_text(r.status);
+        if (r.status == 2 && !error)
+            st += " " + std::to_string(static_cast<int>(json_object_get_double_member_with_default(t, "recheckProgress", 0.0) * 100)) + " %";
+        if (r.status == 4 && eta >= 0 && !error) st += "  " + eta_text(eta);
+        gtk_label_set_text(GTK_LABEL(r.state_l), st.c_str());
+        gtk_widget_set_tooltip_text(r.state_l, error ? st.c_str() : nullptr);
         gtk_widget_set_tooltip_text(r.row, (r.dir + "/" + r.title).c_str());
         if (r.status == 0) gtk_widget_add_css_class(r.row, "torrent-paused");
         else gtk_widget_remove_css_class(r.row, "torrent-paused");
-        if (error) gtk_widget_add_css_class(r.info, "error");
-        else gtk_widget_remove_css_class(r.info, "error");
+        if (error) gtk_widget_add_css_class(r.state_l, "error");
+        else gtk_widget_remove_css_class(r.state_l, "error");
     }
     for (auto it = v->rows.begin(); it != v->rows.end();) {
         if (seen.count(it->first)) {
@@ -593,7 +676,7 @@ void refresh(View *v) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
         for (const char *f : {"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
-                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress"})
+                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate"})
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
@@ -824,9 +907,10 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
             /* the head stands where the lister has its path line (as high: create), the sort bar under it */
             ".torrent-head { padding: 0 10px; }"
             ".torrent-head .title { font-weight: 700; }"
-            ".torrent-row:not(.compact) { padding: 6px 10px; }"
-            /* one line: the top and bottom come from main (apply_ui_css), the same as the cells of the lister */
-            ".torrent-row.compact { padding-left: 10px; padding-right: 10px; }"
+            ".torrent-row:not(.compact) { padding: 6px 0; }"
+            /* one line: the top and bottom come from main (apply_ui_css), the same as the cells of the lister;
+               no side padding: the cells have the header's (kCellStart, kCellEnd) */
+            ".torrent-row.compact { padding-left: 0; padding-right: 0; }"
             /* the rows of the list add nothing of their own: the height is the row's (Settings → Row spacing) */
             "list.torrent-list > row { padding: 0; min-height: 0; }"
             ".torrent-paused .torrent-name { opacity: 0.6; }"
@@ -1099,9 +1183,11 @@ void set_progress(const std::string &mode) {
     g_progress = mode == "1" ? 1 : mode == "none" ? 2 : 0;
     bool on = g_progress != 0;
     for (View *v : g_views)
+        if (v->ring_col) gtk_column_view_column_set_visible(v->ring_col, g_progress == 1);
+    for (View *v : g_views)
         for (auto &[id, r] : v->rows) {
             if (r.bar) gtk_widget_set_visible(r.bar, g_progress == 0);
-            if (r.pie) gtk_widget_set_visible(r.pie, g_progress == 1);
+            if (r.pie_cell) gtk_widget_set_visible(r.pie_cell, g_progress == 1);
             if (GtkWidget *box = r.bar ? gtk_widget_get_parent(r.bar) : nullptr) {
                 if (on) gtk_widget_add_css_class(box, "compact");
                 else gtk_widget_remove_css_class(box, "compact");

@@ -145,6 +145,7 @@ struct Config {
 };
 
 std::string path();
+std::string paths_path();                // paths.conf: the path column (deleted: back from the default)
 bool load(Config &out);                  // false: no file / unreadable
 bool load_default(Config &out);          // the built-in default set (the one written on the first start)
 void ensure_default();                   // writes the built-in default buttons.conf when there is none
