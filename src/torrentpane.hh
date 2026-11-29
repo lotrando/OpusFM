@@ -35,6 +35,13 @@ void setup(std::function<void(FilePanel *tab, const std::string &dir)> open_dir)
 // picks another one in the tab (main keeps it in buttons.conf).
 void set_sort(const std::string &order, std::function<void(const std::string &)> save);
 
+// The widths of the columns after Name ("170,140,150,160"; "" = the defaults); `save` gets them when a column is
+// dragged wider / narrower or fitted (main keeps them in buttons.conf).
+void set_columns(const std::string &widths, std::function<void(const std::string &)> save);
+// Fit Columns / Columns: reset on a Torrents tab; false = `tab` is not one (the lister's own columns then).
+bool fit_columns(FilePanel *tab);
+bool reset_columns(FilePanel *tab);
+
 // The progress of the torrents (Settings → Services → Torrents): "" a bar under the name (two lines), "1" a small
 // circle before the name, "none" nothing; the last two give one line per torrent, as high as a row of the lister.
 // Applies at once to the open tabs too.

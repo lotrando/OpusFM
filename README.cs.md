@@ -364,8 +364,8 @@ nebo transmission-qt / -gtk se zapnutým vzdáleným přístupem (*Preferences �
 OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (jeho RPC přes HTTP).
 
 - Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Sloupce** jako
-  v listeru: prstenec, Name, Added (datum přidání), Progress (% z velikosti), Speed (↓ ↑) a Status (se zbývajícím
-  časem); každá hodnota stojí pod svým nadpisem. Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
+  v listeru: Name (před jménem prstenec, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum přidání), Progress (% z velikosti) a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **roztáhnout / zúžit** tažením za okraj
+  nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se pamatují. Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
   ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
   víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,

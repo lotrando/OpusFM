@@ -355,8 +355,10 @@ select photos, put the cursor on GIMP, F5, and they open in GIMP.
 itself; it shows and controls what Transmission does (its RPC over HTTP).
 
 - The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Columns** like the
-  lister's: the ring, Name, Added (date), Progress (% of the size), Speed (↓ ↑) and Status (with the time left);
-  every value stands under its title. A click on a title sorts by it, another click the other way round (the
+  lister's: Name (the ring before it, like the icon of a file), Speed (↓ ↑ and the time left), Added (date), Progress (% of the size) and Status;
+  every value stands under its title. The columns after Name can be **dragged wider / narrower** at the edge of
+  their title, and **Fit Columns** fits them to the longest text (*Columns: reset* = the default widths); the
+  widths are remembered. A click on a title sorts by it, another click the other way round (the
   arrow shows which); it is remembered. A **status line** like the lister's (in the same
   place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
   torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite

@@ -3389,8 +3389,14 @@ shellcmd::Env make_env() {
     e.rename   = [] { op_rename(active_panel()); };
     e.perms = [] { open_perms(); };
     e.dirsize = [] { open_dirsize(); };
-    e.fit_columns = [] { g_state.lister[g_state.active]->fit_columns(); };
-    e.reset_columns = [] { g_state.lister[g_state.active]->reset_columns(); };
+    e.fit_columns = [] {                             // a Torrents tab fits its own columns
+        FilePanel *p = &g_state.lister[g_state.active]->current();
+        if (!torrentpane::fit_columns(p)) g_state.lister[g_state.active]->fit_columns();
+    };
+    e.reset_columns = [] {
+        FilePanel *p = &g_state.lister[g_state.active]->current();
+        if (!torrentpane::reset_columns(p)) g_state.lister[g_state.active]->reset_columns();
+    };
     e.find  = [] { open_find(); };
     // "tab: cmd" (Run Script, Run as root): your terminal, started exactly like Terminal Here (kitty with the
     // class opusfm-terminal, so the rules of your compositor for that window apply); it stays open at the end
@@ -5397,6 +5403,11 @@ void on_app_activate(GtkApplication *app, gpointer) {
         claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm);
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
         torrentpane::set_progress(early.torrent_compact);
+        torrentpane::set_columns(early.torrent_cols, [](const std::string &w) {   // the widths of its columns
+            g_state.buttons.torrent_cols = w;
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
         torrentpane::set_sort(early.torrent_sort, [](const std::string &order) {   // the order of the Torrents tab
             g_state.buttons.torrent_sort = order == "name" ? "" : order;
             std::string err;

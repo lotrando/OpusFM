@@ -1112,6 +1112,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.web_filters = get(kf, "web", "filters");
     out.web_force_dark = get(kf, "web", "force_dark");
     out.torrent_sort = get(kf, "torrent", "sort");
+    out.torrent_cols = get(kf, "torrent", "columns");
     out.torrent_compact = get(kf, "torrent", "compact");
     out.github_user = get(kf, "github", "user");
     out.github_token = get(kf, "github", "token");
@@ -1222,6 +1223,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.web_filters.empty()) g_key_file_set_string(kf, "web", "filters", in.web_filters.c_str());
     if (!in.web_force_dark.empty()) g_key_file_set_string(kf, "web", "force_dark", in.web_force_dark.c_str());
     if (!in.torrent_sort.empty()) g_key_file_set_string(kf, "torrent", "sort", in.torrent_sort.c_str());
+    if (!in.torrent_cols.empty()) g_key_file_set_string(kf, "torrent", "columns", in.torrent_cols.c_str());
     if (!in.torrent_compact.empty()) g_key_file_set_string(kf, "torrent", "compact", in.torrent_compact.c_str());
     if (!in.github_user.empty()) g_key_file_set_string(kf, "github", "user", in.github_user.c_str());
     if (!in.github_token.empty()) g_key_file_set_string(kf, "github", "token", in.github_token.c_str());
