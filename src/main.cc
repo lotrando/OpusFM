@@ -1257,12 +1257,20 @@ GtkWidget *tabs_rows() {
 // General page layout: sections in framed cards. Inside a card every row is one line of a table with three
 // columns: the label (right-aligned), the control (all controls of a card equally wide, exactly below each other)
 // and an optional "Default" button. Check boxes and notes take the whole width below.
-struct GenCard { GtkWidget *grid; int row; };
+struct GenCard {
+    GtkWidget *grid;
+    int row;
+    // shared by several cards of a page (Services): the labels and the fields line up from card to card
+    GtkSizeGroup *labels = nullptr, *fields = nullptr;
+    int field_w = 0;                                   // the width of every field (> 0 with `fields`)
+};
 
 void gen_add(GenCard &c, GtkWidget *w) {
     bool is_row = GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_HORIZONTAL &&
                   gtk_widget_get_first_child(w) && GTK_IS_LABEL(gtk_widget_get_first_child(w));
     if (!is_row) {
+        // a note of the shared cards wraps at the width of the table (it does not stretch the card)
+        if (c.labels && GTK_IS_LABEL(w) && gtk_label_get_wrap(GTK_LABEL(w))) gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
         gtk_grid_attach(GTK_GRID(c.grid), w, 0, c.row++, 3, 1);
         return;
     }
@@ -1276,10 +1284,16 @@ void gen_add(GenCard &c, GtkWidget *w) {
             gtk_widget_set_size_request(ch, -1, -1);
             gtk_label_set_xalign(GTK_LABEL(ch), 1.0f);
             gtk_widget_set_halign(ch, GTK_ALIGN_FILL);
+            if (c.labels) gtk_size_group_add_widget(c.labels, ch);
         } else {
             gtk_widget_set_size_request(ch, -1, -1);
             gtk_widget_set_hexpand(ch, FALSE);
             gtk_widget_set_halign(ch, i == 1 ? GTK_ALIGN_FILL : GTK_ALIGN_START);
+            if (i == 1 && c.fields) {                  // one width for the fields of all the cards
+                gtk_widget_set_size_request(ch, c.field_w, -1);
+                gtk_widget_set_halign(ch, GTK_ALIGN_START);   // exactly field_w, even where a long check box widens the column
+                if (!GTK_IS_BOX(ch)) gtk_size_group_add_widget(c.fields, ch);
+            }
         }
         gtk_widget_set_valign(ch, GTK_ALIGN_CENTER);
         gtk_grid_attach(GTK_GRID(c.grid), ch, static_cast<int>(i), c.row, 1, 1);
@@ -1287,6 +1301,26 @@ void gen_add(GenCard &c, GtkWidget *w) {
     for (GtkWidget *ch : parts) g_object_unref(ch);
     g_object_unref(w);
     ++c.row;
+}
+
+// A row without a label of its own: in the column of the fields (a check box, a state, buttons), so it stands
+// under the fields and not at the edge of the card.
+void gen_add_field(GenCard &c, GtkWidget *w) {
+    if (c.labels) {                                    // the empty label keeps the column as wide as the others
+        GtkWidget *empty = gtk_label_new("");
+        gtk_size_group_add_widget(c.labels, empty);
+        gtk_grid_attach(GTK_GRID(c.grid), empty, 0, c.row, 1, 1);
+    }
+    gtk_widget_set_halign(w, GTK_ALIGN_START);
+    if (GTK_IS_LABEL(w)) {
+        gtk_widget_set_halign(w, GTK_ALIGN_FILL);
+        if (c.field_w > 0) {                           // a long text wraps at the fields' width
+            gtk_widget_set_size_request(w, c.field_w, -1);
+            gtk_label_set_wrap(GTK_LABEL(w), TRUE);
+            gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
+        }
+    }
+    gtk_grid_attach(GTK_GRID(c.grid), w, 1, c.row++, 2, 1);
 }
 
 GtkWidget *general_checks(std::initializer_list<GtkWidget *> items) {
@@ -1726,13 +1760,20 @@ void github_save(GtkButton *btn, gpointer forget) {
 }
 
 GtkWidget *build_services_page() {
-    GtkWidget *P[1];
-    GtkWidget *sw = card_page(1, P);
-    gtk_widget_set_hexpand(P[0], FALSE);
-    gtk_widget_set_size_request(P[0], 620, -1);
-    gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
+    GtkWidget *P[2];                                   // two columns: Torrents + Web pages | GitHub + Claude
+    GtkWidget *sw = card_page(2, P);
 
-    GenCard t = gen_card(P[0], "Torrents (Transmission)");
+    // the four cards share the columns: the labels, then the fields (all as wide), buttons and states under them
+    GtkSizeGroup *labs = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+    GtkSizeGroup *flds = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+    auto shared = [&](GenCard c) {
+        c.labels = labs;
+        c.fields = flds;
+        c.field_w = 420;
+        gtk_widget_set_halign(c.grid, GTK_ALIGN_START);   // only as wide as it needs, from the left edge
+        return c;
+    };
+    GenCard t = shared(gen_card(P[0], "Torrents (Transmission)"));
     g_tui.url = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_tui.url), "http://localhost:9091");
     gtk_editable_set_text(GTK_EDITABLE(g_tui.url), g_state.buttons.torrent_url.empty() ? "http://localhost:9091"
@@ -1760,13 +1801,13 @@ GtkWidget *build_services_page() {
     gen_add(t, row);
 
     gen_add(t, torrent_progress_row());
-    gen_add(t, check("Enter on a torrent opens its folder (off: shows it selected in the download folder)",
+    gen_add_field(t, check("Enter on a torrent opens its folder (off: shows it selected in the download folder)",
                      g_state.buttons.torrent_open != "0", [](bool on) {
         g_state.buttons.torrent_open = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }));
-    gen_add(t, check("Open magnet links with OpusFM (a magnet clicked in Firefox, Tox … goes to Transmission)",
+    gen_add_field(t, check("Open magnet links with OpusFM (a magnet clicked in Firefox, Tox … goes to Transmission)",
                      magnet_is_ours(), [](bool on) {
         std::string err;
         if (!set_magnet_handler(on, &err) && g_tui.status)
@@ -1774,7 +1815,7 @@ GtkWidget *build_services_page() {
     }));
     g_tui.status = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(g_tui.status), 0.0f);
-    gen_add(t, g_tui.status);
+    gen_add_field(t, g_tui.status);
     std::string note = std::string("The Transmission daemon, or transmission-qt / -gtk with remote access on "
                                    "(Preferences → Remote). The password goes ") +
                        (connections::has_keyring() ? "into the system keyring." : "into buttons.conf (no keyring).") +
@@ -1785,9 +1826,9 @@ GtkWidget *build_services_page() {
     gtk_widget_add_css_class(tn, "gen-note");
     gen_add(t, tn);
 
-    GenCard wb = gen_card(P[0], "Web pages (WebKitGTK)");
+    GenCard wb = shared(gen_card(P[0], "Web pages (WebKitGTK)"));
     static GtkWidget *ab_state = nullptr;
-    gen_add(wb, check("Block ads and trackers (content blocker lists, like GNOME Web)", g_state.buttons.web_adblock != "0",
+    gen_add_field(wb, check("Block ads and trackers (content blocker lists, like GNOME Web)", g_state.buttons.web_adblock != "0",
                       [](bool on) {
         g_state.buttons.web_adblock = on ? "1" : "0";
         std::string err;
@@ -1795,7 +1836,7 @@ GtkWidget *build_services_page() {
         apply_ui_css();                              // passes the setting on (webview::set_adblock)
         if (ab_state) gtk_label_set_text(GTK_LABEL(ab_state), webview::adblock_state().c_str());
     }));
-    gen_add(wb, check("Force dark pages (also pages without a dark mode; colours inverted, pictures kept)",
+    gen_add_field(wb, check("Force dark pages (also pages without a dark mode; colours inverted, pictures kept)",
                       g_state.buttons.web_force_dark == "1", [](bool on) {
         g_state.buttons.web_force_dark = on ? "1" : "0";
         std::string err;
@@ -1820,12 +1861,14 @@ GtkWidget *build_services_page() {
         apply_ui_css();                              // passes the setting on (webview::set_adblock)
         if (ab_state) gtk_label_set_text(GTK_LABEL(ab_state), webview::adblock_state().c_str());
     }), flist);
-    gtk_box_append(GTK_BOX(frow), fsave);
+    GtkWidget *fbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);   // a button of its own width, like the others
+    gtk_box_append(GTK_BOX(fbtns), fsave);
+    gtk_box_append(GTK_BOX(frow), fbtns);
     gen_add(wb, frow);
     ab_state = gtk_label_new(webview::adblock_state().c_str());
     gtk_label_set_xalign(GTK_LABEL(ab_state), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(ab_state), TRUE);
-    gen_add(wb, ab_state);
+    gen_add_field(wb, ab_state);
     GtkWidget *wn = gtk_label_new("The lists are downloaded once a day. They must be in the WebKit content blocker format "
                                   "(JSON), e.g. https://easylist-downloads.adblockplus.org/easylist_min_content_blocker.json "
                                   "(the default). Cookies and logins: the function Clear web data.");
@@ -1834,7 +1877,7 @@ GtkWidget *build_services_page() {
     gtk_widget_add_css_class(wn, "gen-note");
     gen_add(wb, wn);
 
-    GenCard gh = gen_card(P[0], "GitHub");
+    GenCard gh = shared(gen_card(P[1], "GitHub"));
     g_ghui.user = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_ghui.user), "your GitHub user name");
     gtk_editable_set_text(GTK_EDITABLE(g_ghui.user), g_state.buttons.github_user.c_str());
@@ -1843,7 +1886,7 @@ GtkWidget *build_services_page() {
     g_object_set(g_ghui.token, "placeholder-text", "empty = keep the saved one", nullptr);
     gen_add(gh, entry_row("User", g_ghui.user));
     gen_add(gh, entry_row("Token", g_ghui.token));
-    gen_add(gh, check("Clone with SSH (your key; off: HTTPS)", g_state.buttons.github_https != "1", [](bool on) {
+    gen_add_field(gh, check("Clone with SSH (your key; off: HTTPS)", g_state.buttons.github_https != "1", [](bool on) {
         g_state.buttons.github_https = on ? "0" : "1";
         std::string err;
         bcfg::save(g_state.buttons, &err);
@@ -1862,7 +1905,7 @@ GtkWidget *build_services_page() {
     gen_add(gh, grow);
     g_ghui.status = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(g_ghui.status), 0.0f);
-    gen_add(gh, g_ghui.status);
+    gen_add_field(gh, g_ghui.status);
     std::string gnote = std::string("Without a token the tab shows the public repositories of the user. A token "
                                     "(github.com → Settings → Developer settings → Personal access tokens, read access "
                                     "to the repositories) shows the private ones too; it goes ") +
@@ -1874,7 +1917,7 @@ GtkWidget *build_services_page() {
     gtk_widget_add_css_class(gn, "gen-note");
     gen_add(gh, gn);
 
-    GenCard cl = gen_card(P[0], "Claude");
+    GenCard cl = shared(gen_card(P[1], "Claude"));
     g_clui.email = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.email), "the e-mail of your Claude account");
     gtk_editable_set_text(GTK_EDITABLE(g_clui.email), g_state.buttons.claude_email.c_str());
@@ -1977,19 +2020,19 @@ GtkWidget *build_services_page() {
     gtk_label_set_xalign(GTK_LABEL(g_clui.status), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.status), TRUE);
     g_object_add_weak_pointer(G_OBJECT(g_clui.status), reinterpret_cast<gpointer *>(&g_clui.status));
-    gen_add(cl, g_clui.status);
+    gen_add_field(cl, g_clui.status);
     g_clui.usage = gtk_label_new(claudepane::usage_text(claudepane::last_usage(), true).c_str());
     gtk_label_set_xalign(GTK_LABEL(g_clui.usage), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.usage), TRUE);
     g_object_add_weak_pointer(G_OBJECT(g_clui.usage), reinterpret_cast<gpointer *>(&g_clui.usage));
-    gen_add(cl, g_clui.usage);
+    gen_add_field(cl, g_clui.usage);
     g_clui.found = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(g_clui.found), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.found), TRUE);
     gtk_label_set_selectable(GTK_LABEL(g_clui.found), TRUE);
     gtk_widget_add_css_class(g_clui.found, "gen-note");
     g_object_add_weak_pointer(G_OBJECT(g_clui.found), reinterpret_cast<gpointer *>(&g_clui.found));
-    gen_add(cl, g_clui.found);
+    gen_add_field(cl, g_clui.found);
     GtkWidget *cn = gtk_label_new(claudepane::available()
         ? "The Claude tab (the function \"claude\") runs Claude Code in the folder of the active lister, with your "
           "Claude account: Log in opens the login page in the browser (the e-mail is filled in). The program is found "
@@ -2001,6 +2044,8 @@ GtkWidget *build_services_page() {
     gtk_widget_add_css_class(cn, "gen-note");
     gen_add(cl, cn);
     claude_show_status();
+    g_object_unref(labs);                              // the widgets in them keep them
+    g_object_unref(flds);
     return sw;
 }
 
