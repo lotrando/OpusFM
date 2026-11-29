@@ -140,6 +140,7 @@ položek s velikostí, volné místo na disku a počet skrytých položek (když
 
 **Spodní lišta:** datum a čas, volné místo na disku, RAM, zatížení CPU a verze jádra. Ukazuje také **běžící příkazy**
 spuštěné tlačítky (např. `Running: zip`); po jejich skončení se oba panely samy obnoví. Klik přepíná banky lišty.
+Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colours → Bottom bar).
 
 ## Operace se soubory
 
@@ -361,10 +362,17 @@ Funkce **`torrents`** otevře v aktivním listeru záložku s torrenty **Transmi
 nebo transmission-qt / -gtk se zapnutým vzdáleným přístupem (*Preferences → Remote → Allow remote access*).
 OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (jeho RPC přes HTTP).
 
-- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Řazení** (Sort)
-  v hlavičce záložky: podle názvu (A → Z, výchozí), přidání (nejnovější nahoře), průběhu, rychlosti nebo
-  velikosti; zapamatuje se. **Kompaktní seznam** (Settings → Services → Torrents): bez pruhů průběhu, jeden řádek
-  na torrent, rozestupy jako v listeru.
+- Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Řazení**: lišta
+  se sloupci jako v listeru (Name, Added, Progress, Speed, Size); klik řadí podle sloupce, druhý klik obráceně
+  (šipka ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
+  celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
+  víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,
+  řádky, stavový řádek). **Průběh** (Settings → Services → Torrents): pruh pod názvem
+  (dva řádky), malé kolečko před názvem, které se plní podle průběhu, nebo nic; poslední dvě dávají jeden řádek
+  na torrent, vysoký stejně jako řádek listeru (Row spacing).
+- **Pravé tlačítko** na torrentu: menu Resume, Pause, **Verify local data** (Transmission znovu přečte soubory
+  a porovná je s torrentem; poškozené nebo chybějící části se stáhnou znovu, řádek ukazuje „Checking … %“),
+  Open folder a Remove.
 - **Mezerník** pozastaví / spustí vybrané, **Delete** je odebere (s daty, nebo bez nich), **Enter / dvojklik** otevře
   složku torrentu ve druhém listeru (torrent s jedním souborem ukáže v jeho složce; v Settings → Services jde
   přepnout na „jen ukázat“). Tlačítka v hlavičce dělají totéž, **+** přidá magnet odkaz.

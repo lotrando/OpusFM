@@ -945,6 +945,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.ui_active = get(kf, "ui", "active");
     out.ui_root_selected = get(kf, "ui", "root_selected");
     out.ui_root_active = get(kf, "ui", "root_active");
+    out.ui_status_bg = get(kf, "ui", "status_bg");
+    out.ui_status_fg = get(kf, "ui", "status_fg");
     out.font_list = get(kf, "ui", "font_list");
     out.font_buttons = get(kf, "ui", "font_buttons");
     out.font_tabs = get(kf, "ui", "font_tabs");
@@ -1056,6 +1058,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.ui_active.empty())   g_key_file_set_string(kf, "ui", "active", in.ui_active.c_str());
     if (!in.ui_root_selected.empty()) g_key_file_set_string(kf, "ui", "root_selected", in.ui_root_selected.c_str());
     if (!in.ui_root_active.empty())   g_key_file_set_string(kf, "ui", "root_active", in.ui_root_active.c_str());
+    if (!in.ui_status_bg.empty()) g_key_file_set_string(kf, "ui", "status_bg", in.ui_status_bg.c_str());
+    if (!in.ui_status_fg.empty()) g_key_file_set_string(kf, "ui", "status_fg", in.ui_status_fg.c_str());
     if (!in.font_list.empty())    g_key_file_set_string(kf, "ui", "font_list", in.font_list.c_str());
     if (!in.font_buttons.empty()) g_key_file_set_string(kf, "ui", "font_buttons", in.font_buttons.c_str());
     if (!in.font_tabs.empty())    g_key_file_set_string(kf, "ui", "font_tabs", in.font_tabs.c_str());

@@ -2108,6 +2108,16 @@ void FilePanel::close_chat() {
     if (on_dir_changed_) on_dir_changed_(this);
 }
 
+int FilePanel::path_row_height() {
+    // a hidden widget measures 0: shown for the moment of measuring (no frame is drawn meanwhile)
+    bool vis = gtk_widget_get_visible(path_row_);
+    if (!vis) gtk_widget_set_visible(path_row_, TRUE);
+    int min = 0, nat = 0;
+    gtk_widget_measure(path_row_, GTK_ORIENTATION_VERTICAL, -1, &min, &nat, nullptr, nullptr);
+    if (!vis) gtk_widget_set_visible(path_row_, FALSE);
+    return nat;
+}
+
 void FilePanel::set_chat_title(const std::string &t) {
     chat_title_ = t;
     if (chat_ && on_dir_changed_) on_dir_changed_(this);

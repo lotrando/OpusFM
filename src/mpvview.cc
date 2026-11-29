@@ -189,6 +189,9 @@ void handle_events(Player *p) {
                 gtk_range_set_value(GTK_RANGE(p->seek), t);
                 p->updating = false;
                 std::string s = clock_text(t) + " / " + clock_text(p->duration);
+                // a fixed place: only grows (to "1:00:00 / 1:20:00"), never shrinks while it plays
+                int need = static_cast<int>(g_utf8_strlen(s.c_str(), -1));
+                if (need > gtk_label_get_width_chars(GTK_LABEL(p->time))) gtk_label_set_width_chars(GTK_LABEL(p->time), need);
                 gtk_label_set_text(GTK_LABEL(p->time), s.c_str());
             }
             break;
@@ -1018,6 +1021,22 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     gtk_widget_set_focusable(p->seek, FALSE);
     g_signal_connect(p->seek, "change-value", G_CALLBACK(on_seek), p);
     p->time = gtk_label_new("0:00 / 0:00");
+    // the time must not change its width every second (the window was laid out again: the booklet jumped):
+    // digits of one width (tabular figures) and a fixed number of characters
+    gtk_widget_add_css_class(p->time, "mpv-time");
+    gtk_label_set_width_chars(GTK_LABEL(p->time), 13);           // "00:00 / 00:00"
+    gtk_label_set_xalign(GTK_LABEL(p->time), 1.0f);
+    {
+        static bool css = false;
+        if (!css) {
+            css = true;
+            GtkCssProvider *cp = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(cp, "label.mpv-time { font-feature-settings: \"tnum\"; }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(cp);
+        }
+    }
     p->vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 130, 5);
     gtk_scale_set_draw_value(GTK_SCALE(p->vol), FALSE);
     gtk_widget_set_size_request(p->vol, 110, -1);

@@ -153,7 +153,8 @@ rows (or unselects them, if the first one was selected); a plain right click tog
 free space of the disk, hidden items, and in a Git repository the branch (`⎇ main ↑2 ↓1`).
 
 **Bottom bar:** date and time, free disk space, RAM, CPU load and the kernel. It also shows **commands
-running** from buttons (`Running: zip`); both listers reload when they end.
+running** from buttons (`Running: zip`); both listers reload when they end. Its background and text colour can
+be set like a button's (Settings → Colours → Bottom bar).
 
 ## File operations
 
@@ -352,9 +353,18 @@ select photos, put the cursor on GIMP, F5, and they open in GIMP.
 -gtk with remote access on (*Preferences → Remote → Allow remote access*). OpusFM does not download anything
 itself; it shows and controls what Transmission does (its RPC over HTTP).
 
-- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Sort** in the head of
-  the tab: by name (A → Z, the default), added (newest first), progress, speed or size; it is remembered.
-  **Compact list** (Settings → Services → Torrents): no progress bars, one line per torrent, spaced like the lister.
+- The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Sort**: a bar with
+  columns like the lister's (Name, Added, Progress, Speed, Size); a click sorts by the column, another click the
+  other way round (the arrow shows which); it is remembered. A **status line** like the lister's (in the same
+  place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
+  torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite
+  (path line, header, rows, status line).
+  **Progress** (Settings → Services → Torrents): a bar under the name (two lines), a small circle before the name
+  that fills up with the progress, or nothing; the last two give one line per torrent, as high as a lister row
+  (Row spacing).
+- **Right click** on a torrent: a menu with Resume, Pause, **Verify local data** (Transmission reads the files
+  again and compares them with the torrent; damaged or missing parts download again, the row shows
+  "Checking … %"), Open folder and Remove.
 - **Space** pauses / resumes, **Delete / F8** removes (with or without the data), **Enter** opens the torrent's
   folder in the other lister. **+** adds a magnet link.
 - **F5 into the Torrents tab** adds the `.torrent` files selected in the other lister (also to a daemon on

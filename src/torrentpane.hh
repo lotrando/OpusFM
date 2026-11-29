@@ -35,9 +35,10 @@ void setup(std::function<void(FilePanel *tab, const std::string &dir)> open_dir)
 // picks another one in the tab (main keeps it in buttons.conf).
 void set_sort(const std::string &order, std::function<void(const std::string &)> save);
 
-// Compact list (Settings → Services → Torrents): no progress bars, one line per torrent with the spacing of the
-// lister rows. Applies at once to the open tabs too.
-void set_compact(bool on);
+// The progress of the torrents (Settings → Services → Torrents): "" a bar under the name (two lines), "1" a small
+// circle before the name, "none" nothing; the last two give one line per torrent, as high as a row of the lister.
+// Applies at once to the open tabs too.
+void set_progress(const std::string &mode);
 
 // F8 in the tab: removes the selected torrents (asks: with or without the data).
 void remove_selected(FilePanel *tab);

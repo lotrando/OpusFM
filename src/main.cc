@@ -1160,6 +1160,31 @@ GtkWidget *row_spacing_row() {
     return row;
 }
 
+// Settings → Services → Torrents: how the progress shows (buttons.conf [torrent] compact: "" bar, "1" circle, "none")
+const char *const kTorrentProgressIds[] = {"", "1", "none"};
+
+GtkWidget *torrent_progress_row() {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *lbl = gtk_label_new("Progress");
+    gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_size_request(lbl, 190, -1);
+    const char *items[] = {"Bar (two lines)", "Circle (one line)", "None (one line)", nullptr};
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+    const std::string &m = g_state.buttons.torrent_compact;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), m == "1" ? 1 : m == "none" ? 2 : 0);
+    gtk_widget_set_tooltip_text(dd, "One line per torrent is as high as a row of the lister (General → Row spacing)");
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.torrent_compact = sel < 3 ? kTorrentProgressIds[sel] : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        torrentpane::set_progress(g_state.buttons.torrent_compact);   // at once, in the open tabs
+    }), nullptr);
+    gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), dd);
+    return row;
+}
+
 GtkWidget *hwdec_row() {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *lbl = gtk_label_new("Video decoding");
@@ -1733,13 +1758,7 @@ GtkWidget *build_services_page() {
     gtk_box_append(GTK_BOX(row), btns);
     gen_add(t, row);
 
-    gen_add(t, check("Compact list: no progress bars, one line per torrent (spaced like the lister)",
-                     g_state.buttons.torrent_compact == "1", [](bool on) {
-        g_state.buttons.torrent_compact = on ? "1" : "";
-        std::string err;
-        bcfg::save(g_state.buttons, &err);
-        torrentpane::set_compact(on);
-    }));
+    gen_add(t, torrent_progress_row());
     gen_add(t, check("Enter on a torrent opens its folder (off: shows it selected in the download folder)",
                      g_state.buttons.torrent_open != "0", [](bool on) {
         g_state.buttons.torrent_open = on ? "1" : "0";
@@ -2267,6 +2286,9 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     // As root OpusFM takes these two instead (one buttons.conf can serve both; the red tells "careful, root").
     gen_add(pc, ui_colour_row("Root: selected files", &g_state.buttons.ui_root_selected, "rgba(165,29,45,0.35)"));
     gen_add(pc, ui_colour_row("Root: active panel frame", &g_state.buttons.ui_root_active, "rgb(165,29,45)"));
+    // the bottom bar (clock, disk, CPU …) is a big button (it switches the banks): coloured like one
+    gen_add(pc, ui_colour_row("Bottom bar background", &g_state.buttons.ui_status_bg, "rgba(0,0,0,0)"));
+    gen_add(pc, ui_colour_row("Bottom bar text", &g_state.buttons.ui_status_fg, "#ffffff"));
     {
         // "Vlastní" (custom) colours of the GTK colour picker: GTK keeps them in its own GSettings; this empties the list.
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -3106,6 +3128,10 @@ void apply_ui_css() {
         if (pad >= 0)
             css += ".pane columnview > listview > row > cell { padding-top: " + std::to_string(pad) +
                    "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
+        // the one-line list of the Torrents tab: the same spacing as the cells (8 px = the theme's cells at Normal)
+        int tpad = pad >= 0 ? pad : 8;
+        css += "list > row > .torrent-row.compact { padding-top: " + std::to_string(tpad) + "px; padding-bottom: " +
+               std::to_string(tpad) + "px; }\n";
     }
     // the height of the buttons of the bar (Settings → General → Button bar): ± px against the theme's button
     // (min-height 24 px, 4 px inside at the top and bottom): both move, so one step is about one pixel
@@ -3120,6 +3146,12 @@ void apply_ui_css() {
         css += "notebook > header > tabs > tab label { " + f + " }\n";
     if (std::string f = font_css(c.font_status); !f.empty())
         css += ".statusbar, .statusbar label, .pane-status { " + f + " }\n";
+    // the colours of the bottom bar (Settings → Colours); "" = the theme's. Hover: a bit lighter, like a button.
+    if (!c.ui_status_bg.empty())
+        css += ".statusbar { background-color: " + c.ui_status_bg + "; }\n"
+               ".statusbar:hover { background-image: linear-gradient(alpha(white, 0.10), alpha(white, 0.10)); }\n";
+    if (!c.ui_status_fg.empty())
+        css += ".statusbar, .statusbar label { color: " + c.ui_status_fg + "; }\n";
     if (std::string f = font_css(c.font_code); !f.empty())       // the editor (F4), the viewer (F3), the preview
         css += "textview.opusfm-code, textview.opusfm-code text { " + f + " }\n";
     {   // tabs (Settings → General → Tabs). Own provider with USER priority: the rules hold against a gtk.css of the
@@ -5273,7 +5305,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         FilePanel::auto_fit_ = early.fit_auto != "0";
         claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm);
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
-        torrentpane::set_compact(early.torrent_compact == "1");
+        torrentpane::set_progress(early.torrent_compact);
         torrentpane::set_sort(early.torrent_sort, [](const std::string &order) {   // the order of the Torrents tab
             g_state.buttons.torrent_sort = order == "name" ? "" : order;
             std::string err;

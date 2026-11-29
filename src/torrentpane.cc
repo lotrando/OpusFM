@@ -14,6 +14,8 @@
 
 #include <cstdint>
 #include <map>
+#include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace torrentpane {
@@ -24,8 +26,8 @@ std::string g_user;
 std::string g_pass;
 std::function<void(FilePanel *, const std::string &)> g_open_dir;
 std::function<void()> g_reconnect;
-std::string g_sort = "name";                       // the order of the list (set_sort)
-bool g_compact = false;                            // no progress bars (set_compact)
+std::string g_sort = "name";                       // the order of the list (set_sort): "size", "-size" = reversed
+int g_progress = 0;                                // 0 bar (two lines), 1 circle, 2 nothing (set_progress)
 std::function<void(const std::string &)> g_sort_save;
 }  // namespace
 
@@ -67,7 +69,7 @@ bool add_link_sync(const std::string &, std::string *msg) {
     return false;
 }
 
-void set_compact(bool on) { g_compact = on; }
+void set_progress(const std::string &mode) { g_progress = mode == "1" ? 1 : mode == "none" ? 2 : 0; }
 #else
 
 namespace {
@@ -85,16 +87,22 @@ SoupSession *session() {
 
 struct Row {
     GtkWidget *row = nullptr, *name = nullptr, *info = nullptr, *bar = nullptr;
+    GtkWidget *pie = nullptr;                     // the compact list: a 16×16 circle filled by the progress
     std::string dir, title;
     int status = 0;
     int64_t id = 0;                               // the order of adding (Transmission numbers them)
     double pct = 0, speed = 0, size = 0;          // for sorting
+    double down = 0, up = 0;                      // the speeds (the status line of a selection)
+    std::string info_text;                        // the text after the name (the status line of one selected)
     std::string key;                              // the name as a sort key (natural order, case ignored)
 };
 
 struct View {
     FilePanel *panel = nullptr;
     GtkWidget *root = nullptr, *list = nullptr, *title = nullptr, *state = nullptr, *scroll = nullptr;
+    GtkWidget *head = nullptr, *body = nullptr, *status = nullptr;   // placed like the lister's rows (arrange)
+    double down = 0, up = 0;                  // all the torrents together (the status line)
+    bool loaded = false;                      // the first answer came
     std::map<int64_t, Row> rows;
     double keep_scroll = -1;                  // where the list was before an update (put back after the layout)
     guint timer = 0;
@@ -277,22 +285,96 @@ const char *status_text(int st) {
 
 void refresh(View *v);
 
-// The order of the rows (Sort in the head): by name A → Z, added (newest first), progress, speed, size (more first).
+// The order (the sort bar above the list): g_sort = the column, "-" before it = the other way round. The usual
+// way: name A → Z, the others more first (added: the newest first).
+std::string sort_key() { return !g_sort.empty() && g_sort[0] == '-' ? g_sort.substr(1) : g_sort; }
+bool sort_usual() { return g_sort.empty() || g_sort[0] != '-'; }
+// ascending = A → Z, the smaller (older) first
+bool sort_ascending() { return (sort_key() == "name" || sort_key().empty()) == sort_usual(); }
+
 int row_order(GtkListBoxRow *ra, GtkListBoxRow *rb, gpointer) {
     auto *a = static_cast<const Row *>(g_object_get_data(G_OBJECT(ra), "trow"));
     auto *b = static_cast<const Row *>(g_object_get_data(G_OBJECT(rb), "trow"));
     if (!a || !b) return 0;
     auto by_name = [&] { return a->key < b->key ? -1 : a->key > b->key ? 1 : 0; };
-    auto more_first = [&](double x, double y) { return x > y ? -1 : x < y ? 1 : by_name(); };
-    if (g_sort == "added") return a->id > b->id ? -1 : a->id < b->id ? 1 : 0;
-    if (g_sort == "progress") return more_first(a->pct, b->pct);
-    if (g_sort == "speed") return more_first(a->speed, b->speed);
-    if (g_sort == "size") return more_first(a->size, b->size);
-    return by_name();
+    int dir = sort_ascending() ? 1 : -1;
+    auto cmp = [&](double x, double y) { return x < y ? -dir : x > y ? dir : by_name(); };
+    const std::string k = sort_key();
+    if (k == "added") return cmp(static_cast<double>(a->id), static_cast<double>(b->id));
+    if (k == "progress") return cmp(a->pct, b->pct);
+    if (k == "speed") return cmp(a->speed, b->speed);
+    if (k == "size") return cmp(a->size, b->size);
+    return dir * by_name();
 }
 
-const char *const kSortNames[] = {"Name", "Added", "Progress", "Speed", "Size", nullptr};
+const char *const kSortNames[] = {"Name", "Added", "Progress", "Speed", "Size"};
 const char *const kSortIds[] = {"name", "added", "progress", "speed", "size"};
+
+// The sort bar: an empty column view (only its header shows), so it looks and works like the header of the lister.
+// A click on a column sorts by it, another click turns the order round (the arrow shows which way).
+void sort_item_setup(GtkSignalListItemFactory *, GObject *, gpointer) {}
+
+void sort_changed(GtkSorter *sorter, GtkSorterChange, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    if (v->dead) return;
+    GtkColumnViewColumn *col = gtk_column_view_sorter_get_primary_sort_column(GTK_COLUMN_VIEW_SORTER(sorter));
+    if (!col) return;
+    auto *id = static_cast<const char *>(g_object_get_data(G_OBJECT(col), "sort-id"));
+    if (!id) return;
+    bool asc = gtk_column_view_sorter_get_primary_sort_order(GTK_COLUMN_VIEW_SORTER(sorter)) == GTK_SORT_ASCENDING;
+    bool usual = (std::string(id) == "name") == asc;
+    std::string order = usual ? id : std::string("-") + id;
+    if (order == g_sort) return;
+    g_sort = order;
+    if (g_sort_save) g_sort_save(g_sort);
+    gtk_list_box_invalidate_sort(GTK_LIST_BOX(v->list));
+}
+
+GtkWidget *make_sort_bar(View *v) {
+    GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
+    GtkWidget *cv = gtk_column_view_new(empty);
+    gtk_widget_set_focusable(cv, FALSE);
+    gtk_widget_set_vexpand(cv, FALSE);
+    GtkColumnViewColumn *start = nullptr;
+    const std::string key = sort_key().empty() ? "name" : sort_key();
+    for (guint i = 0; i < G_N_ELEMENTS(kSortIds); ++i) {
+        GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+        g_signal_connect(f, "setup", G_CALLBACK(sort_item_setup), nullptr);
+        GtkColumnViewColumn *col = gtk_column_view_column_new(kSortNames[i], f);
+        g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(kSortIds[i]));
+        gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
+        if (i == 0) gtk_column_view_column_set_expand(col, TRUE);
+        else gtk_column_view_column_set_fixed_width(col, 100);
+        gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
+        if (key == kSortIds[i]) start = col;
+        g_object_unref(col);
+    }
+    if (start) gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(cv), start,
+                                              sort_ascending() ? GTK_SORT_ASCENDING : GTK_SORT_DESCENDING);
+    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(cv)), "changed", G_CALLBACK(sort_changed), v);
+    return cv;
+}
+
+// The progress as a small pie (16×16, the colour of the text, like a symbolic icon): a ring, filled clockwise from
+// the top as far as the torrent is done; full when it is complete.
+void draw_pie(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer) {
+    auto *r = static_cast<const Row *>(g_object_get_data(G_OBJECT(area), "trow"));
+    double pct = r ? std::clamp(r->pct, 0.0, 1.0) : 0;
+    GdkRGBA c;
+    gtk_widget_get_color(GTK_WIDGET(area), &c);
+    double cx = w / 2.0, cy = h / 2.0, rad = std::min(w, h) / 2.0 - 1.5;
+    cairo_set_line_width(cr, 1.2);
+    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.55);
+    cairo_arc(cr, cx, cy, rad, 0, 2 * G_PI);
+    cairo_stroke(cr);
+    if (pct > 0) {
+        cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.9);
+        cairo_move_to(cr, cx, cy);
+        cairo_arc(cr, cx, cy, rad - 1.0, -G_PI / 2, -G_PI / 2 + pct * 2 * G_PI);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+    }
+}
 
 void make_row(View *v, Row &r, int64_t id) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
@@ -306,11 +388,19 @@ void make_row(View *v, Row &r, int64_t id) {
     r.info = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(r.info), 1.0f);
     gtk_widget_add_css_class(r.info, "dim-label");
+    r.pie = gtk_drawing_area_new();
+    gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(r.pie), 16);
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(r.pie), 16);
+    gtk_widget_set_valign(r.pie, GTK_ALIGN_CENTER);
+    g_object_set_data(G_OBJECT(r.pie), "trow", &r);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(r.pie), draw_pie, nullptr, nullptr);
+    gtk_widget_set_visible(r.pie, g_progress == 1);
+    gtk_box_append(GTK_BOX(top), r.pie);                  // first, like the icon of a file in the lister
     gtk_box_append(GTK_BOX(top), r.name);
     gtk_box_append(GTK_BOX(top), r.info);
     r.bar = gtk_progress_bar_new();
-    gtk_widget_set_visible(r.bar, !g_compact);
-    if (g_compact) gtk_widget_add_css_class(box, "compact");
+    gtk_widget_set_visible(r.bar, g_progress == 0);
+    if (g_progress != 0) gtk_widget_add_css_class(box, "compact");
     gtk_box_append(GTK_BOX(box), top);
     gtk_box_append(GTK_BOX(box), r.bar);
     r.row = gtk_list_box_row_new();
@@ -329,6 +419,67 @@ gboolean put_scroll_back(gpointer p) {
     --v->pending;
     release(v);
     return G_SOURCE_REMOVE;
+}
+
+// The status line (like the lister's): all the torrents (how many, what they do, the speeds); one selected: its
+// name and details; more selected: how many, their size and speeds.
+void update_status(View *v) {
+    if (!v->status || v->dead) return;
+    if (!v->loaded) {
+        gtk_label_set_text(GTK_LABEL(v->status), "");
+        return;
+    }
+    std::vector<const Row *> sel;
+    GList *rows = gtk_list_box_get_selected_rows(GTK_LIST_BOX(v->list));
+    for (GList *l = rows; l; l = l->next)
+        if (auto *r = static_cast<const Row *>(g_object_get_data(G_OBJECT(l->data), "trow"))) sel.push_back(r);
+    g_list_free(rows);
+    auto speeds = [](double d, double u) { return "↓ " + size_text(d) + "/s  ↑ " + size_text(u) + "/s"; };
+    std::string s;
+    if (sel.size() == 1) {
+        s = sel[0]->title + "  ·  " + sel[0]->info_text;
+    } else if (sel.size() > 1) {
+        double size = 0, d = 0, u = 0;
+        for (const Row *r : sel) {
+            size += r->size;
+            d += r->down;
+            u += r->up;
+        }
+        s = std::to_string(sel.size()) + " of " + std::to_string(v->rows.size()) + " selected  ·  " + size_text(size) +
+            "  ·  " + speeds(d, u);
+    } else {
+        int down = 0, seed = 0, paused = 0;
+        double size = 0;
+        for (const auto &[id, r] : v->rows) {
+            size += r.size;
+            if (r.status == 4) ++down;
+            else if (r.status == 6) ++seed;
+            else if (r.status == 0) ++paused;
+        }
+        s = std::to_string(v->rows.size()) + (v->rows.size() == 1 ? " torrent" : " torrents") + "  ·  " + size_text(size);
+        if (down) s += "  ·  " + std::to_string(down) + " downloading";
+        if (seed) s += "  ·  " + std::to_string(seed) + " seeding";
+        if (paused) s += "  ·  " + std::to_string(paused) + " paused";
+        s += "  ·  " + speeds(v->down, v->up);
+    }
+    gtk_label_set_text(GTK_LABEL(v->status), s.c_str());
+}
+
+// The rows in the order of the lister's (Settings: the path line and the status line at the top or the bottom), so
+// the two listers line up: [head] [status] list [status] [head]; between them the lister's gap.
+void arrange(View *v) {
+    if (!v->head || !v->status || !v->body) return;
+    GtkWidget *prev = nullptr;
+    auto put = [&](GtkWidget *w) {
+        gtk_box_reorder_child_after(GTK_BOX(v->root), w, prev);
+        prev = w;
+    };
+    if (!FilePanel::path_at_bottom_) put(v->head);
+    if (!FilePanel::status_at_bottom_) put(v->status);
+    put(v->body);
+    if (FilePanel::status_at_bottom_) put(v->status);
+    if (FilePanel::path_at_bottom_) put(v->head);
+    gtk_widget_set_margin_bottom(v->status, gtk_widget_get_next_sibling(v->status) ? 0 : 6);
 }
 
 void update(View *v, JsonObject *args) {
@@ -365,8 +516,11 @@ void update(View *v, JsonObject *args) {
         int64_t error = json_object_get_int_member_with_default(t, "error", 0);
         down += rd;
         up += ru;
+        if (r.pie && std::fabs(r.pct - pct) > 0.0005) gtk_widget_queue_draw(r.pie);
         r.pct = pct;
         r.speed = rd + ru;
+        r.down = rd;
+        r.up = ru;
         r.size = size;
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
@@ -378,7 +532,10 @@ void update(View *v, JsonObject *args) {
         if (r.status == 4 && eta >= 0) info += "  ·  " + eta_text(eta);
         info += "  ·  ";
         info += error ? "Error: " + std::string(json_object_get_string_member_with_default(t, "errorString", "")) : status_text(r.status);
+        if (r.status == 2 && !error)              // checking the data (Verify): how far
+            info += " " + std::to_string(static_cast<int>(json_object_get_double_member_with_default(t, "recheckProgress", 0.0) * 100)) + " %";
         gtk_label_set_text(GTK_LABEL(r.info), info.c_str());
+        r.info_text = info;
         gtk_widget_set_tooltip_text(r.row, (r.dir + "/" + r.title).c_str());
         if (r.status == 0) gtk_widget_add_css_class(r.row, "torrent-paused");
         else gtk_widget_remove_css_class(r.row, "torrent-paused");
@@ -401,9 +558,11 @@ void update(View *v, JsonObject *args) {
         g_idle_add_full(G_PRIORITY_LOW, put_scroll_back, v, nullptr);
     }
     gtk_widget_set_visible(v->state, FALSE);
-    std::string title = "Torrents  ·  " + std::to_string(n);
-    title += "  ·  ↓ " + size_text(down) + "/s  ↑ " + size_text(up) + "/s";
-    gtk_label_set_text(GTK_LABEL(v->title), title.c_str());
+    gtk_label_set_text(GTK_LABEL(v->title), "Torrents");
+    v->down = down;
+    v->up = up;
+    v->loaded = true;
+    update_status(v);
 }
 
 void refresh(View *v) {
@@ -412,7 +571,7 @@ void refresh(View *v) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
         for (const char *f : {"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
-                              "sizeWhenDone", "downloadDir", "error", "errorString"})
+                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress"})
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
@@ -421,6 +580,7 @@ void refresh(View *v) {
 
 gboolean on_tick(gpointer p) {
     auto *v = static_cast<View *>(p);
+    arrange(v);                                // the layout settings may have changed meanwhile
     if (v->pending == 0) refresh(v);           // never two on the way
     return G_SOURCE_CONTINUE;
 }
@@ -433,7 +593,7 @@ std::vector<int64_t> selected_ids(View *v) {
     return ids;
 }
 
-// torrent-start / torrent-stop / torrent-remove on the selected torrents.
+// torrent-start / torrent-stop / torrent-verify / torrent-remove on the selected torrents.
 void act(View *v, const char *method, const std::vector<int64_t> &ids, bool with_data = false) {
     if (ids.empty()) return;
     std::string body = request(method, [&](JsonBuilder *b) {
@@ -560,7 +720,65 @@ void on_btn_remove(GtkButton *, gpointer p) { ask_remove(static_cast<View *>(p))
 void on_btn_folder(GtkButton *, gpointer p) { static_cast<View *>(p)->panel->close_chat(); }
 void on_row_activated(GtkListBox *, GtkListBoxRow *, gpointer p) { open_selected(static_cast<View *>(p)); }
 
-std::set<View *> g_views;                          // the open tabs (set_compact switches them at once)
+// The menu of the right click: on a torrent that is not selected it selects it first (like the lister).
+struct MenuItem {
+    const char *label;
+    void (*run)(View *);
+};
+const MenuItem kMenu[] = {
+    {"Resume", [](View *v) { act(v, "torrent-start", selected_ids(v)); }},
+    {"Pause", [](View *v) { act(v, "torrent-stop", selected_ids(v)); }},
+    // Transmission reads the downloaded files again and compares them with the torrent (a damaged or moved file:
+    // the missing parts download again)
+    {"Verify local data", [](View *v) { act(v, "torrent-verify", selected_ids(v)); }},
+    {"Open folder", [](View *v) { open_selected(v); }},
+    {"Remove…", [](View *v) { ask_remove(v); }},
+};
+
+void on_menu_item(GtkButton *b, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    auto i = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "menu-item"));
+    if (GtkWidget *pop = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER)) gtk_popover_popdown(GTK_POPOVER(pop));
+    if (!v->dead && i < G_N_ELEMENTS(kMenu)) kMenu[i].run(v);
+}
+
+void on_right_click(GtkGestureClick *g, int, double x, double y, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(v->list), static_cast<int>(y));
+    if (!row) return;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    if (!gtk_list_box_row_is_selected(row)) {
+        gtk_list_box_unselect_all(GTK_LIST_BOX(v->list));
+        gtk_list_box_select_row(GTK_LIST_BOX(v->list), row);
+    }
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    for (guint i = 0; i < G_N_ELEMENTS(kMenu); ++i) {
+        GtkWidget *b = gtk_button_new_with_label(kMenu[i].label);
+        gtk_widget_add_css_class(b, "flat");
+        if (GtkWidget *l = gtk_button_get_child(GTK_BUTTON(b)); l && GTK_IS_LABEL(l)) gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        g_object_set_data(G_OBJECT(b), "menu-item", GUINT_TO_POINTER(i));
+        g_signal_connect(b, "clicked", G_CALLBACK(on_menu_item), v);
+        gtk_box_append(GTK_BOX(box), b);
+    }
+    GtkWidget *pop = gtk_popover_new();
+    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+    gtk_widget_set_halign(pop, GTK_ALIGN_START);
+    gtk_widget_set_parent(pop, v->list);
+    GdkRectangle at{static_cast<int>(x), static_cast<int>(y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(pop), &at);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
+        // unparented after the click on its item has run
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer w) -> gboolean {
+            gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(pp), nullptr);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(pop));
+}
+
+std::set<View *> g_views;                          // the open tabs (set_progress switches them at once)
 
 void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
@@ -581,10 +799,14 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
         css = true;
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp,
-            ".torrent-head { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.15); }"
+            /* the head stands where the lister has its path line (as high: create), the sort bar under it */
+            ".torrent-head { padding: 0 10px; }"
             ".torrent-head .title { font-weight: 700; }"
-            ".torrent-row { padding: 6px 10px; }"
-            ".torrent-row.compact { padding: 8px 10px; }"     /* one line: about as high as a row of the lister */
+            ".torrent-row:not(.compact) { padding: 6px 10px; }"
+            /* one line: the top and bottom come from main (apply_ui_css), the same as the cells of the lister */
+            ".torrent-row.compact { padding-left: 10px; padding-right: 10px; }"
+            /* the rows of the list add nothing of their own: the height is the row's (Settings → Row spacing) */
+            "list.torrent-list > row { padding: 0; min-height: 0; }"
             ".torrent-paused .torrent-name { opacity: 0.6; }"
             ".torrent-state { padding: 10px; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
@@ -593,7 +815,7 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     }
     auto *v = new View;
     v->panel = panel;
-    v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);   // the gap between the rows of the lister
     g_views.insert(v);
 
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -607,22 +829,6 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_widget_add_css_class(hint, "dim-label");
     gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
     gtk_box_append(GTK_BOX(head), hint);
-    {   // Sort
-        GtkWidget *sort = gtk_drop_down_new_from_strings(kSortNames);
-        for (guint i = 0; i < G_N_ELEMENTS(kSortIds); ++i)
-            if (g_sort == kSortIds[i]) gtk_drop_down_set_selected(GTK_DROP_DOWN(sort), i);
-        gtk_widget_add_css_class(sort, "flat");
-        gtk_widget_set_focusable(sort, FALSE);
-        gtk_widget_set_valign(sort, GTK_ALIGN_CENTER);
-        gtk_widget_set_tooltip_text(sort, "The order of the torrents");
-        g_signal_connect(sort, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
-            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
-            g_sort = i < G_N_ELEMENTS(kSortIds) ? kSortIds[i] : "name";
-            if (g_sort_save) g_sort_save(g_sort);
-            gtk_list_box_invalidate_sort(GTK_LIST_BOX(static_cast<View *>(p)->list));
-        }), v);
-        gtk_box_append(GTK_BOX(head), sort);
-    }
     gtk_box_append(GTK_BOX(head), head_button("opusfm-refresh-symbolic", "Connect again (reads the address and the password again)", G_CALLBACK(on_btn_reload), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-add-symbolic", "Add a magnet link", G_CALLBACK(on_btn_add), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-play-symbolic", "Resume (Space)", G_CALLBACK(on_btn_start), v));
@@ -630,6 +836,16 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_box_append(GTK_BOX(head), head_button("opusfm-trash-symbolic", "Remove (Delete)", G_CALLBACK(on_btn_remove), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-folder-symbolic", "Close: this tab shows a folder again", G_CALLBACK(on_btn_folder), v));
     gtk_box_append(GTK_BOX(v->root), head);
+    // as high as the path line of the lister, measured when shown (fonts may have changed meanwhile)
+    g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (v->panel) gtk_widget_set_size_request(w, -1, v->panel->path_row_height());
+    }), v);
+    v->head = head;
+    v->body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);  // the sort bar and the list: one block, like the lister's
+    gtk_widget_set_vexpand(v->body, TRUE);
+    gtk_box_append(GTK_BOX(v->root), v->body);
+    gtk_box_append(GTK_BOX(v->body), make_sort_bar(v));
 
     v->state = gtk_label_new("");
     gtk_widget_add_css_class(v->state, "torrent-state");
@@ -637,9 +853,10 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_label_set_wrap(GTK_LABEL(v->state), TRUE);
     gtk_label_set_xalign(GTK_LABEL(v->state), 0.0f);
     gtk_widget_set_visible(v->state, FALSE);
-    gtk_box_append(GTK_BOX(v->root), v->state);
+    gtk_box_append(GTK_BOX(v->body), v->state);
 
     v->list = gtk_list_box_new();
+    gtk_widget_add_css_class(v->list, "torrent-list");
     gtk_list_box_set_sort_func(GTK_LIST_BOX(v->list), row_order, nullptr, nullptr);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(v->list), GTK_SELECTION_MULTIPLE);
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->list), FALSE);
@@ -656,7 +873,26 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     if (GtkWidget *vp = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(sw)); vp && GTK_IS_VIEWPORT(vp))
         gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(vp), FALSE);
     gtk_widget_set_vexpand(sw, TRUE);
-    gtk_box_append(GTK_BOX(v->root), sw);
+    gtk_box_append(GTK_BOX(v->body), sw);
+    GtkGesture *rc = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+    g_signal_connect(rc, "pressed", G_CALLBACK(on_right_click), v);
+    gtk_widget_add_controller(v->list, GTK_EVENT_CONTROLLER(rc));
+    g_signal_connect(v->list, "selected-rows-changed", G_CALLBACK(+[](GtkListBox *, gpointer p) {
+        update_status(static_cast<View *>(p));
+    }), v);
+
+    // the status line: the same look and place as the lister's (Settings → the status line at the top / bottom)
+    v->status = gtk_label_new("");
+    gtk_widget_add_css_class(v->status, "pane-status");
+    gtk_label_set_xalign(GTK_LABEL(v->status), 0.5f);
+    gtk_widget_set_hexpand(v->status, TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(v->status), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_width_chars(GTK_LABEL(v->status), 1);
+    gtk_widget_set_margin_start(v->status, 6);
+    gtk_widget_set_margin_end(v->status, 6);
+    gtk_box_append(GTK_BOX(v->root), v->status);
+    arrange(v);
 
     g_object_set_data(G_OBJECT(v->root), "focus", v->list);
     g_object_set_data(G_OBJECT(v->root), "torrent-view", v);
@@ -829,11 +1065,13 @@ bool add_link_sync(const std::string &link, std::string *msg) {
     return false;
 }
 
-void set_compact(bool on) {
-    g_compact = on;
+void set_progress(const std::string &mode) {
+    g_progress = mode == "1" ? 1 : mode == "none" ? 2 : 0;
+    bool on = g_progress != 0;
     for (View *v : g_views)
         for (auto &[id, r] : v->rows) {
-            if (r.bar) gtk_widget_set_visible(r.bar, !on);
+            if (r.bar) gtk_widget_set_visible(r.bar, g_progress == 0);
+            if (r.pie) gtk_widget_set_visible(r.pie, g_progress == 1);
             if (GtkWidget *box = r.bar ? gtk_widget_get_parent(r.bar) : nullptr) {
                 if (on) gtk_widget_add_css_class(box, "compact");
                 else gtk_widget_remove_css_class(box, "compact");

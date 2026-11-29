@@ -59,6 +59,7 @@ struct Config {
     std::string ui_selected_text;                     // text colour of the selected rows (over the file type colours; "" = yellow)
     std::string ui_selected, ui_cursor, ui_active;     // colours of selected rows, the cursor row, the active panel's frame
     std::string ui_root_selected, ui_root_active;      // the same two when OpusFM runs as root ("" = red)
+    std::string ui_status_bg, ui_status_fg;            // the bottom bar: background and text ("" = the theme's)
     std::string icons_dirs, icons_files;            // "0" = hide the icons of folders / files (empty = shown)
     std::string yt_layout;                          // YouTube viewer: "top" (player above the list, default) or "side"
     std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
@@ -103,7 +104,7 @@ struct Config {
     std::string torrent_url, torrent_user;             // Transmission RPC (Settings → Services); "" = localhost
     std::string torrent_pass;                          // only without a keyring (otherwise the keyring keeps it)
     std::string torrent_sort;
-    std::string torrent_compact;                       // "1" = the Torrents tab without progress bars                          // Torrents tab: name (default), added, progress, speed, size
+    std::string torrent_compact;                       // Torrents tab progress: "" bar, "1" circle, "none" nothing                          // Torrents tab: name (default), added, progress, speed, size
     std::string github_user, github_token;             // GitHub tab (the token only without a keyring)
     std::string github_https;                          // "1" = clone with https:// (default: SSH, your key)
     // Claude tab: the program ("" = found by itself), the e-mail for the login page, the model ("" = Claude's
