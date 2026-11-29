@@ -2367,12 +2367,25 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }));
-    gen_add(columns, check("Fit the columns to each folder that opens (like Fit Columns)", g_state.buttons.fit_auto != "0", [](bool on) {
-        g_state.buttons.fit_auto = on ? "1" : "0";
-        FilePanel::auto_fit_ = on;
-        std::string err;
-        bcfg::save(g_state.buttons, &err);
-    }));
+    {   // what the columns do when a folder / a new tab opens
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("A folder that opens"));
+        const char *items[] = {"Fit the columns to its texts (Fit Columns)", "Default widths (Reset Columns)",
+                               "Keep the columns as they are", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), FilePanel::auto_fit_ == 1 ? 0 : FilePanel::auto_fit_ == 2 ? 1 : 2);
+        gtk_widget_set_tooltip_text(dd, "Fit: every column as wide as its longest text; a long name is cut so that "
+                                        "all the columns stay in sight");
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            guint s = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.fit_auto = s == 0 ? "1" : s == 1 ? "reset" : "0";
+            FilePanel::auto_fit_ = s == 0 ? 1 : s == 1 ? 2 : 0;
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(columns, row);
+    }
     GenCard thumbs = card(row_columns, "Thumbnails");
     gen_add(thumbs, check("Mini thumbnails of pictures in the list (icon size, in place of their icons)", g_state.buttons.thumbs_rows == "1", [](bool on) {
         g_state.buttons.thumbs_rows = on ? "1" : "0";
@@ -3472,7 +3485,8 @@ void apply_ui_css() {
                ".gh-row label.gh-nodesc { font-style: italic; }\n"
                // the Torrents, Apps and Tox tabs too (the titles stay bold, the round initials keep their size)
                ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
-               ".tox-head label, .tox-row label:not(.tox-initial), .tox-bubble label, .tox-input, .tox-input text { " + f + " }\n"
+               ".tox-head label, .tox-row label:not(.tox-initial), .tox-lrow label:not(.tox-initial), .tox-bubble label, .tox-input, "
+               ".tox-input text { " + f + " }\n"
                ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
     // the spacing of the rows in the listers (Settings → General → Lists); "" = the theme's (normal)
     {
@@ -3483,8 +3497,8 @@ void apply_ui_css() {
                    "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
         // the one-line list of the Torrents tab: the same spacing as the cells (8 px = the theme's cells at Normal)
         int tpad = pad >= 0 ? pad : 8;
-        css += "list > row > .torrent-row.compact { padding-top: " + std::to_string(tpad) + "px; padding-bottom: " +
-               std::to_string(tpad) + "px; }\n";
+        css += "list > row > .torrent-row.compact, list > row > .tox-lrow { padding-top: " + std::to_string(tpad) +
+               "px; padding-bottom: " + std::to_string(tpad) + "px; }\n";
     }
     // the height of the buttons of the bar (Settings → General → Button bar): ± px against the theme's button
     // (min-height 24 px, 4 px inside at the top and bottom): both move, so one step is about one pixel
@@ -3610,7 +3624,7 @@ void apply_ui_css() {
     FilePanel::set_grid(1, c.grid_right == "1");
     FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
     FilePanel::set_icons(c.icons_dirs != "0", c.icons_files != "0");
-    FilePanel::auto_fit_ = c.fit_auto != "0";
+    FilePanel::auto_fit_ = c.fit_auto == "0" ? 0 : c.fit_auto == "reset" ? 2 : 1;
 }
 
 void load_css() {
@@ -5985,7 +5999,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
         FilePanel::status_at_bottom_ = early.status_pos != "top";
-        FilePanel::auto_fit_ = early.fit_auto != "0";
+        FilePanel::auto_fit_ = early.fit_auto == "0" ? 0 : early.fit_auto == "reset" ? 2 : 1;
         claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm);
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
         torrentpane::set_progress(early.torrent_compact);

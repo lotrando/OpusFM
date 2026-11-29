@@ -68,7 +68,7 @@ struct Config {
     std::string path_pos;                           // "top" / "bottom": the address line of each panel (default bottom)
     std::string button_height;                      // px added to the height of the bar's buttons ("" = 0; -6 … +10)
     std::string row_spacing;                        // the rows of the listers: "" normal, "compact", "tight", "roomy"
-    std::string fit_auto;                           // "0": do not fit the columns to each folder that opens (default on)
+    std::string fit_auto;                           // a folder that opens: "" / "1" fit the columns, "reset", "0" keep
     std::string nav_left, nav_right;                // ◀ ▶ by the path of the left / right lister: "left" (default), "right", "around", "hidden"
     std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width
     std::string text_wrap;                          // "1": word wrap in the text viewer / editor

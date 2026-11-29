@@ -48,6 +48,19 @@ inline void header(GtkWindow *win, const char *title) {
     gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), x);
     gtk_window_set_titlebar(win, hb);
     g_object_set_data(G_OBJECT(win), "dlgframe-title", tl);
+    // Esc closes the dialog like ✕ (Rename, New folder, New file, New archive …). Bubble phase: a dialog that
+    // handles Esc itself (a popover, a field that clears first) gets it before; a window that must not close on a
+    // stray Esc (a running copy: closing = Cancel) sets "dlgframe-no-esc".
+    GtkEventController *k = gtk_event_controller_key_new();
+    g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *c, guint kv, guint, GdkModifierType st,
+                                                      gpointer) -> gboolean {
+        if (kv != GDK_KEY_Escape || (st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK))) return FALSE;
+        GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        if (g_object_get_data(G_OBJECT(w), "dlgframe-no-esc")) return FALSE;
+        gtk_window_close(GTK_WINDOW(w));
+        return TRUE;
+    }), nullptr);
+    gtk_widget_add_controller(GTK_WIDGET(win), k);
 }
 
 // Changes the title later (window title and the label in our title bar).

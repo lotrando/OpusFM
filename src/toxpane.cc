@@ -44,8 +44,9 @@ struct View {
     FilePanel *panel = nullptr;
     std::string pk;                         // "" = the contacts
     GtkWidget *root = nullptr;
-    // contacts
+    // contacts (laid out like a lister: head, sort bar, rows, status line)
     GtkWidget *list = nullptr, *self_line = nullptr, *reqs = nullptr;
+    GtkWidget *head = nullptr, *body = nullptr, *status = nullptr;
     // conversation
     GtkWidget *title = nullptr, *sub = nullptr, *call_btn = nullptr, *msgs = nullptr, *scroller = nullptr;
     GtkWidget *typing = nullptr, *entry = nullptr;
@@ -201,7 +202,16 @@ void ensure_css() {
         ".tox-qr { border-radius: 6px; }"
         ".tox-image { border-radius: 8px; }"
         ".tox-link-card { background: alpha(#000000, 0.22); border-radius: 8px; margin-top: 6px; }"
-        ".tox-link-body { padding: 8px 10px; }");
+        ".tox-link-body { padding: 8px 10px; }"
+        /* the contacts like a lister: the head as high as the path line, one line per contact */
+        ".tox-lhead { padding: 0 10px; border-bottom: none; }"
+        ".tox-lhead .tox-lname { font-weight: 700; }"
+        "list.tox-list > row { padding: 0; min-height: 0; }"
+        ".tox-lrow { padding-left: 0; padding-right: 0; }"
+        ".tox-initial.square { border-radius: 5px; }"
+        ".tox-presence.small { min-width: 6px; min-height: 6px; border-width: 1px; }"
+        ".tox-state-on { color: #57e389; } .tox-state-away { color: #f6d32d; } .tox-state-busy { color: #f66151; }"
+        ".tox-state-off { opacity: 0.55; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -293,9 +303,19 @@ cairo_surface_t *avatar_surface(const std::string &path, int size) {
     return out;
 }
 
-void draw_avatar(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer data) {
+void draw_avatar(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data) {
     auto *sf = static_cast<cairo_surface_t *>(data);
-    cairo_arc(cr, w / 2.0, h / 2.0, std::min(w, h) / 2.0, 0, 2 * G_PI);
+    if (g_object_get_data(G_OBJECT(area), "square")) {       // a rounded square (the own avatar in the contacts' head)
+        double r = 5;
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, w - r, r, r, -G_PI / 2, 0);
+        cairo_arc(cr, w - r, h - r, r, 0, G_PI / 2);
+        cairo_arc(cr, r, h - r, r, G_PI / 2, G_PI);
+        cairo_arc(cr, r, r, r, G_PI, 3 * G_PI / 2);
+        cairo_close_path(cr);
+    } else {
+        cairo_arc(cr, w / 2.0, h / 2.0, std::min(w, h) / 2.0, 0, 2 * G_PI);
+    }
     cairo_clip(cr);
     cairo_scale(cr, static_cast<double>(w) / cairo_image_surface_get_width(sf), static_cast<double>(h) / cairo_image_surface_get_height(sf));
     cairo_set_source_surface(cr, sf, 0, 0);
@@ -304,7 +324,7 @@ void draw_avatar(GtkDrawingArea *, cairo_t *cr, int w, int h, gpointer data) {
 
 // pk "" + is_self = the own avatar. `dot`: the presence dot in the corner.
 GtkWidget *make_avatar(const std::string &pk, const std::string &name, int size, bool dot, bool online = false,
-                       tc::Presence presence = tc::Presence::Online, bool is_self = false) {
+                       tc::Presence presence = tc::Presence::Online, bool is_self = false, bool square = false) {
     GtkWidget *overlay = gtk_overlay_new();
     gtk_widget_set_size_request(overlay, size, size);
     gtk_widget_set_halign(overlay, GTK_ALIGN_CENTER);
@@ -317,6 +337,7 @@ GtkWidget *make_avatar(const std::string &pk, const std::string &name, int size,
         base = gtk_drawing_area_new();
         gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(base), size);
         gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(base), size);
+        if (square) g_object_set_data(G_OBJECT(base), "square", GINT_TO_POINTER(1));
         gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(base), draw_avatar, cairo_surface_reference(surf),
                                        [](gpointer p) { cairo_surface_destroy(static_cast<cairo_surface_t *>(p)); });
     } else {                                               // the initial; the colour by the key (the same every run)
@@ -331,6 +352,7 @@ GtkWidget *make_avatar(const std::string &pk, const std::string &name, int size,
         }
         base = gtk_label_new(initial.c_str());
         gtk_widget_add_css_class(base, "tox-initial");
+        if (square) gtk_widget_add_css_class(base, "square");
         gtk_widget_add_css_class(base, ("tox-av" + std::to_string(h % 8)).c_str());
         PangoAttrList *attrs = pango_attr_list_new();
         pango_attr_list_insert(attrs, pango_attr_size_new(static_cast<int>(size * 0.42 * PANGO_SCALE)));
@@ -345,7 +367,9 @@ GtkWidget *make_avatar(const std::string &pk, const std::string &name, int size,
         gtk_widget_add_css_class(d, "tox-presence");
         gtk_widget_add_css_class(d, !online ? "off" : presence == tc::Presence::Away ? "away"
                                                    : presence == tc::Presence::Busy ? "busy" : "on");
-        gtk_widget_set_size_request(d, 12, 12);
+        const int ds = size < 26 ? 7 : 12;                 // a tiny dot on a small (lister) avatar
+        if (size < 26) gtk_widget_add_css_class(d, "small");
+        gtk_widget_set_size_request(d, ds, ds);
         gtk_widget_set_halign(d, GTK_ALIGN_END);
         gtk_widget_set_valign(d, GTK_ALIGN_END);
         gtk_overlay_add_overlay(GTK_OVERLAY(overlay), d);
@@ -1200,12 +1224,111 @@ void on_decline_req(GtkButton *b, gpointer) {
     refresh_contacts();
 }
 
+// ---- the contacts, laid out like a lister (as the Torrents tab): the head as high as the path line, a sort bar
+// like the lister's header, one line per contact as high as a lister row, the status line at the bottom.
+
+struct ContactColumn { const char *title, *sort; int width; };
+const ContactColumn kContactColumns[] = {
+    {"Name", "name", 0},
+    {"Status", "status", 110},
+    {"Last message", "last", 150},
+};
+constexpr int kContactCols = 3;
+constexpr int kCellStart = 9, kCellEnd = 8;        // like the header's buttons (see torrentpane)
+std::string g_contact_sort = "status";             // the column; "-" before it = the other way round
+
+// online first (online, away, busy), then offline
+int presence_rank(const tc::Friend &f) {
+    if (!f.online) return 3;
+    return f.presence == tc::Presence::Online ? 0 : f.presence == tc::Presence::Away ? 1 : 2;
+}
+const char *presence_word(const tc::Friend &f) {
+    if (!f.online) return "offline";
+    return f.presence == tc::Presence::Away ? "away" : f.presence == tc::Presence::Busy ? "busy" : "online";
+}
+const char *presence_class(const tc::Friend &f) {
+    if (!f.online) return "tox-state-off";
+    return f.presence == tc::Presence::Away ? "tox-state-away" : f.presence == tc::Presence::Busy ? "tox-state-busy" : "tox-state-on";
+}
+
+void on_contact_sort(GtkSorter *sorter, GtkSorterChange, gpointer) {
+    GtkColumnViewColumn *col = gtk_column_view_sorter_get_primary_sort_column(GTK_COLUMN_VIEW_SORTER(sorter));
+    if (!col) return;
+    auto *id = static_cast<const char *>(g_object_get_data(G_OBJECT(col), "sort-id"));
+    if (!id) return;
+    bool asc = gtk_column_view_sorter_get_primary_sort_order(GTK_COLUMN_VIEW_SORTER(sorter)) == GTK_SORT_ASCENDING;
+    std::string order = asc ? id : std::string("-") + id;
+    if (order == g_contact_sort) return;
+    g_contact_sort = order;
+    refresh_contacts();
+}
+
+void contact_sort_setup(GtkSignalListItemFactory *, GObject *, gpointer) {}
+
+GtkWidget *contact_sort_bar() {
+    GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
+    GtkWidget *cv = gtk_column_view_new(empty);
+    gtk_widget_set_focusable(cv, FALSE);
+    gtk_widget_set_vexpand(cv, FALSE);
+    bool asc = g_contact_sort.empty() || g_contact_sort[0] != '-';
+    std::string key = asc ? g_contact_sort : g_contact_sort.substr(1);
+    GtkColumnViewColumn *start = nullptr;
+    for (const ContactColumn &c : kContactColumns) {
+        GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+        g_signal_connect(f, "setup", G_CALLBACK(contact_sort_setup), nullptr);
+        GtkColumnViewColumn *col = gtk_column_view_column_new(c.title, f);
+        g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(c.sort));
+        gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
+        if (c.width == 0) gtk_column_view_column_set_expand(col, TRUE);
+        else gtk_column_view_column_set_fixed_width(col, c.width);
+        gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
+        if (key == c.sort) start = col;
+        g_object_unref(col);
+    }
+    if (start) gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(cv), start, asc ? GTK_SORT_ASCENDING : GTK_SORT_DESCENDING);
+    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(cv)), "changed", G_CALLBACK(on_contact_sort), nullptr);
+    return cv;
+}
+
+// One cell under a column: its width, the header's insets.
+GtkWidget *contact_cell(GtkWidget *row, int col, const std::string &text, const char *css) {
+    GtkWidget *l = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+    gtk_label_set_single_line_mode(GTK_LABEL(l), TRUE);
+    gtk_label_set_width_chars(GTK_LABEL(l), 1);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 1);
+    gtk_widget_set_margin_start(l, kCellStart);
+    gtk_widget_set_margin_end(l, kCellEnd);
+    gtk_widget_set_size_request(l, kContactColumns[col].width - kCellStart - kCellEnd, -1);
+    if (css) gtk_widget_add_css_class(l, css);
+    gtk_box_append(GTK_BOX(row), l);
+    return l;
+}
+
+// The rows in the order of the lister's rows (the path line and the status line at the top or the bottom).
+void arrange_contacts(View *v) {
+    if (!v->head || !v->status || !v->body) return;
+    GtkWidget *prev = nullptr;
+    auto put = [&](GtkWidget *w) {
+        gtk_box_reorder_child_after(GTK_BOX(v->root), w, prev);
+        prev = w;
+    };
+    if (!FilePanel::path_at_bottom_) put(v->head);
+    if (!FilePanel::status_at_bottom_) put(v->status);
+    put(v->body);
+    if (FilePanel::status_at_bottom_) put(v->status);
+    if (FilePanel::path_at_bottom_) put(v->head);
+    gtk_widget_set_margin_bottom(v->status, gtk_widget_get_next_sibling(v->status) ? 0 : 6);
+}
+
 void fill_contacts(View *v) {
     Svc &s = S();
     if (!v->list) return;
-    std::string self = s.core->name() + (s.core->connected() ? " · online" : " · connecting…");
+    // the head: own (square) avatar, name · state
+    std::string self = s.core->name() + (s.core->connected() ? "  ·  online" : "  ·  connecting…");
     gtk_label_set_text(GTK_LABEL(v->self_line), self.c_str());
-    set_slot(v->av_slot, make_avatar("", s.core->name(), 36, true, s.core->connected(), s.core->presence(), true));
+    set_slot(v->av_slot, make_avatar("", s.core->name(), 24, false, s.core->connected(), s.core->presence(), true, true));
 
     while (GtkWidget *c = gtk_widget_get_first_child(v->reqs)) gtk_box_remove(GTK_BOX(v->reqs), c);
     for (const auto &r : s.reqs->list()) {
@@ -1228,31 +1351,60 @@ void fill_contacts(View *v) {
 
     gtk_list_box_remove_all(GTK_LIST_BOX(v->list));
     std::vector<tc::Friend> fr = s.core->friends();
-    std::stable_sort(fr.begin(), fr.end(), [](const tc::Friend &a, const tc::Friend &b) {
-        if (a.online != b.online) return a.online;
-        return g_utf8_collate(name_of(a).c_str(), name_of(b).c_str()) < 0;
+    std::map<std::string, tc::HistoryEntry> lasts;              // the last message of each contact
+    for (const tc::Friend &f : fr) {
+        tc::HistoryEntry e;
+        if (s.hist->last(f.pk_hex, &e)) lasts[f.pk_hex] = e;
+    }
+    bool asc = g_contact_sort.empty() || g_contact_sort[0] != '-';
+    std::string key = asc ? g_contact_sort : g_contact_sort.substr(1);
+    auto by_name = [](const tc::Friend &a, const tc::Friend &b) {
+        return g_utf8_collate(name_of(a).c_str(), name_of(b).c_str());
+    };
+    std::stable_sort(fr.begin(), fr.end(), [&](const tc::Friend &a, const tc::Friend &b) {
+        int c = 0;
+        if (key == "status") c = presence_rank(a) - presence_rank(b);
+        else if (key == "last") {
+            int64_t ta = lasts.count(a.pk_hex) ? lasts[a.pk_hex].ts : 0, tb = lasts.count(b.pk_hex) ? lasts[b.pk_hex].ts : 0;
+            c = ta > tb ? -1 : ta < tb ? 1 : 0;             // ascending: the newest first
+        }
+        if (c == 0 && key != "name") return by_name(a, b) < 0;   // the same state / time: by name
+        if (key == "name") c = by_name(a, b);
+        return asc ? c < 0 : c > 0;
     });
     for (const tc::Friend &f : fr) {
-        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_widget_add_css_class(row, "tox-row");
-        gtk_box_append(GTK_BOX(row), make_avatar(f.pk_hex, name_of(f), 36, true, f.online, f.presence));
-        GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_set_hexpand(col, TRUE);
-        gtk_box_append(GTK_BOX(col), label(name_of(f), "tox-title"));
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(row, "tox-lrow");
+        // Name: the avatar as big as a lister icon with a tiny dot of the state, "Name – status message"
+        GtkWidget *name_cell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_margin_start(name_cell, kCellStart);
+        gtk_widget_set_margin_end(name_cell, kCellEnd);
+        gtk_widget_set_hexpand(name_cell, TRUE);
+        gtk_box_append(GTK_BOX(name_cell), make_avatar(f.pk_hex, name_of(f), 20, true, f.online, f.presence));
         std::string sub = s.typing[f.id] ? "typing…" : f.status_message;
-        tc::HistoryEntry last;
-        if (sub.empty() && s.hist->last(f.pk_hex, &last))
-            sub = (last.outgoing ? "You: " : "") + (last.kind == tc::HistoryEntry::Kind::Text ? last.text : "File: " + last.text);
-        GtkWidget *sl = label(sub, "tox-dim");
-        gtk_label_set_ellipsize(GTK_LABEL(sl), PANGO_ELLIPSIZE_END);
-        gtk_label_set_single_line_mode(GTK_LABEL(sl), TRUE);
-        gtk_box_append(GTK_BOX(col), sl);
-        gtk_box_append(GTK_BOX(row), col);
-        if (int n = s.unread[f.id]) {
-            GtkWidget *bd = label(std::to_string(n), "tox-badge");
+        gchar *n = g_markup_escape_text(name_of(f).c_str(), -1);
+        gchar *m = g_markup_escape_text(sub.c_str(), -1);
+        std::string markup = std::string("<b>") + n + "</b>" + (sub.empty() ? "" : std::string("  –  <span alpha=\"65%\">") + m + "</span>");
+        g_free(n);
+        g_free(m);
+        GtkWidget *nl = gtk_label_new(nullptr);
+        gtk_label_set_markup(GTK_LABEL(nl), markup.c_str());
+        gtk_label_set_xalign(GTK_LABEL(nl), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(nl), PANGO_ELLIPSIZE_END);
+        gtk_label_set_single_line_mode(GTK_LABEL(nl), TRUE);
+        gtk_label_set_width_chars(GTK_LABEL(nl), 1);
+        gtk_widget_set_hexpand(nl, TRUE);
+        gtk_box_append(GTK_BOX(name_cell), nl);
+        if (int u = s.unread[f.id]) {
+            GtkWidget *bd = label(std::to_string(u), "tox-badge");
             gtk_widget_set_valign(bd, GTK_ALIGN_CENTER);
-            gtk_box_append(GTK_BOX(row), bd);
+            gtk_box_append(GTK_BOX(name_cell), bd);
         }
+        gtk_box_append(GTK_BOX(row), name_cell);
+        contact_cell(row, 1, presence_word(f), presence_class(f));
+        std::string last;
+        if (lasts.count(f.pk_hex)) last = fmt_time(lasts[f.pk_hex].ts);
+        contact_cell(row, 2, last, "tox-dim");
         GtkWidget *lr = gtk_list_box_row_new();
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(lr), row);
         g_object_set_data_full(G_OBJECT(lr), "pk", g_strdup(f.pk_hex.c_str()), g_free);
@@ -1260,6 +1412,27 @@ void fill_contacts(View *v) {
     }
     if (fr.empty())
         gtk_list_box_append(GTK_LIST_BOX(v->list), label("No contacts yet. Add one with its Tox ID.", "tox-dim", 0.5f));
+
+    // the status line: the newest message of all the contacts (more may come here later)
+    if (v->status) {
+        const tc::Friend *who = nullptr;
+        const tc::HistoryEntry *newest = nullptr;
+        for (const tc::Friend &f : fr) {
+            auto it = lasts.find(f.pk_hex);
+            if (it != lasts.end() && (!newest || it->second.ts > newest->ts)) { newest = &it->second; who = &f; }
+        }
+        int online = 0;
+        for (const tc::Friend &f : fr) online += f.online ? 1 : 0;
+        std::string st = std::to_string(fr.size()) + (fr.size() == 1 ? " contact" : " contacts") + "  ·  " +
+                         std::to_string(online) + " online";
+        if (newest && who) {
+            std::string text = newest->kind == tc::HistoryEntry::Kind::Text ? newest->text : "File: " + newest->text;
+            for (char &ch : text) if (ch == '\n') ch = ' ';
+            st += "  ·  last: " + std::string(newest->outgoing ? "you → " + name_of(*who) : name_of(*who)) + ": " + text +
+                  "  (" + fmt_time(newest->ts) + ")";
+        }
+        gtk_label_set_text(GTK_LABEL(v->status), st.c_str());
+    }
 }
 
 void on_previews_toggled(GtkCheckButton *b, gpointer) {
@@ -1270,16 +1443,19 @@ void on_previews_toggled(GtkCheckButton *b, gpointer) {
 }
 
 void build_contacts(View *v) {
+    // the head: where the lister has its path line, as high as it (measured when shown)
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(head, "tox-head");
-    GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_hexpand(titles, TRUE);
+    gtk_widget_add_css_class(head, "tox-lhead");
     v->av_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_valign(v->av_slot, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(head), v->av_slot);
-    gtk_box_append(GTK_BOX(titles), label("Tox contacts", "tox-title"));
+    GtkWidget *title = label("Tox", "tox-lname");
+    gtk_box_append(GTK_BOX(head), title);
     v->self_line = label("", "tox-dim");
-    gtk_box_append(GTK_BOX(titles), v->self_line);
-    gtk_box_append(GTK_BOX(head), titles);
+    gtk_label_set_ellipsize(GTK_LABEL(v->self_line), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(v->self_line, TRUE);
+    gtk_box_append(GTK_BOX(head), v->self_line);
     GtkWidget *copy = icon_button("copy", "Copy my Tox ID", "My Tox ID");
     gtk_widget_add_css_class(copy, "flat");
     g_signal_connect(copy, "clicked", G_CALLBACK(on_copy_id), nullptr);
@@ -1300,18 +1476,43 @@ void build_contacts(View *v) {
     g_signal_connect(add, "clicked", G_CALLBACK(on_add), nullptr);
     gtk_box_append(GTK_BOX(head), add);
     gtk_box_append(GTK_BOX(head), header_button("folder", "Close the contacts: this tab shows a folder again", G_CALLBACK(on_folder), v));
+    g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (v->panel) gtk_widget_set_size_request(w, -1, v->panel->path_row_height());
+    }), v);
+    v->head = head;
+    gtk_box_set_spacing(GTK_BOX(v->root), 4);            // the gap between the rows of the lister
     gtk_box_append(GTK_BOX(v->root), head);
 
+    // the body: the sort bar, friend requests and the contacts in one block (like the lister's header and rows)
+    v->body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_vexpand(v->body, TRUE);
+    gtk_box_append(GTK_BOX(v->body), contact_sort_bar());
     v->reqs = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_box_append(GTK_BOX(v->root), v->reqs);
+    gtk_box_append(GTK_BOX(v->body), v->reqs);
     v->list = gtk_list_box_new();
+    gtk_widget_add_css_class(v->list, "tox-list");
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->list), TRUE);
     g_signal_connect(v->list, "row-activated", G_CALLBACK(on_contact), v);
     GtkWidget *sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), v->list);
     gtk_widget_set_vexpand(sw, TRUE);
-    gtk_box_append(GTK_BOX(v->root), sw);
+    gtk_box_append(GTK_BOX(v->body), sw);
+    gtk_box_append(GTK_BOX(v->root), v->body);
+
+    // the status line, like the lister's
+    v->status = gtk_label_new("");
+    gtk_widget_add_css_class(v->status, "pane-status");
+    gtk_label_set_xalign(GTK_LABEL(v->status), 0.5f);
+    gtk_widget_set_hexpand(v->status, TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(v->status), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(v->status), 1);
+    gtk_widget_set_margin_start(v->status, 6);
+    gtk_widget_set_margin_end(v->status, 6);
+    gtk_box_append(GTK_BOX(v->root), v->status);
+    arrange_contacts(v);
+
     g_object_set_data(G_OBJECT(v->root), "focus", v->list);
     v->panel->set_chat_title("Tox");
     fill_contacts(v);
@@ -1335,6 +1536,8 @@ void on_retry(GtkButton *, gpointer vp) {
 void rebuild(View *v) {
     while (GtkWidget *c = gtk_widget_get_first_child(v->root)) gtk_box_remove(GTK_BOX(v->root), c);
     v->list = v->self_line = v->reqs = v->title = v->sub = v->call_btn = v->msgs = v->scroller = v->typing = v->entry = nullptr;
+    v->head = v->body = v->status = nullptr;
+    gtk_box_set_spacing(GTK_BOX(v->root), 0);           // the conversation has no gaps (the contacts: 4, like the lister)
     v->av_slot = nullptr;
     v->xfer.clear();
     v->ticks.clear();

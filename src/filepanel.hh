@@ -57,7 +57,9 @@ public:
     // ◀ ▶ by the path, separately for the left (0) and the right (1) lister: 0 = left of the path, 1 = right of it,
     // 2 = ◀ left and ▶ right of it, 3 = hidden (Alt+Left / Alt+Right still work).
     static inline int nav_pos_[2] = {0, 0};
-    static inline bool auto_fit_ = true;
+    // the columns of a folder that opens (Settings → General → Columns): 1 fit to the texts (default),
+    // 2 the default widths (like Columns: reset), 0 as they are
+    static inline int auto_fit_ = 1;
     static inline int row_px_ = 33;                // about the height of a row (PgUp / PgDn), by Settings → Row spacing           // each folder that opens fits its columns (like Fit Columns)
     static void set_nav_pos(int side, int pos);
     static int nav_pos_from(const std::string &s);   // "left" / "right" / "around" / "hidden" -> 0..3

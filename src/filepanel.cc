@@ -1649,6 +1649,16 @@ std::vector<int> FilePanel::fit_columns() {
                 std::min(std::max(text_width("wwwwww") + kPad, comment_w + kPad), 600),
                 std::max(text_width("www") + kPad, ext_w + kPad), std::max(text_width("wwww") + kPad, type_w + kPad),
                 text_width("www") + kPad};
+    // All the shown columns stay in the lister: a long name gets only what the others leave (it ends in "…"),
+    // never pushing Type, Git … out of sight. (Not yet laid out: no width known, nothing to limit.)
+    if (int avail = gtk_widget_get_width(list_); avail > 0) {
+        int others = 0;
+        for (int i = 1; i < 10; ++i)
+            if (canon(i) && gtk_column_view_column_get_visible(canon(i))) others += w[i];
+        if (up_col_ && gtk_column_view_column_get_visible(up_col_)) others += std::max(0, gtk_column_view_column_get_fixed_width(up_col_));
+        int room = avail - others - 24;                  // the scrollbar and the edges
+        w[0] = std::min(w[0], std::max(room, text_width("wwwwwwwwwwww") + kPad));
+    }
     for (int i = 0; i < 10; ++i)
         if (canon(i)) gtk_column_view_column_set_fixed_width(canon(i), w[i]);
     return column_widths();
@@ -1884,7 +1894,10 @@ void FilePanel::after_loaded() {
     }
     pending_select_.clear();
     apply_size_cache();
-    if (auto_fit_ && !grid_mode_ && !chat_) fit_columns();   // everything of the new folder readable
+    if (!grid_mode_ && !chat_) {                         // Settings → General → Columns
+        if (auto_fit_ == 1) fit_columns();               // everything of the new folder readable
+        else if (auto_fit_ == 2) reset_columns();        // the default widths
+    }
     update_status();
 }
 

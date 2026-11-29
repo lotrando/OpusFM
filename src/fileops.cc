@@ -1031,6 +1031,7 @@ void Job::launch() {
     }
     win = gtk_window_new();
     dlgframe::header(GTK_WINDOW(win), title);
+    g_object_set_data(G_OBJECT(win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // a stray Esc must not cancel the copy
     gtk_window_set_transient_for(GTK_WINDOW(win), parent);
     // not modal: OpusFM can be used while files are copied, and more copies wait in the queue
     gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
@@ -1085,11 +1086,18 @@ void Job::launch() {
     label_files = gtk_label_new("");
     gtk_widget_add_css_class(label_files, "job-small");
     gtk_label_set_xalign(GTK_LABEL(label_files), 0.0f);
+    gtk_widget_set_hexpand(label_files, TRUE);
     label2 = gtk_label_new("");
     gtk_widget_add_css_class(label2, "job-small");
-    gtk_label_set_xalign(GTK_LABEL(label2), 0.0f);
-    gtk_box_append(GTK_BOX(box), label_files);
-    gtk_box_append(GTK_BOX(box), label2);
+    // one line under the bars: "Item 3 of 12" on the left, "1.2 GB of 4.5 GB  35 MB/s  1:20 left" on the right
+    // (without items, e.g. Delete: the count alone on the left)
+    gtk_label_set_xalign(GTK_LABEL(label2), bytes_mode() ? 1.0f : 0.0f);
+    gtk_widget_set_hexpand(label2, !bytes_mode());
+    GtkWidget *info_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    gtk_box_append(GTK_BOX(info_row), label_files);
+    gtk_box_append(GTK_BOX(info_row), label2);
+    gtk_widget_set_visible(label_files, bytes_mode());
+    gtk_box_append(GTK_BOX(box), info_row);
 
     GtkWidget *brow = dlgframe::button_row();
     GtkWidget *cancel_btn = gtk_button_new_with_label("Cancel");

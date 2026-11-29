@@ -484,7 +484,10 @@ adresou (např. `http://localhost:8080`).
 
 Když je OpusFM sestavený s Tox (USE flag `tox`, závislosti `net-libs/tox[av]`, PipeWire, libsoup 3 a qrencode), funkce **`tox`**
 (dej si ji na tlačítko) otevře v aktivním listeru novou záložku se **seznamem kontaktů**. Klik na kontakt otevře
-v té záložce **konverzaci**.
+v té záložce **konverzaci**. Kontakty vypadají jako lister (a lícují s tím naproti): hlavička vysoká jako řádek
+cesty (tvůj hranatý avatar, jméno a stav, tlačítka), lišta s řazením **Name · Status · Last message**, jeden řádek
+na kontakt („**Jméno** – stavová zpráva“, malý avatar s tečkou stavu) a stavový řádek s počtem kontaktů online
+a poslední zprávou.
 
 - **Zprávy:** pole dole, Enter odešle. ✓ = odesláno, ✓✓ = doručeno. Je vidět, když druhá strana píše.
   Mikrofon vedle tlačítka Odeslat zprávu nadiktuje (whisper.cpp, stejně jako v záložce Claude; jen když je nainstalovaný).
@@ -772,7 +775,7 @@ YouTube Viewer s přehrávačem nad seznamem nebo vedle něj, potvrzovací dialo
 (rychlost, zbývající čas), tlačítko **Close** ve vieweru, editoru a přehrávači, výchozí `buttons.conf` a typy souborů při prvním startu.
 Terminál je vždy externí (vestavěný VTE byl odstraněn).
 Dále **Dirsize** (`dirsize`: velikosti složek přímo ve sloupci Size, rostou během výpočtu; vybrané složky, jinak všechny; virtuální souborové systémy a jiné disky se přeskakují), **Copy as** / **Move as** (`copy_as`, `move_as`: kopie nebo přesun pod novým jménem
-do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; ve výchozím stavu se sloupce **přizpůsobí samy při každém otevření složky**, vypíná se v Settings → General → Columns nebo `fit_auto=0`), pamatované
+do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; co se sloupci stane při otevření složky nebo nové záložky, se volí v Settings → General → Columns → *A folder that opens*: přizpůsobí se textům (výchozí), vrátí se na výchozí šířky (`fit_auto=reset`), nebo zůstanou, jak jsou (`fit_auto=0`); Fit nikdy nevytlačí sloupce z okna: dlouhé jméno se zkrátí „…“, ať Type, Git … zůstanou vidět), pamatované
 zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
 tlačítky; přepíná se v Settings → General (*Address line of the panels*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → General (*Status line of the panels*) nebo `status_pos=top`. **Výška tlačítek** lišty (Settings → General → Button bar: −6 … +10 px, 0 = podle tématu; `button_height=`
 v `[ui]`): nižší tlačítka nechají víc místa listerům. **Rozestup řádků** listeru (Settings → General → *Row spacing*: Normal, Compact, Very

@@ -139,7 +139,7 @@ shortcut used for a moment ("Ctrl+T  New tab"), as in screencasts.
 | ▾ next to ◀ ▶ (at the end of the path field when they are hidden), or the key under Esc (left of 1) | the recent folders of this tab (newest first, up to 200; 10 seen, the rest scrolls): a click goes there, a click elsewhere closes it |
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
-| opening a folder | the columns fit its longest texts (like Fit Columns); off in Settings → General → Columns (`fit_auto=0`) |
+| opening a folder | Settings → General → Columns → *A folder that opens*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
@@ -470,7 +470,10 @@ A local model (Ollama with Open WebUI …) needs no code: a button with **Web pa
 ## Tox chat
 
 With Tox built in (meson `-Dtox=enabled`), **`tox`** opens a tab with your **contacts**; a click opens the
-**conversation**.
+**conversation**. The contacts look like a lister (and line up with the one opposite): a head as high as the path
+line (your square avatar, name and state, the buttons), a sort bar **Name · Status · Last message**, one line per
+contact ("**Name** – status message", a small avatar with a dot of its state) and the status line with the number
+of contacts online and the last message.
 - **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown. The microphone next to Send dictates the
   message (whisper.cpp, as in the Claude tab; only when it is installed).
 - **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
