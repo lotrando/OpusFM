@@ -1613,7 +1613,7 @@ void ensure_css() {
         /* the input like the Tox chat's: one line high (it grows with the text), the font of the lists */
         ".claude-inputbox { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         ".claude-composer { background: alpha(currentColor, 0.05); border: 1px solid alpha(currentColor, 0.15);"
-        "  border-radius: 8px; min-height: 42px; }"
+        "  border-radius: 6px; min-height: 42px; }"
         ".claude-composer:focus-within { border-color: #c15f3c; }"
         /* the frame of the active panel while it shows a Claude tab: Claude's colour */
         ".pane.active.claude-pane { border-color: #c15f3c; }"
@@ -1628,17 +1628,20 @@ void ensure_css() {
         ".claude-tick { color: #c15f3c; font-weight: 700; }"
         ".claude-effort { padding: 6px 10px 2px 10px; }"
         ".claude-input textview, .claude-input textview text { background: transparent; }"
-        ".claude-placeholder { opacity: 0.45; margin-left: 9px; }"
+        ".claude-placeholder { opacity: 0.45; }"
         /* the buttons as high as the field; Send in Claude's own colour */
-        ".claude-send { min-width: 52px; padding: 0; border-radius: 8px; }"
-        ".claude-mic { min-width: 36px; min-height: 34px; border-radius: 6px; opacity: 0.75; }"
-        ".claude-mic:hover { opacity: 1; }"
-        ".claude-mic.recording { opacity: 1; }"
+        ".claude-send { min-width: 52px; min-height: 44px; padding: 0; border-radius: 6px; }"
+        /* the emoji and the microphone: 34 px squares, 4 px from the frame of the 42 px line */
+        ".claude-composer button.claude-mic { min-width: 34px; min-height: 34px; padding: 0; margin-top: 4px;"
+        "  margin-bottom: 4px; border-radius: 6px; opacity: 0.75; box-shadow: none; }"
+        ".claude-composer button.claude-mic:hover { opacity: 1; background: alpha(currentColor, 0.1); }"
+        ".claude-composer button.claude-mic.recording { opacity: 1; }"
         ".claude-head .claude-chip-dd > button, .claude-head .claude-chip-btn { min-height: 0; padding: 4px 10px; }"
         ".claude-send { background: #c15f3c; color: white; }"
         ".claude-send:hover { background: #d06b46; }"
         ".claude-send:active { background: #a94f30; }"
-        ".claude-mic.recording { background: @error_color; color: white; }");
+        ".claude-composer button.claude-mic.recording, .claude-composer button.claude-mic.recording:hover {"
+        "  background: @error_color; color: white; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -1755,22 +1758,25 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     // Send beside it; the history, the model and the permissions are in the head
     GtkWidget *irow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_append(GTK_BOX(ibox), irow);
-    GtkWidget *composer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the frame of the field
+    // the frame of the field (like the Tox chat's entry): the text, then the emoji and the microphone as real
+    // parts of the row inside the frame (they cannot cover each other or the text)
+    GtkWidget *composer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
     gtk_widget_add_css_class(composer, "claude-composer");
     gtk_widget_set_hexpand(composer, TRUE);
     gtk_box_append(GTK_BOX(irow), composer);
     GtkWidget *bar = head_chips;
+    // one line is as high as the Tox entry (44 px with the frame); the hint starts where the cursor does
+    constexpr int kPadX = 10, kPadY = 10;
     v->input = gtk_text_view_new();
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(v->input), GTK_WRAP_WORD_CHAR);
-    for (auto set : {gtk_text_view_set_left_margin, gtk_text_view_set_right_margin, gtk_text_view_set_top_margin,
-                     gtk_text_view_set_bottom_margin})
-        set(GTK_TEXT_VIEW(v->input), 6);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(v->input), kPadX);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v->input), 4);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(v->input), kPadY);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(v->input), kPadY);
     GtkWidget *isw = gtk_scrolled_window_new();
     gtk_widget_add_css_class(isw, "claude-input");
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(isw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(isw), TRUE);
-    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(isw), 30);   // one line (like the Tox chat)
-    gtk_widget_set_valign(isw, GTK_ALIGN_CENTER);                                // in the middle of the field
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(isw), 220);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(isw), v->input);
     gtk_widget_set_hexpand(isw, TRUE);
@@ -1780,8 +1786,11 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     GtkWidget *hint = gtk_label_new("Write to Claude…   (Enter sends, Shift+Enter new line)");
     gtk_widget_add_css_class(hint, "claude-placeholder");
     gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_halign(hint, GTK_ALIGN_START);
-    gtk_widget_set_valign(hint, GTK_ALIGN_CENTER);
+    gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
+    gtk_widget_set_halign(hint, GTK_ALIGN_FILL);
+    gtk_widget_set_valign(hint, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(hint, kPadX);
+    gtk_widget_set_margin_top(hint, kPadY);
     gtk_widget_set_can_target(hint, FALSE);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
     gtk_widget_set_hexpand(overlay, TRUE);
@@ -1835,36 +1844,32 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_tooltip_text(perm, "What Claude may do without asking, in this tab");
     g_signal_connect(perm, "notify::selected", G_CALLBACK(on_perm), v);
     gtk_box_append(GTK_BOX(bar), perm);
-    // the microphone inside the field (its lower right corner), Send beside the field
-    if (voice_available()) {
-        v->mic = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
-        gtk_widget_add_css_class(v->mic, "claude-mic");
-        gtk_widget_add_css_class(v->mic, "flat");
-        gtk_widget_set_valign(v->mic, GTK_ALIGN_CENTER);
-        gtk_widget_set_focusable(v->mic, FALSE);
-        g_signal_connect(v->mic, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-            mic_click(static_cast<View *>(p));
-        }), v);
-        mic_state(v);
-        gtk_widget_set_halign(v->mic, GTK_ALIGN_END);
-        gtk_widget_set_valign(v->mic, GTK_ALIGN_CENTER);      // as in the Tox chat
-        gtk_widget_set_margin_end(v->mic, 5);
-        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), v->mic);
-        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v->input), 46);   // the text does not run under it
-    }
-    {   // emoji (as in the Tox chat), left of the microphone, as high as the field
+    // inside the frame, right of the text: the emoji, then the microphone (as in the Tox chat); at the bottom of
+    // the frame, so with more lines they stay by the last one. Send beside the frame.
+    {
         GtkWidget *emo = emojibtn::button([v](const char *text) {
             GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
             gtk_text_buffer_insert_at_cursor(b, text, -1);
         }, [v] { gtk_widget_grab_focus(v->input); });
         gtk_widget_add_css_class(emo, "claude-mic");           // the look of the microphone
-        gtk_widget_set_halign(emo, GTK_ALIGN_END);
-        gtk_widget_set_valign(emo, GTK_ALIGN_CENTER);
-        gtk_widget_set_margin_end(emo, v->mic ? 5 + 36 + 2 : 5);
-        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), emo);
-        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v->input), v->mic ? 86 : 46);   // the text does not run under them
+        gtk_widget_set_valign(emo, GTK_ALIGN_END);
+        gtk_box_append(GTK_BOX(composer), emo);
+        if (!voice_available()) gtk_widget_set_margin_end(emo, 4);
     }
-    gtk_widget_set_valign(v->send, GTK_ALIGN_FILL);
+    if (voice_available()) {
+        v->mic = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
+        gtk_widget_add_css_class(v->mic, "claude-mic");
+        gtk_widget_add_css_class(v->mic, "flat");
+        gtk_widget_set_focusable(v->mic, FALSE);
+        g_signal_connect(v->mic, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+            mic_click(static_cast<View *>(p));
+        }), v);
+        mic_state(v);
+        gtk_widget_set_valign(v->mic, GTK_ALIGN_END);
+        gtk_widget_set_margin_end(v->mic, 4);
+        gtk_box_append(GTK_BOX(composer), v->mic);
+    }
+    gtk_widget_set_valign(v->send, GTK_ALIGN_END);            // by the last line, as high as one line
     gtk_box_append(GTK_BOX(irow), v->send);
     gtk_box_append(GTK_BOX(v->root), ibox);
 
