@@ -988,12 +988,7 @@ void new_conversation(View *v) {
     end_stream(v);
     set_busy(v, false);
     while (GtkWidget *c = gtk_widget_get_first_child(v->list)) gtk_box_remove(GTK_BOX(v->list), c);
-    gchar *base = g_path_get_basename(v->dir.c_str());
-    v->welcome = note(std::string("Ask Claude about the files in ") + base + ".\n\n"
-                      "Enter sends, Shift+Enter starts a new line. Claude asks here before it changes anything.",
-                      "claude-welcome");
-    g_free(base);
-    gtk_box_append(GTK_BOX(v->list), v->welcome);
+    v->welcome = nullptr;                          // an empty conversation shows no text (he asked 2026-11-29)
     update_title(v);
 }
 
@@ -1081,8 +1076,6 @@ std::vector<Past> past_conversations(const std::string &dir) {
 void open_conversation(View *v, const std::string &id) {
     new_conversation(v);
     v->session = id;                               // the next message goes on with --resume <id>
-    gtk_box_remove(GTK_BOX(v->list), v->welcome);
-    v->welcome = nullptr;
     gchar *data = nullptr;
     if (!g_file_get_contents((projects_dir(v->dir) + "/" + id + ".jsonl").c_str(), &data, nullptr, nullptr)) {
         add_row(v, note("This conversation cannot be read.", "claude-error"));
@@ -1591,7 +1584,6 @@ void ensure_css() {
         ".claude-usage.warn { opacity: 1; color: @warning_color; }"
 
         ".claude-list { padding: 12px 14px; }"
-        ".claude-welcome { opacity: 0.6; padding: 24px 8px; }"
         ".claude-user { background: alpha(#c15f3c, 0.25); border-radius: 12px 12px 2px 12px;"
         "  padding: 8px 12px; margin: 10px 0 4px 60px; }"
         ".claude-text { border-left: 3px solid alpha(#c15f3c, 0.8); padding: 2px 0 2px 10px; margin: 4px 0; }"
@@ -1612,9 +1604,10 @@ void ensure_css() {
         ".claude-chip { padding: 2px 8px; min-height: 0; font-size: 0.9em; }"
         /* the input like the Tox chat's: one line high (it grows with the text), the font of the lists */
         ".claude-inputbox { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
-        ".claude-composer { background: alpha(currentColor, 0.05); border: 1px solid alpha(currentColor, 0.15);"
-        "  border-radius: 6px; min-height: 42px; }"
-        ".claude-composer:focus-within { border-color: #c15f3c; }"
+        /* the frame: an entry, as high as the Tox chat's; focused: Claude's colour */
+        ".claude-composer > entry.claude-frame { min-height: 44px; }"
+        ".claude-composer:focus-within > entry.claude-frame { outline: 2px solid alpha(#c15f3c, 0.7);"
+        "  outline-offset: -2px; }"
         /* the frame of the active panel while it shows a Claude tab: Claude's colour */
         ".pane.active.claude-pane { border-color: #c15f3c; }"
         ".claude-input { background: none; border: none; }"
@@ -1632,8 +1625,9 @@ void ensure_css() {
         /* the buttons as high as the field; Send in Claude's own colour */
         ".claude-send { min-width: 52px; min-height: 44px; padding: 0; border-radius: 6px; }"
         /* the emoji and the microphone: 34 px squares, 4 px from the frame of the 42 px line */
-        ".claude-composer button.claude-mic { min-width: 34px; min-height: 34px; padding: 0; margin-top: 4px;"
-        "  margin-bottom: 4px; border-radius: 6px; opacity: 0.75; box-shadow: none; }"
+        /* (36 px with the button's frame, 5 px from the bottom: lower than the 46 px entry, so they never make it higher) */
+        ".claude-composer button.claude-mic { min-width: 34px; min-height: 34px; padding: 0; margin-bottom: 5px;"
+        "  border-radius: 6px; opacity: 0.75; box-shadow: none; }"
         ".claude-composer button.claude-mic:hover { opacity: 1; background: alpha(currentColor, 0.1); }"
         ".claude-composer button.claude-mic.recording { opacity: 1; }"
         ".claude-head .claude-chip-dd > button, .claude-head .claude-chip-btn { min-height: 0; padding: 4px 10px; }"
@@ -1758,15 +1752,26 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     // Send beside it; the history, the model and the permissions are in the head
     GtkWidget *irow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_append(GTK_BOX(ibox), irow);
-    // the frame of the field (like the Tox chat's entry): the text, then the emoji and the microphone as real
-    // parts of the row inside the frame (they cannot cover each other or the text)
+    // the frame of the field is a real (empty, untouchable) entry like the Tox chat's, so it has exactly its size,
+    // colours and frame from the theme; over it the row: the text, the emoji and the microphone (real parts of the
+    // row: they cannot cover each other or the text). With more lines the row makes the frame higher.
+    GtkWidget *frame = gtk_overlay_new();
+    gtk_widget_set_hexpand(frame, TRUE);
+    gtk_widget_add_css_class(frame, "claude-composer");
+    GtkWidget *look = gtk_entry_new();
+    gtk_widget_add_css_class(look, "claude-frame");
+    gtk_widget_set_focusable(look, FALSE);
+    gtk_widget_set_can_focus(look, FALSE);
+    gtk_widget_set_can_target(look, FALSE);
+    gtk_editable_set_width_chars(GTK_EDITABLE(look), 1);
+    gtk_overlay_set_child(GTK_OVERLAY(frame), look);
     GtkWidget *composer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_widget_add_css_class(composer, "claude-composer");
-    gtk_widget_set_hexpand(composer, TRUE);
-    gtk_box_append(GTK_BOX(irow), composer);
+    gtk_overlay_add_overlay(GTK_OVERLAY(frame), composer);
+    gtk_overlay_set_measure_overlay(GTK_OVERLAY(frame), composer, TRUE);
+    gtk_box_append(GTK_BOX(irow), frame);
     GtkWidget *bar = head_chips;
-    // one line is as high as the Tox entry (44 px with the frame); the hint starts where the cursor does
-    constexpr int kPadX = 10, kPadY = 10;
+    // the line in the middle of the frame (as in the entry); the hint starts where the cursor does
+    constexpr int kPadX = 10, kPadY = 4;
     v->input = gtk_text_view_new();
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(v->input), GTK_WRAP_WORD_CHAR);
     gtk_text_view_set_left_margin(GTK_TEXT_VIEW(v->input), kPadX);
@@ -1775,7 +1780,9 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(v->input), kPadY);
     GtkWidget *isw = gtk_scrolled_window_new();
     gtk_widget_add_css_class(isw, "claude-input");
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(isw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    // no scrollbar (the wheel and the cursor still scroll): a vertical scrollbar wants ~46 px for itself, which made
+    // the field higher than the Tox entry and put one line at its top instead of its middle
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(isw), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(isw), TRUE);
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(isw), 220);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(isw), v->input);
@@ -1794,6 +1801,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_can_target(hint, FALSE);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
     gtk_widget_set_hexpand(overlay, TRUE);
+    gtk_widget_set_valign(overlay, GTK_ALIGN_CENTER);
     g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input)), "changed",
                      G_CALLBACK(+[](GtkTextBuffer *b, gpointer h) {
         gtk_widget_set_visible(GTK_WIDGET(h), gtk_text_buffer_get_char_count(b) == 0);
@@ -1854,7 +1862,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         gtk_widget_add_css_class(emo, "claude-mic");           // the look of the microphone
         gtk_widget_set_valign(emo, GTK_ALIGN_END);
         gtk_box_append(GTK_BOX(composer), emo);
-        if (!voice_available()) gtk_widget_set_margin_end(emo, 4);
+        if (!voice_available()) gtk_widget_set_margin_end(emo, 5);
     }
     if (voice_available()) {
         v->mic = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
@@ -1866,7 +1874,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         }), v);
         mic_state(v);
         gtk_widget_set_valign(v->mic, GTK_ALIGN_END);
-        gtk_widget_set_margin_end(v->mic, 4);
+        gtk_widget_set_margin_end(v->mic, 5);
         gtk_box_append(GTK_BOX(composer), v->mic);
     }
     gtk_widget_set_valign(v->send, GTK_ALIGN_END);            // by the last line, as high as one line
