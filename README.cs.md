@@ -497,6 +497,9 @@ na prohazování jmen.
 Lišta pod listery je mřížka tlačítek (řádky × sloupce). Může mít víc **bank**: stránek tlačítek, mezi kterými
 se přepíná klikem do spodní lišty nebo funkcemi *Next / Previous bank*. Vedle mřížky je **sloupec cest**
 (HOME, DOWNLOADS…, nahoře připojené disky); jeho stranu a šířku nastavíš v Settings → General → Window.
+Tlačítka složek mohou místo svých popisků ukazovat **skutečné názvy složek** tak, jak jsou na disku (`Documents`,
+`Downloads`, název domovské složky): přepíná se **prostředním tlačítkem myši** (stisk kolečka) kdekoli na sloupci;
+také zaškrtávátkem tamtéž, nebo funkcí `path_names` na tlačítku.
 
 ### Jak tlačítko funguje
 

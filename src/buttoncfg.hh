@@ -92,6 +92,7 @@ struct Config {
     std::string path_icon_dev;                     // "1" = icons of the devices on the path column (USB, CD, disk, FTP …)
     std::string path_icon_dir;                     // "1" = folder icons on the directory buttons of the path column
     std::string path_arrows;                       // "0" = path buttons without the ◀ ▶ parts (default on)
+    std::string path_names;                        // "1" = directory buttons show the folder's own name ("Documents")
     std::string preview_mode;                      // "lister" (default: in place of the other lister) / "window"
     std::string preview_size;                      // "WxH": the size of the preview window
     std::string tray_cover;                        // the album cover as the tray icon: "hidden" (default, only while the window is hidden) / "always" / "never"

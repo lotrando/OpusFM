@@ -216,6 +216,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
 // Compare: the folders of the two listers (by name, this level only). Selected afterwards: what is only on one side,
 // and of the files on both sides the newer one; when only the size differs (the same time), both.
 void update_status_bar();
+void toggle_path_names();                // path buttons: folder names <-> labels
 
 void compare_dirs() {
     FilePanel &L = g_state.lister[0]->current(), &R = g_state.lister[1]->current();
@@ -2199,6 +2200,13 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
         bcfg::save(g_state.buttons, &err);
         rebuild_bar();
     }));
+    gen_add(window, check("Folder names on the path buttons, as they are on the disk (Documents in place of DOCUMENTS)",
+                          g_state.buttons.path_names == "1", [](bool on) {
+        g_state.buttons.path_names = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }));
     gen_add(window, check("Folder icons on the directory buttons of the path column", g_state.buttons.path_icon_dir == "1",
                           [](bool on) {
         g_state.buttons.path_icon_dir = on ? "1" : "0";
@@ -3461,6 +3469,7 @@ const Cmd kCommands[] = {
     {"compare",        "Compare the folders of both listers (the subfolders too): selects what is only on one side or newer", nullptr},
     {"diff",           "Differences of two text files (two selected, or the same name in the other lister)", nullptr},
     {"view_grid",      "The active lister: list / grid of thumbnails (switches)", nullptr},
+    {"path_names",     "Path buttons: the folder names as on the disk / their own labels (switches)", nullptr},
     {"tox",            "Tox chat: the contacts in a new tab (Copy into a chat tab sends files, calls)", nullptr},
     {"apps",           "Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor)", nullptr},
     {"torrents",       "Torrents of Transmission in a new tab (F5 of .torrent files into it adds them; Settings → Services)", nullptr},
@@ -3550,7 +3559,7 @@ int cmd_group(const std::string &id) {
             {"up", "up_other", "goto", "goto_other", "enter_path", "mirror", "mirror_back", "swap", "reload",
              "reload_other", "hidden", "hidden_other"},
             {"tab_new", "tab_close", "tab_next", "tab_prev", "switch_lister", "lister_copy", "lister_copy_back",
-             "columns_fit", "columns_reset", "view_grid", "preview", "bank_next", "bank_prev"},
+             "columns_fit", "columns_reset", "view_grid", "path_names", "preview", "bank_next", "bank_prev"},
             {"version", "comment", "checksum", "compare", "diff", "dirsize", "find"},
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
@@ -4317,6 +4326,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "select_all_other")    return [] { other_panel().select_all(); };
     if (id == "select_none_other")   return [] { other_panel().select_none(); };
     if (id == "select_invert_other") return [] { other_panel().invert_selection(); };
+    if (id == "path_names")   return [] { toggle_path_names(); };
     if (id == "bank_next")    return [] { if (g_state.bar) g_state.bar->next_bank(); };
     if (id == "bank_prev")    return [] { if (g_state.bar) g_state.bar->prev_bank(); };
 
@@ -4844,6 +4854,29 @@ std::vector<ButtonSpec> media_specs() {
 
 int g_path_scroll_rows = 1;      // rows of the path / disks column (the wheel scrolls it by whole buttons)
 
+// Path buttons: the folders' own names <-> their labels (the function path_names, the middle button on the column)
+void rebuild_bar();
+void toggle_path_names() {
+    g_state.buttons.path_names = g_state.buttons.path_names == "1" ? "" : "1";
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+    // the bar is built again after the click (the clicked button itself goes away)
+    g_idle_add_once([](gpointer) { rebuild_bar(); }, nullptr);
+}
+
+// The name of a folder as it is on the disk ("~/Documents" -> "Documents", "~" -> the name of the home folder,
+// "/" stays "/"), for the path buttons (Settings: folder names in place of the labels).
+std::string folder_name(const std::string &arg) {
+    std::string p = arg;
+    if (p == "~" || p.rfind("~/", 0) == 0) p = g_get_home_dir() + p.substr(1);
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    if (p == "/") return p;
+    gchar *b = g_path_get_basename(p.c_str());
+    std::string n = b ? b : p;
+    g_free(b);
+    return n;
+}
+
 void rebuild_bar() {
     dlog("rebuild_bar");
     if (!g_state.bar) return;
@@ -4865,6 +4898,11 @@ void rebuild_bar() {
         std::vector<ButtonSpec> specs;
         for (int s = 0; s < prow; ++s) {
             ButtonSpec sp = effective_spec(bcfg::kPathBank, s);
+            if (g_state.buttons.path_names == "1") {         // the folder's own name in place of the label
+                const bcfg::Override *o = g_state.buttons.find(bcfg::kPathBank, s);
+                if (o && o->side[0].has_func && o->side[0].func.id == "goto" && !o->side[0].func.arg.empty())
+                    sp.label = folder_name(o->side[0].func.arg);
+            }
             if (g_state.buttons.path_icon_dir == "1") {      // a folder icon on the directory buttons
                 const bcfg::Override *o = g_state.buttons.find(bcfg::kPathBank, s);
                 if (o && o->side[0].has_func && o->side[0].func.id == "goto") sp.icon = "opusfm-folder-symbolic";
@@ -5524,6 +5562,16 @@ void on_app_activate(GtkApplication *app, gpointer) {
             return TRUE;
         }), nullptr);
         gtk_widget_add_controller(path_scroll, wheel);
+    }
+    {   // The middle button (a press of the wheel) anywhere on the column: folder names / labels (like path_names)
+        GtkGesture *mid = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(mid), GDK_BUTTON_MIDDLE);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(mid), GTK_PHASE_CAPTURE);
+        g_signal_connect(mid, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double, double, gpointer) {
+            gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+            toggle_path_names();
+        }), nullptr);
+        gtk_widget_add_controller(path_scroll, GTK_EVENT_CONTROLLER(mid));
     }
     GtkWidget *media_scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(media_scroll), GTK_POLICY_NEVER, GTK_POLICY_EXTERNAL);

@@ -460,6 +460,9 @@ old → new and marks `[invalid name]`, `[duplicate]` and `[already exists]`; na
 
 Below the listers is a grid of buttons (rows × columns), with several **banks** (pages). Next to it is the
 **path column**: HOME, DOWNLOADS …, mounted disks on top, optional system folders (`/boot`, `/etc` …).
+The folder buttons can show the **folders' own names** as they are on the disk (`Documents`, `Downloads`, the
+home folder's name) in place of their labels: the **middle mouse button** (a press of the wheel) anywhere on the
+column switches between the two; also Settings → General → Window, or the function `path_names` on a button.
 Every path button has a **lister icon** on each side: the left one opens the folder in the left lister, the right
 one in the right lister; the name itself does the same with the left / right mouse button.
 
