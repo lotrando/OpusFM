@@ -35,6 +35,9 @@ std::function<void(const std::string &)> g_cols_save;
 }  // namespace
 
 void set_columns(const std::string &widths, std::function<void(const std::string &)> save) {
+    g_cols_save = std::move(save);
+    // widths saved for another set of columns (an older OpusFM): the defaults
+    if (!widths.empty() && std::count(widths.begin(), widths.end(), ',') != 4) return;
     int i = 1;                                     // column 0 (Name) takes the rest
     for (const char *s = widths.c_str(); *s && i < 8; ++i) {
         g_col_w[i] = std::max(0, std::atoi(s));
@@ -42,7 +45,6 @@ void set_columns(const std::string &widths, std::function<void(const std::string
         if (!c) break;
         s = c + 1;
     }
-    g_cols_save = std::move(save);
 }
 
 void set_sort(const std::string &order, std::function<void(const std::string &)> save) {
@@ -111,6 +113,8 @@ const char *tone_colour(int tone) {
 struct Row {
     GtkWidget *row = nullptr, *name = nullptr, *bar = nullptr;
     GtkWidget *added_l = nullptr, *prog_l = nullptr, *speed_l = nullptr, *state_l = nullptr;   // the cells of the columns
+    GtkWidget *prio_l = nullptr;
+    int prio = 0;                                 // Transmission's bandwidthPriority: -1 low, 0 normal, 1 high
     GtkWidget *pie = nullptr;                     // the ring (Progress: circle) before the name, in the Name column
     GtkWidget *cells[8] = {nullptr};              // the labels under the columns 1 … (index = the column)
     int64_t added = 0;                            // when it was added (unix time)
@@ -358,6 +362,7 @@ int row_order(GtkListBoxRow *ra, GtkListBoxRow *rb, gpointer) {
         return cmp(static_cast<double>(a->id), static_cast<double>(b->id));
     }
     if (k == "status") return cmp(status_rank(*a), status_rank(*b));
+    if (k == "priority") return cmp(a->prio, b->prio);
     if (k == "progress") return cmp(a->pct, b->pct);
     if (k == "speed") return cmp(a->speed, b->speed);
     if (k == "size") return cmp(a->size, b->size);
@@ -375,6 +380,7 @@ const Column kColumns[] = {
     {"Speed", "speed", 200, "↓ 99.9 MB/s ↑ 999.9 kB/s · 23 h 59 min"},
     {"Added", "added", 140, "2026-12-30 20:58"},
     {"Progress", "progress", 150, "100 % of 999.9 MB"},
+    {"Priority", "priority", 90, "Normal"},
     {"Status", "status", 130, "Waiting to check"},
 };
 // The text of a header's button starts 9 px into its column (1 px + its 8 px padding, main: CSS) and ends 8 px
@@ -545,7 +551,8 @@ void make_row(View *v, Row &r, int64_t id) {
     r.speed_l = cell(1, true);                      // the cells in the order of kColumns
     r.added_l = cell(2, true);
     r.prog_l = cell(3, true);
-    r.state_l = cell(4, false);
+    r.prio_l = cell(4, true);
+    r.state_l = cell(5, false);
     r.bar = gtk_progress_bar_new();
     gtk_widget_set_margin_start(r.bar, kCellStart);
     gtk_widget_set_margin_end(r.bar, kCellEnd);
@@ -673,6 +680,7 @@ void update(View *v, JsonObject *args) {
         r.up = ru;
         r.size = size;
         r.added = json_object_get_int_member_with_default(t, "addedDate", 0);
+        r.prio = static_cast<int>(json_object_get_int_member_with_default(t, "bandwidthPriority", 0));
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(r.bar), pct < 0 ? 0 : pct > 1 ? 1 : pct);
@@ -714,6 +722,7 @@ void update(View *v, JsonObject *args) {
         if (r.status == 2 && !error)
             st += " " + std::to_string(static_cast<int>(json_object_get_double_member_with_default(t, "recheckProgress", 0.0) * 100)) + " %";
         gtk_label_set_text(GTK_LABEL(r.state_l), st.c_str());   // only the state: a short column
+        gtk_label_set_text(GTK_LABEL(r.prio_l), r.prio > 0 ? "High" : r.prio < 0 ? "Low" : "Normal");
         gtk_widget_set_tooltip_text(r.state_l, error ? st.c_str() : nullptr);
         gtk_widget_set_tooltip_text(r.row, (r.dir + "/" + r.title).c_str());
         if (r.status == 0) gtk_widget_add_css_class(r.row, "torrent-paused");
@@ -750,7 +759,7 @@ void refresh(View *v) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
         for (const char *f : {"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
-                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate"})
+                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority"})
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
@@ -904,12 +913,31 @@ struct MenuItem {
     const char *label;
     void (*run)(View *);
 };
+// Priority of the selected torrents: torrent-set bandwidthPriority (1 high, 0 normal, -1 low): the higher ones get
+// more of the line.
+void set_priority(View *v, int prio) {
+    std::vector<int64_t> ids = selected_ids(v);
+    if (ids.empty()) return;
+    std::string body = request("torrent-set", [&](JsonBuilder *b) {
+        json_builder_set_member_name(b, "ids");
+        json_builder_begin_array(b);
+        for (int64_t id : ids) json_builder_add_int_value(b, id);
+        json_builder_end_array(b);
+        json_builder_set_member_name(b, "bandwidthPriority");
+        json_builder_add_int_value(b, prio);
+    });
+    call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
+}
+
 const MenuItem kMenu[] = {
     {"Resume", [](View *v) { act(v, "torrent-start", selected_ids(v)); }},
     {"Pause", [](View *v) { act(v, "torrent-stop", selected_ids(v)); }},
     // Transmission reads the downloaded files again and compares them with the torrent (a damaged or moved file:
     // the missing parts download again)
     {"Verify local data", [](View *v) { act(v, "torrent-verify", selected_ids(v)); }},
+    {"Priority: High", [](View *v) { set_priority(v, 1); }},
+    {"Priority: Normal", [](View *v) { set_priority(v, 0); }},
+    {"Priority: Low", [](View *v) { set_priority(v, -1); }},
     {"Open folder", [](View *v) { open_selected(v); }},
     {"Remove…", [](View *v) { ask_remove(v); }},
 };

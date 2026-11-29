@@ -364,7 +364,7 @@ nebo transmission-qt / -gtk se zapnutým vzdáleným přístupem (*Preferences �
 OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (jeho RPC přes HTTP).
 
 - Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Sloupce** jako
-  v listeru: Name (před jménem prstenec, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum přidání), Progress (% z velikosti) a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **roztáhnout / zúžit** tažením za okraj
+  v listeru: Name (před jménem prstenec, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum přidání), Progress (% z velikosti), Priority a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **roztáhnout / zúžit** tažením za okraj
   nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se pamatují. Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
   ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
@@ -376,7 +376,7 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   torrent stažený, **žluté** při stahování a **červené** při chybě.
 - **Pravé tlačítko** na torrentu: menu Resume, Pause, **Verify local data** (Transmission znovu přečte soubory
   a porovná je s torrentem; poškozené nebo chybějící části se stáhnou znovu, řádek ukazuje „Checking … %“),
-  Open folder a Remove.
+  **Priority: High / Normal / Low** (vyšší dostanou víc z rychlosti linky), Open folder a Remove.
 - **Mezerník** pozastaví / spustí vybrané, **Delete** je odebere (s daty, nebo bez nich), **Enter / dvojklik** otevře
   složku torrentu ve druhém listeru (torrent s jedním souborem ukáže v jeho složce; v Settings → Services jde
   přepnout na „jen ukázat“). Tlačítka v hlavičce dělají totéž, **+** přidá magnet odkaz.
