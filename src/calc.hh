@@ -12,6 +12,10 @@ namespace calc {
 
 void open(GtkWindow *parent);
 
+// The display in the digital font DSEG (Settings → General → Window; media-fonts/dseg, USE flag dseg) or the system's.
+void set_digital(bool on);
+bool digital_font_installed();
+
 // The value of an expression ("2*sin(30)+1"); ok false = it cannot be computed. degrees: sin / cos / tan take degrees.
 double evaluate(const std::string &expr, bool degrees, bool *ok);
 

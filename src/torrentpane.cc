@@ -118,6 +118,7 @@ struct Row {
     GtkWidget *pie = nullptr;                     // the ring (Progress: circle) before the name, in the Name column
     GtkWidget *cells[8] = {nullptr};              // the labels under the columns 1 … (index = the column)
     int64_t added = 0;                            // when it was added (unix time)
+    std::string tracker;                          // the site of its first tracker (the category of the filter)
     std::string dir, title;
     int status = 0;
     int64_t id = 0;                               // the order of adding (Transmission numbers them)
@@ -135,6 +136,11 @@ struct View {
     GtkColumnViewColumn *cols[8] = {nullptr};     // the header's columns (their widths go to the cells)
     double down = 0, up = 0;                  // all the torrents together (the status line)
     bool loaded = false;                      // the first answer came
+    // the filter of the head: a text in the names, a tracker ("" = all); the trackers offered
+    GtkWidget *search = nullptr, *cat_dd = nullptr, *turtle = nullptr;
+    std::string filter_text, filter_cat;
+    std::vector<std::string> cats;
+    bool turtle_setting = false;              // the button is being set from Transmission's state (no request)
     std::map<int64_t, Row> rows;
     double keep_scroll = -1;                  // where the list was before an update (put back after the layout)
     guint timer = 0;
@@ -639,6 +645,86 @@ void arrange(View *v) {
     gtk_widget_set_margin_bottom(v->status, gtk_widget_get_next_sibling(v->status) ? 0 : 6);
 }
 
+// The category of a torrent: the site of its first tracker ("sitename" of Transmission 4, else the host of the
+// announce address without "tracker." / "www." …); "" = none (a magnet without trackers, DHT only).
+std::string tracker_of(JsonObject *t) {
+    if (!json_object_has_member(t, "trackers")) return "";
+    JsonArray *a = json_object_get_array_member(t, "trackers");
+    if (!a || json_array_get_length(a) == 0) return "";
+    JsonObject *tr = json_array_get_object_element(a, 0);
+    if (!tr) return "";
+    const char *site = json_object_get_string_member_with_default(tr, "sitename", "");
+    if (site && *site) return site;
+    const char *ann = json_object_get_string_member_with_default(tr, "announce", "");
+    std::string host;
+    if (GUri *u = g_uri_parse(ann, G_URI_FLAGS_NONE, nullptr)) {
+        if (const char *h = g_uri_get_host(u)) host = h;
+        g_uri_unref(u);
+    }
+    for (const char *pre : {"tracker.", "announce.", "www.", "bt.", "t."})
+        if (host.rfind(pre, 0) == 0 && host.size() > std::strlen(pre) + 3) { host = host.substr(std::strlen(pre)); break; }
+    return host;
+}
+
+// The filter of the list: the text in the name (case ignored) and the tracker chosen.
+gboolean row_visible(GtkListBoxRow *row, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    auto *r = static_cast<const Row *>(g_object_get_data(G_OBJECT(row), "trow"));
+    if (!r) return TRUE;
+    if (!v->filter_cat.empty() && r->tracker != v->filter_cat) return FALSE;
+    if (v->filter_text.empty()) return TRUE;
+    gchar *a = g_utf8_casefold(r->title.c_str(), -1);
+    gchar *b = g_utf8_casefold(v->filter_text.c_str(), -1);
+    bool ok = std::strstr(a, b) != nullptr;
+    g_free(a);
+    g_free(b);
+    return ok;
+}
+
+// The trackers of the torrents into the drop-down (only when they changed: an open list would close).
+void update_categories(View *v) {
+    if (!v->cat_dd) return;
+    std::set<std::string> set;
+    for (const auto &[id, r] : v->rows)
+        if (!r.tracker.empty()) set.insert(r.tracker);
+    std::vector<std::string> cats(set.begin(), set.end());
+    if (cats == v->cats) return;
+    v->cats = cats;
+    GtkStringList *sl = gtk_string_list_new(nullptr);
+    gtk_string_list_append(sl, "All trackers");
+    guint keep = 0;
+    for (size_t i = 0; i < cats.size(); ++i) {
+        gtk_string_list_append(sl, cats[i].c_str());
+        if (cats[i] == v->filter_cat) keep = static_cast<guint>(i + 1);
+    }
+    gtk_drop_down_set_model(GTK_DROP_DOWN(v->cat_dd), G_LIST_MODEL(sl));
+    g_object_unref(sl);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(v->cat_dd), keep);
+    if (keep == 0) v->filter_cat.clear();
+}
+
+// The turtle (alternative speed limits of Transmission): its state and limits from session-get.
+void read_turtle(View *v) {
+    std::string body = request("session-get", [](JsonBuilder *b) {
+        json_builder_set_member_name(b, "fields");
+        json_builder_begin_array(b);
+        for (const char *f : {"alt-speed-enabled", "alt-speed-down", "alt-speed-up"}) json_builder_add_string_value(b, f);
+        json_builder_end_array(b);
+    });
+    call(v, body, [](View *w, JsonObject *args, const std::string &) {
+        if (!args || !w->turtle) return;
+        bool on = json_object_get_boolean_member_with_default(args, "alt-speed-enabled", FALSE);
+        int64_t down = json_object_get_int_member_with_default(args, "alt-speed-down", 0);
+        int64_t up = json_object_get_int_member_with_default(args, "alt-speed-up", 0);
+        w->turtle_setting = true;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->turtle), on);
+        w->turtle_setting = false;
+        std::string tip = std::string("Turtle: slow down to the alternative limits of Transmission (↓ ") +
+                          std::to_string(down) + " kB/s, ↑ " + std::to_string(up) + " kB/s)" + (on ? " – on" : " – off");
+        gtk_widget_set_tooltip_text(w->turtle, tip.c_str());
+    });
+}
+
 void update(View *v, JsonObject *args) {
     // the new texts make GTK lay the list out again, which scrolls it to the top: keep the place
     GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(v->scroll));
@@ -680,6 +766,7 @@ void update(View *v, JsonObject *args) {
         r.up = ru;
         r.size = size;
         r.added = json_object_get_int_member_with_default(t, "addedDate", 0);
+        r.tracker = tracker_of(t);
         r.prio = static_cast<int>(json_object_get_int_member_with_default(t, "bandwidthPriority", 0));
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
@@ -739,6 +826,8 @@ void update(View *v, JsonObject *args) {
         it = v->rows.erase(it);
     }
     gtk_list_box_invalidate_sort(GTK_LIST_BOX(v->list));   // names, progress and speeds changed
+    update_categories(v);
+    if (!v->filter_text.empty() || !v->filter_cat.empty()) gtk_list_box_invalidate_filter(GTK_LIST_BOX(v->list));
     gtk_adjustment_set_value(adj, was);
     if (v->keep_scroll < 0) {                   // once more after the layout
         v->keep_scroll = was;
@@ -759,7 +848,7 @@ void refresh(View *v) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
         for (const char *f : {"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
-                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority"})
+                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority", "trackers"})
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
@@ -1044,6 +1133,50 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_widget_add_css_class(hint, "dim-label");
     gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
     gtk_box_append(GTK_BOX(head), hint);
+    // find a torrent by its name; the category = its tracker
+    v->search = gtk_search_entry_new();
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(v->search), "Find a torrent");
+    gtk_widget_set_size_request(v->search, 180, -1);
+    gtk_widget_set_valign(v->search, GTK_ALIGN_CENTER);
+    g_signal_connect(v->search, "search-changed", G_CALLBACK(+[](GtkSearchEntry *e, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        v->filter_text = gtk_editable_get_text(GTK_EDITABLE(e));
+        gtk_list_box_invalidate_filter(GTK_LIST_BOX(v->list));
+    }), v);
+    gtk_box_append(GTK_BOX(head), v->search);
+    {
+        const char *all[] = {"All trackers", nullptr};
+        v->cat_dd = gtk_drop_down_new_from_strings(all);
+        gtk_widget_add_css_class(v->cat_dd, "flat");
+        gtk_widget_set_focusable(v->cat_dd, FALSE);
+        gtk_widget_set_valign(v->cat_dd, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(v->cat_dd, "Only the torrents of one tracker (the site they came from)");
+        g_signal_connect(v->cat_dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            v->filter_cat = i > 0 && i <= v->cats.size() ? v->cats[i - 1] : "";
+            gtk_list_box_invalidate_filter(GTK_LIST_BOX(v->list));
+        }), v);
+        gtk_box_append(GTK_BOX(head), v->cat_dd);
+    }
+    // the turtle: the alternative (slow) speed limits of Transmission on / off
+    v->turtle = gtk_toggle_button_new();
+    gtk_button_set_icon_name(GTK_BUTTON(v->turtle), "opusfm-turtle-symbolic");
+    gtk_widget_add_css_class(v->turtle, "flat");
+    gtk_widget_set_focusable(v->turtle, FALSE);
+    gtk_widget_set_valign(v->turtle, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(v->turtle, "Turtle: slow down to the alternative limits of Transmission");
+    g_signal_connect(v->turtle, "toggled", G_CALLBACK(+[](GtkToggleButton *b, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (v->turtle_setting) return;
+        bool on = gtk_toggle_button_get_active(b);
+        std::string body = request("session-set", [on](JsonBuilder *jb) {
+            json_builder_set_member_name(jb, "alt-speed-enabled");
+            json_builder_add_boolean_value(jb, on);
+        });
+        call(v, body, [](View *w, JsonObject *, const std::string &) { read_turtle(w); });
+    }), v);
+    gtk_box_append(GTK_BOX(head), v->turtle);
     gtk_box_append(GTK_BOX(head), head_button("opusfm-refresh-symbolic", "Connect again (reads the address and the password again)", G_CALLBACK(on_btn_reload), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-add-symbolic", "Add a magnet link", G_CALLBACK(on_btn_add), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-play-symbolic", "Resume (Space)", G_CALLBACK(on_btn_start), v));
@@ -1073,6 +1206,7 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     v->list = gtk_list_box_new();
     gtk_widget_add_css_class(v->list, "torrent-list");
     gtk_list_box_set_sort_func(GTK_LIST_BOX(v->list), row_order, nullptr, nullptr);
+    gtk_list_box_set_filter_func(GTK_LIST_BOX(v->list), row_visible, v, nullptr);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(v->list), GTK_SELECTION_MULTIPLE);
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->list), FALSE);
     g_signal_connect(v->list, "row-activated", G_CALLBACK(on_row_activated), v);
@@ -1114,6 +1248,7 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     g_signal_connect(v->root, "destroy", G_CALLBACK(on_destroy), v);
     panel->set_chat_title("Torrents");
     refresh(v);
+    read_turtle(v);                                    // the turtle button as Transmission has it
     v->timer = g_timeout_add_seconds(2, on_tick, v);
     return v->root;
 }

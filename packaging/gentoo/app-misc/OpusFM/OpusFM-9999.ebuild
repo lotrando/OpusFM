@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif claude +gif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox webkit +webp +yt-dlp"
+IUSE="+avfs avif claude dseg +gif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox webkit +webp +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -51,10 +51,11 @@ RDEPEND="
 	yt-dlp? ( net-misc/yt-dlp )
 "
 DEPEND="${RDEPEND}"
-# emoji in Tox chats and in web pages (run time only)
+# emoji in Tox chats and in web pages; the digital font of the calculator (run time only; dseg is in GURU)
 RDEPEND+="
 	tox? ( media-fonts/noto-emoji )
 	webkit? ( media-fonts/noto-emoji )
+	dseg? ( media-fonts/dseg )
 "
 BDEPEND="virtual/pkgconfig"
 

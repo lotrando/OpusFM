@@ -2426,6 +2426,27 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     gen_add(fonts, ui_font_row("Bottom bar", &g_state.buttons.font_status));
     gen_add(fonts, ui_font_row("Editor and viewer", &g_state.buttons.font_code));
     gen_add(fonts, syntax_row());
+    {   // the calculator's display: the system's (monospace) font or the digital DSEG
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Calculator display"));
+        static std::string digital_item;
+        digital_item = calc::digital_font_installed() ? "Digital (DSEG)"
+                                                      : "Digital (DSEG – not installed: emerge media-fonts/dseg)";
+        const char *items[] = {"System font", digital_item.c_str(), nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.calc_font == "digital" ? 1 : 0);
+        gtk_widget_set_tooltip_text(dd, "Digital: the numbers like on a calculator's display (the font DSEG, "
+                                        "media-fonts/dseg from GURU, USE flag dseg)");
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            bool dig = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1;
+            g_state.buttons.calc_font = dig ? "digital" : "";
+            calc::set_digital(dig);                      // the next calculator window
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(fonts, row);
+    }
     GtkWidget *fnote = gtk_label_new("A new font of the lists is best seen after a restart.");
     gtk_label_set_xalign(GTK_LABEL(fnote), 0.0f);
     gtk_widget_add_css_class(fnote, "gen-note");
@@ -5995,6 +6016,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         bcfg::Config early;
         bcfg::load(early);
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
+        calc::set_digital(early.calc_font == "digital");
         start_dir[0] = expand_home(early.start_left);
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";

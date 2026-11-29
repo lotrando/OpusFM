@@ -237,6 +237,8 @@ GtkWidget *key(Calc *c, const char *label, const char *what, const char *css, co
     return b;
 }
 
+bool g_digital = false;                            // the display in the digital font (Settings, set_digital)
+
 void ensure_css() {
     static bool done = false;
     if (done) return;
@@ -247,6 +249,12 @@ void ensure_css() {
         ".calc-history { opacity: 0.55; font-family: \"JetBrains Mono\", monospace; }"
         ".calc-entry, .calc-entry text { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; background: none;"
         "  border: none; box-shadow: none; }"
+        /* no blue frame around the number (the focus ring of the field / of the selectable result) */
+        ".calc-entry, .calc-entry:focus, .calc-entry:focus-within, .calc-preview, .calc-preview:focus,"
+        " .calc-preview:focus-within { outline: none; box-shadow: none; }"
+        /* the digital font (Settings: DSEG, media-fonts/dseg): 14 segments also have letters (sin, cos …) */
+        ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text, .calc-display.digital .calc-preview,"
+        " .calc-display.digital .calc-history { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-preview { opacity: 0.6; font-family: \"JetBrains Mono\", monospace; font-size: 13pt; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
@@ -325,6 +333,20 @@ void keep_centre(Calc *c) {
     }, c, nullptr);
 }
 
+void set_digital(bool on) { g_digital = on; }
+
+bool digital_font_installed() {
+    PangoFontMap *fm = pango_cairo_font_map_get_default();
+    PangoFontFamily **fams = nullptr;
+    int n = 0;
+    pango_font_map_list_families(fm, &fams, &n);
+    bool found = false;
+    for (int i = 0; i < n && !found; ++i)
+        found = g_str_has_prefix(pango_font_family_get_name(fams[i]), "DSEG");
+    g_free(fams);
+    return found;
+}
+
 void open(GtkWindow *parent) {
     ensure_css();
     auto *c = new Calc;
@@ -354,6 +376,7 @@ void open(GtkWindow *parent) {
 
     GtkWidget *disp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_add_css_class(disp, "calc-display");
+    if (g_digital) gtk_widget_add_css_class(disp, "digital");
     c->history = gtk_label_new("");
     gtk_widget_add_css_class(c->history, "calc-history");
     gtk_label_set_xalign(GTK_LABEL(c->history), 1.0f);

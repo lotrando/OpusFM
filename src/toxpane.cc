@@ -185,6 +185,11 @@ void ensure_css() {
         ".tox-input entry { min-height: 44px; }"
         ".tox-send { min-width: 52px; padding: 0; border-radius: 6px; }"
         ".tox-input entry.with-mic { padding-right: 46px; }"
+        ".tox-input entry.with-emoji { padding-right: 46px; }"
+        ".tox-input entry.with-mic-emoji { padding-right: 86px; }"
+        /* the emoji chooser: smaller emoji than GTK's (x-large), more of them in sight */
+        /* GTK scales them 1.44x: 12px gives emoji of about 17px */
+        "popover.emoji-picker emoji { font-size: 12px; padding: 2px; min-width: 26px; min-height: 26px; }"
         ".tox-input .voice-mic.tox-mic { min-width: 36px; min-height: 34px; border-radius: 6px; opacity: 0.75; }"
         ".tox-input .voice-mic.tox-mic:hover { opacity: 1; background: alpha(currentColor, 0.1); }"
         ".tox-input .voice-mic.tox-mic.recording { opacity: 1; }"
@@ -1036,7 +1041,7 @@ void update_header(View *v) {
     }
     std::string nm = name_of(f);
     gtk_label_set_text(GTK_LABEL(v->title), nm.c_str());
-    set_slot(v->av_slot, make_avatar(f.pk_hex, nm, 36, true, f.online, f.presence));
+    set_slot(v->av_slot, make_avatar(f.pk_hex, nm, 24, true, f.online, f.presence));
     std::string sub = !f.online ? "offline" : f.presence == tc::Presence::Away ? "away" : f.presence == tc::Presence::Busy ? "busy" : "online";
     if (S().typing[f.id]) sub = "typing…";
     else if (!f.status_message.empty()) sub += " · " + f.status_message;
@@ -1100,19 +1105,25 @@ void on_clear(GtkButton *, gpointer vp) {
 }
 
 void build_chat(View *v) {
+    // one line, as low as the contacts' head (the path line of the lister): ‹ contacts, a small avatar, the name,
+    // its state; the buttons
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(head, "tox-head");
+    gtk_widget_add_css_class(head, "tox-lhead");
     gtk_box_append(GTK_BOX(head), header_button("contacts", "Contacts", G_CALLBACK(on_back), v));
     v->av_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_valign(v->av_slot, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(head), v->av_slot);
-    GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_hexpand(titles, TRUE);
-    v->title = label("", "tox-title");
+    v->title = label("", "tox-lname");
+    gtk_box_append(GTK_BOX(head), v->title);
     v->sub = label("", "tox-dim");
     gtk_label_set_ellipsize(GTK_LABEL(v->sub), PANGO_ELLIPSIZE_END);
-    gtk_box_append(GTK_BOX(titles), v->title);
-    gtk_box_append(GTK_BOX(titles), v->sub);
-    gtk_box_append(GTK_BOX(head), titles);
+    gtk_widget_set_hexpand(v->sub, TRUE);
+    gtk_box_append(GTK_BOX(head), v->sub);
+    g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (v->panel) gtk_widget_set_size_request(w, -1, v->panel->path_row_height());
+    }), v);
     v->call_btn = header_button("call", "Voice call", G_CALLBACK(on_call), v);
     gtk_box_append(GTK_BOX(head), v->call_btn);
     gtk_box_append(GTK_BOX(head), header_button("trash", "Clear history", G_CALLBACK(on_clear), v));
@@ -1159,6 +1170,35 @@ void build_chat(View *v) {
         gtk_widget_set_margin_end(mic, 5);
         gtk_overlay_add_overlay(GTK_OVERLAY(field), mic);
         gtk_widget_add_css_class(v->entry, "with-mic");   // the text does not run under it
+    }
+    {   // emoji: GTK's own chooser (recent ones, search, all groups); the one picked goes in at the cursor
+        GtkWidget *emo = gtk_button_new_from_icon_name("face-smile-symbolic");
+        gtk_widget_add_css_class(emo, "flat");
+        gtk_widget_add_css_class(emo, "tox-mic");             // the same look as the microphone
+        gtk_widget_add_css_class(emo, "tox-emoji");
+        gtk_widget_set_focusable(emo, FALSE);
+        gtk_widget_set_tooltip_text(emo, "Emoji");
+        gtk_widget_set_halign(emo, GTK_ALIGN_END);
+        gtk_widget_set_valign(emo, GTK_ALIGN_CENTER);
+        bool mic = gtk_widget_has_css_class(v->entry, "with-mic");
+        gtk_widget_set_margin_end(emo, mic ? 5 + 36 + 2 : 5);    // left of the microphone
+        GtkWidget *chooser = gtk_emoji_chooser_new();
+        gtk_widget_set_parent(chooser, emo);
+        g_signal_connect(chooser, "emoji-picked", G_CALLBACK(+[](GtkEmojiChooser *, const char *text, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            if (!v->entry) return;
+            int pos = gtk_editable_get_position(GTK_EDITABLE(v->entry));
+            gtk_editable_insert_text(GTK_EDITABLE(v->entry), text, -1, &pos);
+            gtk_editable_set_position(GTK_EDITABLE(v->entry), pos);
+            gtk_widget_grab_focus(v->entry);
+        }), v);
+        g_signal_connect(emo, "clicked", G_CALLBACK(+[](GtkButton *, gpointer c) { gtk_popover_popup(GTK_POPOVER(c)); }),
+                         chooser);
+        // the chooser belongs to the button: it goes with it
+        g_signal_connect(emo, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer c) { gtk_widget_unparent(GTK_WIDGET(c)); }),
+                         chooser);
+        gtk_overlay_add_overlay(GTK_OVERLAY(field), emo);
+        gtk_widget_add_css_class(v->entry, mic ? "with-mic-emoji" : "with-emoji");
     }
     gtk_box_append(GTK_BOX(in), field);
     GtkWidget *send = icon_button("send", "Send (Enter)");

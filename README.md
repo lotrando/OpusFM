@@ -327,7 +327,9 @@ Settings → Preview); the key again, or closing the tab, ends it.
 **Calculator** (the function `calculator`): the normal keys and, with *Scientific*, sin / cos / tan and their
 inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. The result shows while you type; Enter or `=`
 takes it, Esc clears (and closes when empty), the copy button puts the result into the clipboard. The keyboard
-works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too).
+works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
+display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
+font DSEG, `media-fonts/dseg` from GURU; the USE flag `dseg` installs it).
 
 ### Magnet links
 
@@ -386,7 +388,9 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   lister's: Name (the ring before it, like the icon of a file), Speed (↓ ↑ and the time left), Added (date), Progress (% of the size), Priority and Status;
   every value stands under its title. The columns after Name can be **dragged wider / narrower** at the edge of
   their title, and **Fit Columns** fits them to the longest text (*Columns: reset* = the default widths); the
-  widths are remembered. A click on a title sorts by it, another click the other way round (the
+  widths are remembered. In the head: **Find a torrent** (a text in the names), a list of the **trackers** (the
+  site a torrent came from; *All trackers* shows all) and the **turtle**: the alternative (slow) speed limits of
+  Transmission on / off (its tooltip says the limits). A click on a title sorts by it, another click the other way round (the
   arrow shows which); it is remembered. A **status line** like the lister's (in the same
   place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
   torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite
@@ -443,9 +447,11 @@ keyring. When GitHub refuses your SSH key, the clone is repeated over HTTPS with
 Claude answers as it writes (formatted Markdown); what it does (reads a file, runs a command) shows as small lines
 with the output to expand. Before it changes anything it asks in the tab: **Allow**, **Always … in this tab** or
 **Do not allow**. **Copy (F5)** of files in the other lister adds them to the next message. Enter sends,
-Shift+Enter starts a new line, Esc (or the pause button) stops it. Under the field is a bar: the clock lists the earlier conversations, then the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
+Shift+Enter starts a new line, Esc (or the pause button) stops it. The head of the tab (as high as the path line
+of the lister, like the Tox and Torrents tabs) holds the clock that lists the earlier conversations, the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
 **effort**, how much Claude thinks: default / low / medium / high / extra high / max) and the permissions (ask before changes /
-edit files freely / only plan), on the right the microphone and Send. The head of
+edit files freely / only plan). Under the conversation is only the field to write in (three lines, growing with
+the text) with the microphone inside it and Send beside it. The head of
 the tab shows the limits of the subscription (`5 h 68 % · week 35 %`, the times of the resets in its tooltip;
 yellow from 85 %), updated with every answer. The clock lists the earlier conversations in the folder
 (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the terminal and of VS Code
@@ -474,8 +480,9 @@ With Tox built in (meson `-Dtox=enabled`), **`tox`** opens a tab with your **con
 line (your square avatar, name and state, the buttons), a sort bar **Name · Status · Last message**, one line per
 contact ("**Name** – status message", a small avatar with a dot of its state) and the status line with the number
 of contacts online and the last message.
-- **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown. The microphone next to Send dictates the
-  message (whisper.cpp, as in the Claude tab; only when it is installed).
+- **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown. The microphone in the field dictates the
+  message (whisper.cpp, as in the Claude tab; only when it is installed); the smiley next to it opens the **emoji**
+  (recent ones, search, all groups).
 - **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
 - **Pictures** show as previews; **links** can be clicked, optional link previews (off by default: the page
   would see your IP address).

@@ -418,7 +418,7 @@ void set_busy(View *v, bool on, const std::string &what = "Claude is working…"
 
 void update_title(View *v, const std::string &model = "") {
     gchar *base = g_path_get_basename(v->dir.c_str());
-    std::string t = std::string("Claude  ·  ") + base + (model.empty() ? "" : "  ·  " + model);
+    std::string t = std::string(base) + (model.empty() ? "" : "  ·  " + model);   // "Claude" stands before it
     g_free(base);
     gtk_label_set_text(GTK_LABEL(v->title), t.c_str());
 }
@@ -1581,14 +1581,15 @@ void ensure_css() {
     done = true;
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
-        ".claude-head { padding: 6px 8px 6px 14px; border-bottom: 1px solid alpha(currentColor, 0.1); }"
-        ".claude-head .title { font-weight: 700; }"
+        /* the head like the Tox and Torrents tabs: as high as the path line of the lister, Claude's square badge */
+        ".claude-head { padding: 0 10px; }"
+        ".claude-head .claude-name { font-weight: 700; }"
+        ".claude-head .title { opacity: 0.65; }"
+
         ".claude-usage { opacity: 0.6; font-size: 0.9em; margin: 0 8px; }"
         ".claude-history row { padding: 6px 8px; border-radius: 6px; }"
         ".claude-usage.warn { opacity: 1; color: @warning_color; }"
-        ".claude-head button, .claude-head dropdown > button { min-height: 30px; min-width: 30px; padding: 0 6px;"
-        "  border-radius: 8px; }"
-        ".claude-head dropdown > button { padding: 0 10px; }"
+
         ".claude-list { padding: 12px 14px; }"
         ".claude-welcome { opacity: 0.6; padding: 24px 8px; }"
         ".claude-user { background: alpha(#c15f3c, 0.25); border-radius: 12px 12px 2px 12px;"
@@ -1619,7 +1620,7 @@ void ensure_css() {
         ".claude-input { background: none; border: none; }"
         ".claude-bar { padding: 2px 6px 6px 6px; }"
         ".claude-bar button { min-height: 30px; min-width: 30px; padding: 0 6px; border-radius: 6px; }"
-        ".claude-chip-dd > button, .claude-bar .claude-chip-btn { min-height: 30px; padding: 0 10px;"
+        ".claude-chip-dd > button, .claude-chip-btn { min-height: 30px; padding: 0 10px;"
         "  border-radius: 6px; background: alpha(currentColor, 0.08); font-size: 0.92em; box-shadow: none; }"
         ".claude-models list { background: none; }"
         ".claude-models row { padding: 6px 10px; border-radius: 6px; }"
@@ -1631,7 +1632,11 @@ void ensure_css() {
         ".claude-placeholder { opacity: 0.45; margin: 7px 0 0 9px;"
         "  font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font\", monospace; }"
         /* the buttons as high as the field; Send in Claude's own colour */
-        ".claude-bar .claude-send { min-width: 34px; min-height: 30px; padding: 0; border-radius: 6px; }"
+        ".claude-send { min-width: 52px; padding: 0; border-radius: 8px; }"
+        ".claude-mic { min-width: 36px; min-height: 34px; border-radius: 6px; opacity: 0.75; }"
+        ".claude-mic:hover { opacity: 1; }"
+        ".claude-mic.recording { opacity: 1; }"
+        ".claude-head .claude-chip-dd > button, .claude-head .claude-chip-btn { min-height: 0; padding: 4px 10px; }"
         ".claude-send { background: #c15f3c; color: white; }"
         ".claude-send:hover { background: #d06b46; }"
         ".claude-send:active { background: #a94f30; }"
@@ -1656,9 +1661,14 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     if (!g_file_test(v->dir.c_str(), G_FILE_TEST_IS_DIR)) v->dir = g_get_home_dir();
     v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
-    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(head, "claude-head");
-    v->title = gtk_label_new("Claude");
+    {   // the name (no logo: the head says it in words)
+        GtkWidget *name = gtk_label_new("Claude");
+        gtk_widget_add_css_class(name, "claude-name");
+        gtk_box_append(GTK_BOX(head), name);
+    }
+    v->title = gtk_label_new("");
     gtk_widget_add_css_class(v->title, "title");
     gtk_label_set_xalign(GTK_LABEL(v->title), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(v->title), PANGO_ELLIPSIZE_END);
@@ -1670,6 +1680,9 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_tooltip_text(v->usage, usage_text(g_usage, true).c_str());
     gtk_widget_set_visible(v->usage, g_usage.known);
     gtk_box_append(GTK_BOX(head), v->usage);
+    GtkWidget *head_chips = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);   // history, model, permissions (below)
+    gtk_widget_set_valign(head_chips, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(head), head_chips);
     v->stop = head_button("opusfm-pause-symbolic", "Stop Claude (Esc)", G_CALLBACK(+[](GtkButton *, gpointer p) {
         stop_turn(static_cast<View *>(p));
     }), v);
@@ -1683,6 +1696,22 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         static_cast<View *>(p)->panel->close_chat();
     }), v));
     gtk_box_append(GTK_BOX(v->root), head);
+    // as high as the path line of the lister, where it stands (the top or, Settings, the bottom of the tab)
+    g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (!v->panel) return;
+        gtk_widget_set_size_request(w, -1, v->panel->path_row_height());
+        GtkWidget *box = gtk_widget_get_parent(w);
+        if (FilePanel::path_at_bottom_) {
+            gtk_box_reorder_child_after(GTK_BOX(box), w, gtk_widget_get_last_child(box));
+            gtk_widget_set_margin_top(w, 4);
+            gtk_widget_set_margin_bottom(w, 0);
+        } else {
+            gtk_box_reorder_child_after(GTK_BOX(box), w, nullptr);
+            gtk_widget_set_margin_bottom(w, 4);           // the gap of the lister between the path and the list
+            gtk_widget_set_margin_top(w, 0);
+        }
+    }), v);
 
     v->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_add_css_class(v->list, "claude-list");
@@ -1709,11 +1738,15 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
 
     GtkWidget *ibox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(ibox, "claude-inputbox");
-    GtkWidget *composer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // one frame: the field, under it the bar
+    // the input only, like the Tox chat: the field (three lines, growing with the text) with the microphone inside,
+    // Send beside it; the history, the model and the permissions are in the head
+    GtkWidget *irow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_append(GTK_BOX(ibox), irow);
+    GtkWidget *composer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the frame of the field
     gtk_widget_add_css_class(composer, "claude-composer");
-    gtk_box_append(GTK_BOX(ibox), composer);
-    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_widget_add_css_class(bar, "claude-bar");
+    gtk_widget_set_hexpand(composer, TRUE);
+    gtk_box_append(GTK_BOX(irow), composer);
+    GtkWidget *bar = head_chips;
     v->input = gtk_text_view_new();
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(v->input), GTK_WRAP_WORD_CHAR);
     for (auto set : {gtk_text_view_set_left_margin, gtk_text_view_set_right_margin, gtk_text_view_set_top_margin,
@@ -1755,7 +1788,6 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         if (!v->busy_now) send_message(v);
     }), v);
     gtk_box_append(GTK_BOX(composer), overlay);
-    gtk_box_append(GTK_BOX(composer), bar);
     // left: earlier conversations, the model, the permissions (files come with F5 from the other lister)
     gtk_box_append(GTK_BOX(bar), head_button("opusfm-history-symbolic", "Earlier conversations in this folder",
                                              G_CALLBACK(+[](GtkButton *b, gpointer p) {
@@ -1789,10 +1821,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_tooltip_text(perm, "What Claude may do without asking, in this tab");
     g_signal_connect(perm, "notify::selected", G_CALLBACK(on_perm), v);
     gtk_box_append(GTK_BOX(bar), perm);
-    GtkWidget *gap = gtk_label_new("");
-    gtk_widget_set_hexpand(gap, TRUE);
-    gtk_box_append(GTK_BOX(bar), gap);
-    // right: the microphone and Send
+    // the microphone inside the field (its lower right corner), Send beside the field
     if (voice_available()) {
         v->mic = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
         gtk_widget_add_css_class(v->mic, "claude-mic");
@@ -1803,9 +1832,16 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
             mic_click(static_cast<View *>(p));
         }), v);
         mic_state(v);
-        gtk_box_append(GTK_BOX(bar), v->mic);
+        gtk_widget_set_halign(v->mic, GTK_ALIGN_END);
+        gtk_widget_set_valign(v->mic, GTK_ALIGN_FILL);        // over the whole height of the field
+        gtk_widget_set_margin_end(v->mic, 6);
+        gtk_widget_set_margin_top(v->mic, 6);
+        gtk_widget_set_margin_bottom(v->mic, 6);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), v->mic);
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v->input), 46);   // the text does not run under it
     }
-    gtk_box_append(GTK_BOX(bar), v->send);
+    gtk_widget_set_valign(v->send, GTK_ALIGN_FILL);
+    gtk_box_append(GTK_BOX(irow), v->send);
     gtk_box_append(GTK_BOX(v->root), ibox);
 
     g_object_set_data(G_OBJECT(v->root), "focus", v->input);

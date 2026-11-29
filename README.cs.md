@@ -328,7 +328,9 @@ nastavení); znovu stejná klávesa nebo zavření záložky ho ukončí. Kláve
 Funkce **`calculator`** otevře kalkulačku: běžná tlačítka a s přepínačem *Scientific* i sin / cos / tan a inverzní
 funkce, ln, log, √, mocniny, n!, π, e, závorky, stupně nebo radiány. Výsledek se ukazuje už při psaní; Enter nebo
 `=` ho potvrdí, Esc smaže (a když je prázdno, zavře ji), tlačítko kopírování dá výsledek do schránky. Píše se i
-z klávesnice (`,` i `.` je desetinná čárka; funguje i `2π`, `3(4+1)`, `200*15%`).
+z klávesnice (`,` i `.` je desetinná čárka; funguje i `2π`, `3(4+1)`, `200*15%`). Displej může mít **digitální
+písmo** jako opravdová kalkulačka: Settings → Look → *Calculator display* → Digital (písmo DSEG, `media-fonts/dseg`
+z GURU; nainstaluje ho USE flag `dseg`).
 
 ### Magnet linky
 
@@ -391,7 +393,10 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
 
 - Každé 2 s se obnoví seznam: název, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Sloupce** jako
   v listeru: Name (před jménem prstenec, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum přidání), Progress (% z velikosti), Priority a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **roztáhnout / zúžit** tažením za okraj
-  nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se pamatují. Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
+  nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se pamatují.
+  V hlavičce: **Find a torrent** (text ve jménech), seznam **trackerů** (stránka, odkud torrent je; *All trackers*
+  ukáže všechny) a **želva**: náhradní (pomalé) limity rychlosti Transmission zapnout / vypnout (bublina ukáže
+  limity). Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
   ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
   víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,
@@ -458,9 +463,10 @@ Funkce **`claude`** otevře v aktivním listeru záložku s **Claudem** (Claude 
 byl. Píšeš mu a on odpovídá průběžně (formátovaný Markdown); co dělá (čte soubor, spouští příkaz), se ukazuje jako
 malé řádky s výstupem k rozkliknutí. Než cokoli změní, zeptá se v záložce: **Allow** (povolit), **Always … in this
 tab** (vždy v této záložce) nebo **Do not allow** (nepovolit). **Copy (F5)** souborů v druhém listeru je přidá
-k příští zprávě. Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví. Pod polem je lišta: hodiny ukážou dřívější konverzace, dál model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
+k příští zprávě. Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví. Hlavička záložky (vysoká jako řádek cesty v listeru, jako u Toxu a torrentů) má hodiny s dřívějšími konverzacemi, model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
 přemýšlí: výchozí / low / medium / high / extra high / max) a povolení (ptát se před změnami / upravovat soubory
-volně / jen plánovat), vpravo mikrofon a Odeslat. Hlavička záložky ukazuje limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
+volně / jen plánovat). Pod konverzací je jen pole na psaní (tři řádky, s textem roste) s mikrofonem uvnitř
+a tlačítkem Odeslat vedle. Hlavička záložky ukazuje i limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
 žlutě), aktualizují se s každou odpovědí. Tlačítko s hodinami ukáže dřívější konverzace v této složce (s názvy,
 jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code): vybraná se otevře i se zprávami
 a další zpráva v ní pokračuje; koš ji smaže (do koše systému, po druhém kliknutí).
@@ -490,7 +496,8 @@ na kontakt („**Jméno** – stavová zpráva“, malý avatar s tečkou stavu)
 a poslední zprávou.
 
 - **Zprávy:** pole dole, Enter odešle. ✓ = odesláno, ✓✓ = doručeno. Je vidět, když druhá strana píše.
-  Mikrofon vedle tlačítka Odeslat zprávu nadiktuje (whisper.cpp, stejně jako v záložce Claude; jen když je nainstalovaný).
+  Mikrofon v poli zprávu nadiktuje (whisper.cpp, stejně jako v záložce Claude; jen když je nainstalovaný); smajlík
+  vedle něj otevře **emoji** (naposledy použité, hledání, všechny skupiny).
 - **Posílání souborů:** vyber soubory ve druhém listeru a dej **Copy (F5)** do záložky s chatem.
   Složky se neposílají (zabal je tlačítkem pro archiv). Limit je 64 MB na soubor, stejně jako v toxchat-gtk a na Androidu.
 - **Přijaté soubory** se ukládají do složky příloh profilu; tlačítko *Show in the lister* je ukáže ve druhém listeru.
