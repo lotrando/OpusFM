@@ -263,7 +263,9 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
   `front` s příponou jpg / jpeg / png / webp, ukáže se obal. Tlačítko vpravo otevře **seznam skladeb**.
 - **Dock / Undock:** tlačítko se šipkou dolů (**Dock**) sklopí audio přehrávač do dolní části hlavního okna jako
   proužek: miniatura obalu 32 × 32, název skladby, ovládání, seznam skladeb a tlačítko **Undock**, které přehrávač vrátí jako okno.
-  Hudba hraje dál a správce souborů se používá normálně. Klik na miniaturu nebo název také udělá Undock (velký obal se ukazuje jen u přehrávače v okně), ✕ přehrávání zastaví.
+  Hudba hraje dál a správce souborů se používá normálně. Kam se dokuje, spolu s pruhem hovoru v Toxu (vždy oba
+  na jednom místě): Settings → Player → *Docked player and Tox call*: úplně dole (jeden pruh se spodní lištou),
+  nebo nad tlačítky. Klik na miniaturu nebo název také udělá Undock (velký obal se ukazuje jen u přehrávače v okně), ✕ přehrávání zastaví.
   Totéž udělá **Ctrl+Esc** v hlavním okně (a funkce `player_stop` na tlačítku).
 - **Přehrávač z klávesnice** (když hraje hudba, v hlavním okně i v okně přehrávače). Klávesy jde změnit
   v **Settings → Player → Keys** (klik do pole a stisk klávesy; Backspace = výchozí, Delete = vypnout).

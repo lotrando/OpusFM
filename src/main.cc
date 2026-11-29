@@ -683,6 +683,29 @@ void apply_dark_mode(bool dark) {
     }
 }
 
+// Where the docked player and the bar of a Tox call stand (Settings → Player), always both in one place: above the
+// buttons (under the listers: call, player) or at the very bottom (under the bottom bar, one strip with it).
+struct DockPlace { GtkWidget *vbox = nullptr, *above_after = nullptr, *strip = nullptr, *host = nullptr, *call = nullptr; };
+DockPlace g_dock_place;
+
+void place_dock(bool above) {
+    DockPlace &d = g_dock_place;
+    if (!d.host || !d.vbox || !d.strip) return;
+    GtkWidget *prev = d.above_after;
+    for (GtkWidget *w : {d.call, d.host}) {             // the call first, the player under it
+        if (!w) continue;
+        g_object_ref(w);
+        if (GtkWidget *parent = gtk_widget_get_parent(w)) gtk_box_remove(GTK_BOX(parent), w);
+        if (above) {
+            gtk_box_insert_child_after(GTK_BOX(d.vbox), w, prev);
+            prev = w;
+        } else {
+            gtk_box_append(GTK_BOX(d.strip), w);
+        }
+        g_object_unref(w);
+    }
+}
+
 // The two listers keep their ratio whenever the window changes its width (maximized at the start, a second window
 // tiled beside it and closed again …): GtkPaned alone keeps the divider in pixels, so after a narrow moment it
 // stayed somewhere in the middle. A drag of the divider sets a new ratio.
@@ -2509,6 +2532,22 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), sp);
+        gen_add(pc, row);
+    }
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Docked player and Tox call"));
+        const char *items[] = {"At the very bottom", "Above the buttons", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.player_dock_pos == "above" ? 1 : 0);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            bool above = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1;
+            g_state.buttons.player_dock_pos = above ? "above" : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            place_dock(above);                           // at once, also while it plays
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
         gen_add(pc, row);
     }
     if (tray_cover_row) gen_add(pc, tray_cover_row);
@@ -5896,7 +5935,9 @@ void on_app_activate(GtkApplication *app, gpointer) {
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_add_css_class(bottom, "button-area");
     gtk_box_append(GTK_BOX(vbox), paned_box);
-    if (GtkWidget *cb = toxpane::call_bar()) gtk_box_append(GTK_BOX(vbox), cb);   // a Tox call (hidden without one)
+    g_dock_place.vbox = vbox;
+    g_dock_place.above_after = paned_box;
+    g_dock_place.call = toxpane::call_bar();             // a Tox call (hidden without one): placed by place_dock
     GtkWidget *dock_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the docked audio player
     gtk_widget_set_visible(dock_host, FALSE);
     mpvview::set_dock_host(dock_host);
@@ -5911,8 +5952,10 @@ void on_app_activate(GtkApplication *app, gpointer) {
     // colour (Settings → Colours → Bottom bar) they make one strip
     GtkWidget *bottom_strip = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(bottom_strip), status_box);
-    gtk_box_append(GTK_BOX(bottom_strip), dock_host);   // the docked player: the very bottom, below the bank switch bar
     gtk_box_append(GTK_BOX(vbox), bottom_strip);
+    g_dock_place.strip = bottom_strip;
+    g_dock_place.host = dock_host;
+    place_dock(g_state.buttons.player_dock_pos == "above");   // the very bottom, or above the buttons
     gtk_window_set_child(GTK_WINDOW(win), vbox);
 
     // ---- keys. Capture phase: GtkPaned binds F6/F8 itself and would swallow them otherwise.

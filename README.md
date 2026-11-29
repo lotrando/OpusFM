@@ -261,7 +261,9 @@ the picture to the trash (asks).
 - The files of the folder form the playlist. **Esc** closes (leaves full screen first).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
 - **Dock / Undock:** the audio player folds into a strip at the bottom of the main window (cover, title,
-  controls, playlist) and the music plays on. Multimedia keys and MPRIS work. **Ctrl+Esc** in the main window
+  controls, playlist) and the music plays on. Multimedia keys and MPRIS work. Where it docks, together with the
+  bar of a Tox call (always both in one place): Settings → Player → *Docked player and Tox call*: at the very
+  bottom (one strip with the bottom bar) or above the buttons. **Ctrl+Esc** in the main window
   stops and closes the music player (also the function `player_stop` on a button).
 - **The player from the keyboard** (while music plays, in the main window and in the player's window). The keys
   can be changed in **Settings → Player → Keys** (click into a field and press the key; Backspace = the default,

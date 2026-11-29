@@ -1065,6 +1065,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.col_owner = get(kf, "ui", "col_owner");
     out.player_docked = get(kf, "ui", "player_docked");
     out.force_dark = get(kf, "ui", "force_dark");
+    out.player_dock_pos = get(kf, "ui", "player_dock");
     for (int i = 0; i < 6; ++i) out.player_keys[i] = get(kf, "player_keys", kPlayerKeyNames[i]);
     out.player_title = get(kf, "ui", "player_title");
     out.yt_audio = get(kf, "ui", "yt_audio");
@@ -1182,6 +1183,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.col_owner.empty())    g_key_file_set_string(kf, "ui", "col_owner", in.col_owner.c_str());
     if (!in.player_docked.empty()) g_key_file_set_string(kf, "ui", "player_docked", in.player_docked.c_str());
     if (!in.force_dark.empty()) g_key_file_set_string(kf, "ui", "force_dark", in.force_dark.c_str());
+    if (!in.player_dock_pos.empty()) g_key_file_set_string(kf, "ui", "player_dock", in.player_dock_pos.c_str());
     for (int i = 0; i < 6; ++i)
         if (!in.player_keys[i].empty())
             g_key_file_set_string(kf, "player_keys", kPlayerKeyNames[i], in.player_keys[i].c_str());

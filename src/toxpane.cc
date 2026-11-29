@@ -592,6 +592,26 @@ bool start(GtkWindow *parent) {
 
 // ---- the conversation -------------------------------------------------------------------------------
 
+// Whoever is at the end of the conversation stays there, whatever changes later: a bubble that gets its real height
+// a moment after it was added, a link preview or a picture that arrives, the "typing…" line, a taller window …
+// (a time limit after opening or sending was not enough: the last bubble ended behind the input panel). Scrolled
+// up to read older messages: left alone until scrolled to the end again.
+void keep_at_end(GtkWidget *scroller) {
+    GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
+    g_object_set_data(G_OBJECT(a), "opusfm-at-end", GINT_TO_POINTER(1));
+    g_signal_connect(a, "value-changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {
+        if (g_object_get_data(G_OBJECT(adj), "opusfm-moving")) return;   // our own move to the end
+        double end = gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj);
+        g_object_set_data(G_OBJECT(adj), "opusfm-at-end", GINT_TO_POINTER(gtk_adjustment_get_value(adj) >= end - 4));
+    }), nullptr);
+    g_signal_connect(a, "changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {   // the size of the content / view
+        if (!g_object_get_data(G_OBJECT(adj), "opusfm-at-end")) return;
+        g_object_set_data(G_OBJECT(adj), "opusfm-moving", GINT_TO_POINTER(1));
+        gtk_adjustment_set_value(adj, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+        g_object_set_data(G_OBJECT(adj), "opusfm-moving", nullptr);
+    }), nullptr);
+}
+
 // The conversation stays at its end while new bubbles get their size (a bubble, a link preview or a picture
 // grows the list only after the next layout): every growth within 1.5 s scrolls down again.
 void stick_bottom(View *v) {
@@ -621,6 +641,9 @@ void stick_bottom(View *v) {
 // gets its real height only in a later layout (otherwise its lower part stays behind the input panel).
 void scroll_bottom(View *v) {
     if (!v->scroller) return;
+    // sent / opened: to the end, and stay there (keep_at_end)
+    g_object_set_data(G_OBJECT(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(v->scroller))), "opusfm-at-end",
+                      GINT_TO_POINTER(1));
     stick_bottom(v);
     auto *sw = v->scroller;
     if (g_object_get_data(G_OBJECT(sw), "opusfm-tick")) {               // already running: count again
@@ -1022,6 +1045,7 @@ void build_chat(View *v) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->scroller), v->msgs);
     gtk_widget_set_vexpand(v->scroller, TRUE);
     gtk_box_append(GTK_BOX(v->root), v->scroller);
+    keep_at_end(v->scroller);
 
     v->typing = label("typing…", "tox-dim");
     gtk_widget_set_margin_start(v->typing, 12);
