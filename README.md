@@ -117,6 +117,12 @@ General → Window → *Dark mode always* off: the desktop's own theme.
 
 ## Listers and keys
 
+**Ctrl+?** (or Ctrl+F1, the function `shortcuts`) opens a window with every key of OpusFM: the listers, the
+window and tabs, the music player (its keys as set), the tabs, the other windows and the shortcuts of your own
+buttons. The tooltips of the buttons name their keys too. F1 opens this documentation. To learn the keys:
+Settings → General → Window → *Show the keys pressed*: a small sign at the bottom of the window names each
+shortcut used for a moment ("Ctrl+T  New tab"), as in screencasts.
+
 | Key / action | What it does |
 |---|---|
 | Tab | switches the active lister |

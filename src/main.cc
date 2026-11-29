@@ -58,6 +58,7 @@
 #include <unistd.h>
 #include <clocale>
 #include <cstring>
+#include <deque>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -217,6 +218,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
 // and of the files on both sides the newer one; when only the size differs (the same time), both.
 void update_status_bar();
 void toggle_path_names();                // path buttons: folder names <-> labels
+void show_key_sign(const std::string &keys, const std::string &what);   // Settings: show the keys pressed
 
 void compare_dirs() {
     FilePanel &L = g_state.lister[0]->current(), &R = g_state.lister[1]->current();
@@ -1324,6 +1326,17 @@ const char *player_key_action(guint keyval, GdkModifierType state) {
     return nullptr;
 }
 
+// A key as written in buttons.conf ("<Control>f") the way people read it ("Ctrl+F").
+std::string key_label(const std::string &accel) {
+    guint k = 0;
+    GdkModifierType m = static_cast<GdkModifierType>(0);
+    if (accel.empty() || !gtk_accelerator_parse(accel.c_str(), &k, &m) || !k) return accel;
+    gchar *l = gtk_accelerator_get_label(k, m);
+    std::string s = l ? l : accel;
+    g_free(l);
+    return s;
+}
+
 // Settings → Player → Keys: one key of the player; the field takes the key pressed in it (like the shortcut of a
 // button). Backspace: the default again; Delete: off.
 std::string player_key_label(int i) {
@@ -2389,6 +2402,12 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     // ---- right column ----
     GenCard window = card(R, "Window");
     GtkWidget *tray_cover_row = nullptr;
+    gen_add(window, check("Show the keys pressed: a small sign names each shortcut used (to learn them)",
+                          g_state.buttons.show_keys == "1", [](bool on) {
+        g_state.buttons.show_keys = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }));
     gen_add(window, check("Dark mode always (also on a light desktop: XFCE, KDE …; off: the desktop's theme)",
                           g_state.buttons.force_dark != "0", [](bool on) {
         g_state.buttons.force_dark = on ? "" : "0";
@@ -3368,6 +3387,8 @@ bool player_key_press(guint keyval, GdkModifierType state, GtkWidget *focus) {
     // in a text field (the path, a search …) the keys are the text's (Ctrl+arrows jump by words …); only Esc
     // (stop) reaches the player there
     if (keyval != GDK_KEY_Escape && focus && (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus))) return false;
+    for (int i = 0; i < 6; ++i)
+        if (std::strcmp(kPlayerKeys[i].control, act) == 0) show_key_sign(player_key_label(i), kPlayerKeys[i].title);
     mpvview::control(act);
     return true;
 }
@@ -3825,6 +3846,7 @@ const Cmd kCommands[] = {
     {"web",            "Web page in a new tab (WebKitGTK)",  "Address, e.g. https://klikadesigns.cz (empty = type it in the tab)"},
     {"web_clear",      "Clear web data (cookies, logins, cache of the web tabs)", nullptr},
     {"documentation",  "Documentation (what OpusFM can do)", nullptr},
+    {"shortcuts",      "Keyboard shortcuts: every key of OpusFM in one window (Ctrl+? / Ctrl+F1)", nullptr},
     {"edit",           "Edit file(s) in the built-in editor", nullptr},
     {"image",          "View picture in the built-in image viewer", nullptr},
     {"play",           "Play in the built-in mpv window",   nullptr},
@@ -3871,7 +3893,7 @@ int cmd_group(const std::string &id) {
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "as_root"},
-            {"settings", "documentation", "report", "quit"},
+            {"settings", "documentation", "shortcuts", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
             for (const char *id : ids[i]) g[id] = static_cast<int>(i);
@@ -3947,6 +3969,151 @@ void open_in_html() {
 }
 
 // The documentation (README.md, installed with the program) in the Markdown viewer.
+// ---- Keyboard shortcuts (Ctrl+? / Ctrl+F1, the function "shortcuts"): every key of OpusFM in one window ----
+struct KeyRow { const char *keys, *what; };
+struct KeyGroup { const char *title; std::vector<KeyRow> rows; };
+
+const std::vector<KeyGroup> &key_groups() {
+    static const std::vector<KeyGroup> g = {
+        {"Listers", {
+            {"F5 / F6", "Copy / move to the other lister"}, {"F2 / Shift+F6", "Rename / batch rename"},
+            {"F7", "New folder"}, {"F8 / Shift+Delete", "Delete"}, {"Delete", "Move to the trash"},
+            {"Ctrl+Z", "Undo the last file operation"}, {"Tab", "The other lister"},
+            {"Space / Insert", "Mark (Space on a folder measures it)"}, {"Esc", "Clear the marks"},
+            {"Letters", "Jump to a name (type-ahead)"}, {"Key under Esc (~ or ;)", "Recent folders of the tab"},
+            {"Alt+← / Alt+→", "Back / forward in the folders"}, {"Alt+↑", "Parent folder"},
+            {"Ctrl+H", "Hidden files"}, {"Ctrl+L", "Edit the path"}, {"Alt+Enter", "Permissions and owner"},
+            {"Ctrl+Shift+D", "Copy the lister into the other"}}},
+        {"Window and tabs", {
+            {"Ctrl+T / Ctrl+W", "New tab / close tab"}, {"Ctrl+PgUp / Ctrl+PgDn", "Previous / next tab"},
+            {"Ctrl+F", "Find files"}, {"Alt+P", "Preview window (Ctrl+P while no music plays)"},
+            {"Ctrl+,", "Settings"}, {"F1", "Documentation"}, {"Ctrl+? / Ctrl+F1", "This list of keys"},
+            {"Ctrl+Shift+T", "Terminal"}, {"Ctrl+Shift+C", "Command line"}, {"Ctrl+Shift+K", "Connections"},
+            {"Ctrl+Alt+Y", "YouTube"}}},
+        {"Tabs: Torrents, GitHub, Apps, Claude", {
+            {"Space", "Torrents: pause / resume"}, {"Delete / F8", "Torrents: remove · GitHub: delete"},
+            {"Enter", "Torrents: the folder · GitHub: clone · Apps: start"}, {"F2", "GitHub: rename"},
+            {"Backspace", "GitHub, Apps: back"}, {"Enter / Shift+Enter", "Claude: send / new line"},
+            {"Ctrl+M", "Claude, Tox: dictation"}, {"Esc", "Claude: stop the answer"}}},
+        {"Player window, web, calculator", {
+            {"Space / F / Esc", "Player: pause / full screen / close"}, {"Ctrl+W", "Player: close"},
+            {"Ctrl+L / Ctrl+R / F5", "Web: address / reload"}, {"Alt+← / Alt+→", "Web: back / forward"},
+            {"Ctrl++ / Ctrl+− / Ctrl+0", "Web: zoom"}, {"Ctrl+F, F3 / Shift+F3", "Editor, viewer: find, next / previous"},
+            {"Enter / Esc", "Calculator: result / clear"}}},
+    };
+    return g;
+}
+
+void open_shortcuts() {
+    GtkWidget *win = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(win), "OpusFM – keyboard shortcuts");
+    gtk_window_set_transient_for(GTK_WINDOW(win), GTK_WINDOW(g_state.win));
+    gtk_window_set_modal(GTK_WINDOW(win), TRUE);          // a dialog over OpusFM: Esc closes it
+    gtk_window_set_default_size(GTK_WINDOW(win), 1000, 760);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(win), TRUE);
+    static bool css = false;
+    if (!css) {
+        css = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".keys-win .keycap { font-weight: 700; padding: 1px 7px; border-radius: 5px;"
+            " background: alpha(currentColor, 0.10); border: 1px solid alpha(currentColor, 0.25); }"
+            ".keys-win .keys-title { font-weight: 700; font-size: 115%; margin-top: 6px; }"
+            ".keys-win .keys-note { opacity: 0.7; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    gtk_widget_add_css_class(win, "keys-win");
+
+    // the groups: the fixed ones, the music player (its keys from the settings) and the user's own buttons
+    std::vector<KeyGroup> groups = key_groups();
+    KeyGroup player{"Music player (while music plays; Settings → Player → Keys)", {}};
+    std::deque<std::string> keep;                         // the texts of the changeable rows (a deque: they never move)
+    for (int i = 0; i < 6; ++i) {
+        keep.push_back(player_key_label(i));
+        player.rows.push_back({keep.back().c_str(), kPlayerKeys[i].title});
+    }
+    groups.insert(groups.begin() + 1, player);
+    KeyGroup own{"Your buttons (Settings → Buttons → Shortcut)", {}};
+    for (const auto &[at, o] : g_state.buttons.slots)
+        for (int side = 0; side < 2; ++side) {
+            const bcfg::Side &sd = o.side[side];
+            if (!sd.has_key || sd.key.empty()) continue;
+            keep.push_back(key_label(sd.key));
+            const char *k = keep.back().c_str();
+            std::string what = sd.has_label && !sd.label.empty() ? sd.label : (o.side[0].has_label ? o.side[0].label : "");
+            if (what.empty()) what = sd.func.id;
+            keep.push_back(what);
+            own.rows.push_back({k, keep.back().c_str()});
+        }
+    if (!own.rows.empty()) groups.push_back(own);
+
+    GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 28);
+    gtk_widget_set_margin_start(cols, 20);
+    gtk_widget_set_margin_end(cols, 20);
+    gtk_widget_set_margin_top(cols, 14);
+    gtk_widget_set_margin_bottom(cols, 14);
+    GtkWidget *col[2];
+    for (GtkWidget *&c : col) {
+        c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        gtk_widget_set_hexpand(c, TRUE);
+        gtk_box_append(GTK_BOX(cols), c);
+    }
+    size_t total = 0, half = 0;
+    for (const KeyGroup &g : groups) total += g.rows.size() + 2;
+    for (const KeyGroup &g : groups) {
+        GtkWidget *c = half < total / 2 ? col[0] : col[1];
+        half += g.rows.size() + 2;
+        GtkWidget *t = gtk_label_new(g.title);
+        gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(t), TRUE);
+        gtk_widget_add_css_class(t, "keys-title");
+        gtk_box_append(GTK_BOX(c), t);
+        GtkWidget *grid = gtk_grid_new();
+        gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+        gtk_grid_set_row_spacing(GTK_GRID(grid), 5);
+        int r = 0;
+        for (const KeyRow &k : g.rows) {
+            GtkWidget *kl = gtk_label_new(k.keys);
+            gtk_widget_add_css_class(kl, "keycap");
+            gtk_widget_set_halign(kl, GTK_ALIGN_START);
+            GtkWidget *wl = gtk_label_new(k.what);
+            gtk_label_set_xalign(GTK_LABEL(wl), 0.0f);
+            gtk_label_set_wrap(GTK_LABEL(wl), TRUE);
+            gtk_widget_set_hexpand(wl, TRUE);
+            gtk_grid_attach(GTK_GRID(grid), kl, 0, r, 1, 1);
+            gtk_grid_attach(GTK_GRID(grid), wl, 1, r, 1, 1);
+            ++r;
+        }
+        gtk_box_append(GTK_BOX(c), grid);
+    }
+    GtkWidget *note = gtk_label_new("The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and work always. "
+                                    "A shortcut of your own button wins over a key of OpusFM. Esc closes this window.");
+    gtk_label_set_wrap(GTK_LABEL(note), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(note), 0.0f);
+    gtk_widget_add_css_class(note, "keys-note");
+    gtk_widget_set_margin_start(note, 20);
+    gtk_widget_set_margin_end(note, 20);
+    gtk_widget_set_margin_bottom(note, 12);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(box), cols);
+    gtk_box_append(GTK_BOX(box), note);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), box);
+    gtk_window_set_child(GTK_WINDOW(win), sw);
+    GtkEventController *kc = gtk_event_controller_key_new();
+    g_signal_connect(kc, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *c, guint kv, guint, GdkModifierType,
+                                                       gpointer) -> gboolean {
+        if (kv != GDK_KEY_Escape) return FALSE;
+        gtk_window_destroy(GTK_WINDOW(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c))));
+        return TRUE;
+    }), nullptr);
+    gtk_widget_add_controller(win, kc);
+    gtk_window_present(GTK_WINDOW(win));
+}
+
 void open_documentation() {
     std::vector<std::string> where;
     if (const char *e = g_getenv("OPUSFM_DOC"); e && *e) where.push_back(e);
@@ -4600,6 +4767,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "lister_copy")      return [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); };
     if (id == "lister_copy_back") return [] { g_state.lister[g_state.active]->copy_from(*g_state.lister[1 - g_state.active]); refocus(); };
     if (id == "documentation") return [] { open_documentation(); };
+    if (id == "shortcuts")     return [] { open_shortcuts(); };
     if (id == "edit")      return [] { open_in_textedit(true); };
     if (id == "image")     return [] { open_in_imageview(); };
     if (id == "play")      return [] { open_in_mpv(); };
@@ -4697,6 +4865,22 @@ const ButtonSpec *base_spec(int bank, int slot) {
     return nullptr;
 }
 
+// The keys OpusFM gives some functions itself (rebuild_shortcuts / main): shown in the tooltips of the buttons.
+const char *builtin_key_of(const std::string &id) {
+    static const std::pair<const char *, const char *> keys[] = {
+        {"copy", "F5"}, {"move", "F6"}, {"rename", "F2"}, {"mkdir", "F7"}, {"delete", "F8"}, {"trash", "Delete"},
+        {"undo", "Ctrl+Z"}, {"settings", "Ctrl+,"}, {"documentation", "F1"}, {"shortcuts", "Ctrl+? / Ctrl+F1"},
+        {"lister_copy", "Ctrl+Shift+D"}, {"batch_rename", "Shift+F6"}, {"find", "Ctrl+F"}, {"youtube", "Ctrl+Alt+Y"},
+        {"perms", "Alt+Enter"}, {"preview", "Alt+P"}, {"terminal", "Ctrl+Shift+T"}, {"connections", "Ctrl+Shift+K"},
+        {"cmdline", "Ctrl+Shift+C"}, {"tab_new", "Ctrl+T"}, {"tab_close", "Ctrl+W"}, {"tab_next", "Ctrl+PgDn"},
+        {"tab_prev", "Ctrl+PgUp"}, {"hidden", "Ctrl+H"}, {"enter_path", "Ctrl+L"}, {"up", "Alt+Up"},
+        {"switch_lister", "Tab"},
+    };
+    for (const auto &k : keys)
+        if (id == k.first) return k.second;
+    return nullptr;
+}
+
 // The button as imported / built in (the path column: bank == bcfg::kPathBank), with the user's
 // changes on top. When buttons.conf owns the bar there is no base: everything comes from the file.
 ButtonSpec effective_spec(int bank, int slot) {
@@ -4761,8 +4945,15 @@ ButtonSpec effective_spec(int bank, int slot) {
 
     if (L.has_func || R.has_func) {
         s.tooltip = s.label;
-        if (!s.left_title.empty())  s.tooltip += "\nLeft click: " + s.left_title;
-        if (!s.right_title.empty()) s.tooltip += "\nRight click: " + s.right_title;
+        // the key of each side: the button's own shortcut, else the one OpusFM gives the function
+        auto key_of = [](const bcfg::Side &sd) -> std::string {
+            if (sd.has_key && !sd.key.empty()) return key_label(sd.key);
+            const char *k = sd.has_func ? builtin_key_of(sd.func.id) : nullptr;
+            return k ? k : "";
+        };
+        std::string kl = key_of(L), kr = key_of(R);
+        if (!s.left_title.empty())  s.tooltip += "\nLeft click: " + s.left_title + (kl.empty() ? "" : "  [" + kl + "]");
+        if (!s.right_title.empty()) s.tooltip += "\nRight click: " + s.right_title + (kr.empty() ? "" : "  [" + kr + "]");
     }
     return s;
 }
@@ -5417,11 +5608,81 @@ GtkWidget *build_filetypes_page() {
 
 using Fn = std::function<void()>;
 
-void add_shortcut(GtkEventController *sc, const std::string &accel, Fn fn, bool only_in_list, bool user = false) {
+// ---- the keys pressed, shown (Settings → General → Window → Show the keys pressed): a small sign at the bottom
+// of the window for a moment, "Ctrl+T  New tab", as in screencasts; to learn the keys. Only shortcuts that did
+// something, never plain typing.
+GtkWidget *g_key_sign = nullptr, *g_key_sign_key = nullptr, *g_key_sign_what = nullptr;
+guint g_key_sign_timer = 0;
+
+void show_key_sign(const std::string &keys, const std::string &what) {
+    if (g_state.buttons.show_keys != "1" || !g_key_sign) return;
+    gtk_label_set_text(GTK_LABEL(g_key_sign_key), keys.c_str());
+    gtk_label_set_text(GTK_LABEL(g_key_sign_what), what.c_str());
+    gtk_widget_set_visible(g_key_sign_what, !what.empty());
+    gtk_revealer_set_reveal_child(GTK_REVEALER(g_key_sign), TRUE);
+    if (g_key_sign_timer) g_source_remove(g_key_sign_timer);
+    g_key_sign_timer = g_timeout_add(1600, [](gpointer) -> gboolean {
+        g_key_sign_timer = 0;
+        if (g_key_sign) gtk_revealer_set_reveal_child(GTK_REVEALER(g_key_sign), FALSE);
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+}
+
+// The sign laid over the window's content (`content`): returns the overlay that becomes the window's child.
+GtkWidget *key_sign_overlay(GtkWidget *content) {
+    GtkWidget *ov = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(ov), content);
+    g_key_sign = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(g_key_sign), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
+    gtk_revealer_set_transition_duration(GTK_REVEALER(g_key_sign), 180);
+    gtk_widget_set_halign(g_key_sign, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(g_key_sign, GTK_ALIGN_END);
+    gtk_widget_set_margin_bottom(g_key_sign, 120);
+    gtk_widget_set_can_target(g_key_sign, FALSE);            // never in the way of a click
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_add_css_class(box, "key-sign");
+    g_key_sign_key = gtk_label_new("");
+    gtk_widget_add_css_class(g_key_sign_key, "key-sign-key");
+    g_key_sign_what = gtk_label_new("");
+    gtk_box_append(GTK_BOX(box), g_key_sign_key);
+    gtk_box_append(GTK_BOX(box), g_key_sign_what);
+    gtk_revealer_set_child(GTK_REVEALER(g_key_sign), box);
+    gtk_overlay_add_overlay(GTK_OVERLAY(ov), g_key_sign);
+    GtkCssProvider *cp = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(cp,
+        ".key-sign { background: alpha(black, 0.78); color: white; border-radius: 12px; padding: 10px 18px;"
+        " box-shadow: 0 2px 10px alpha(black, 0.4); font-size: 130%; }"
+        ".key-sign-key { font-weight: 800; padding: 2px 10px; border-radius: 6px; background: alpha(white, 0.16);"
+        " border: 1px solid alpha(white, 0.35); }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(cp);
+    return ov;
+}
+
+// What a built-in key does, for the sign (the keys of rebuild_shortcuts / main).
+const char *builtin_key_title(const std::string &accel) {
+    static const std::pair<const char *, const char *> t[] = {
+        {"F5", "Copy"}, {"F6", "Move"}, {"F2", "Rename"}, {"<Control>z", "Undo"}, {"F7", "New folder"},
+        {"F8", "Delete"}, {"<Shift>Delete", "Delete"}, {"Delete", "Move to the trash"}, {"<Control>comma", "Settings"},
+        {"F1", "Documentation"}, {"<Control>question", "Keyboard shortcuts"}, {"<Control>F1", "Keyboard shortcuts"},
+        {"<Control><Shift>d", "Copy the lister"}, {"<Shift>F6", "Batch rename"}, {"<Control>f", "Find files"},
+        {"<Control><Alt>y", "YouTube"}, {"<Alt>Return", "Permissions"}, {"<Control>p", "Preview"},
+        {"<Alt>p", "Preview"}, {"<Control><Shift>t", "Terminal"}, {"<Control><Shift>k", "Connections"},
+        {"<Control><Shift>c", "Command line"}, {"<Control>t", "New tab"}, {"<Control>w", "Close tab"},
+        {"<Control>Page_Down", "Next tab"}, {"<Control>Page_Up", "Previous tab"},
+    };
+    for (const auto &x : t)
+        if (accel == x.first) return x.second;
+    return "";
+}
+
+void add_shortcut(GtkEventController *sc, const std::string &accel, Fn fn, bool only_in_list, bool user = false,
+                  const std::string &title = "") {
     GtkShortcutTrigger *trigger = gtk_shortcut_trigger_parse_string(accel.c_str());
     if (!trigger) return;
-    struct Data { Fn fn; bool only_in_list; bool user; std::string accel; };
-    auto *d = new Data{std::move(fn), only_in_list, user, accel};
+    struct Data { Fn fn; bool only_in_list; bool user; std::string accel, title; };
+    auto *d = new Data{std::move(fn), only_in_list, user, accel, title.empty() ? builtin_key_title(accel) : title};
     GtkShortcutAction *action = gtk_callback_action_new(
         [](GtkWidget *, GVariant *, gpointer p) -> gboolean {
             auto *dd = static_cast<Data *>(p);
@@ -5429,6 +5690,7 @@ void add_shortcut(GtkEventController *sc, const std::string &accel, Fn fn, bool 
             if (!dd->user && g_state.user_keys.count(dd->accel)) return FALSE;
             // Plain keys must not fire while the user types into the path entry.
             if (dd->only_in_list && !g_state.lister[g_state.active]->list_has_focus()) return FALSE;
+            show_key_sign(key_label(dd->accel), dd->title);
             dd->fn();
             return TRUE;
         }, d, [](gpointer p) { delete static_cast<Data *>(p); });
@@ -5469,7 +5731,9 @@ void rebuild_shortcuts() {
             done.insert(sd.key);
             g_state.user_keys.insert(sd.key);
             bool plain = !mods && !(key >= GDK_KEY_F1 && key <= GDK_KEY_F35);
-            add_shortcut(sc, sd.key, std::move(fn), plain, true);
+            std::string title = side == 1 && !e.right_label.empty() ? e.right_label
+                              : side == 1 && !e.right_title.empty() ? e.right_title : e.label;
+            add_shortcut(sc, sd.key, std::move(fn), plain, true, title);
         }
     }
     gtk_widget_add_controller(g_state.win, sc);
@@ -5934,8 +6198,13 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_add_css_class(bottom, "button-area");
-    gtk_box_append(GTK_BOX(vbox), paned_box);
-    g_dock_place.vbox = vbox;
+    // the listers and (Settings → Player: above the buttons) a Tox call and the docked player right under them,
+    // without the 4 px gap of the window's rows: the frame of the active lister sits on the player
+    GtkWidget *top_block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_vexpand(top_block, TRUE);
+    gtk_box_append(GTK_BOX(top_block), paned_box);
+    gtk_box_append(GTK_BOX(vbox), top_block);
+    g_dock_place.vbox = top_block;
     g_dock_place.above_after = paned_box;
     g_dock_place.call = toxpane::call_bar();             // a Tox call (hidden without one): placed by place_dock
     GtkWidget *dock_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the docked audio player
@@ -5956,7 +6225,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     g_dock_place.strip = bottom_strip;
     g_dock_place.host = dock_host;
     place_dock(g_state.buttons.player_dock_pos == "above");   // the very bottom, or above the buttons
-    gtk_window_set_child(GTK_WINDOW(win), vbox);
+    gtk_window_set_child(GTK_WINDOW(win), key_sign_overlay(vbox));   // the sign of the keys pressed over it
 
     // ---- keys. Capture phase: GtkPaned binds F6/F8 itself and would swallow them otherwise.
     GtkEventController *sc = gtk_shortcut_controller_new();
@@ -5983,6 +6252,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
     };
     default_key("<Control>comma", [] { show_settings(); });
     default_key("F1", [] { open_documentation(); });
+    default_key("<Control>question", [] { open_shortcuts(); });   // Ctrl+? : the usual key of GNOME programs
+    default_key("<Control>F1", [] { open_shortcuts(); });
     default_key("<Control><Shift>d", [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); });
     default_key("<Shift>F6", [] { open_batch_rename(); });
     default_key("<Control>f", [] { open_find(); });

@@ -76,6 +76,7 @@ struct Config {
     std::string player_title;                       // characters: width of the track title of the docked player (default 40)
     std::string player_docked;                      // "1": the audio player starts docked at the bottom
     std::string player_dock_pos;                    // the docked player: "" at the very bottom, "above" above the buttons
+    std::string show_keys;                          // "1" = a small sign shows each shortcut used (to learn them)
     std::string force_dark;                         // "" = OpusFM is always dark (default), "0" = follows the system
     // the keys of the music player (GTK accelerator names, "<Shift>Escape"; "" = the default, "-" = off):
     // stop, previous, next, pause, dock / undock, track list

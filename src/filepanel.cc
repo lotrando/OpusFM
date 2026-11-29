@@ -499,7 +499,7 @@ void FilePanel::place_nav() {
     gtk_widget_set_visible(nav_hist_, pos != 3);
     // the arrows hidden: ▾ at the end of the path itself
     gtk_entry_set_icon_from_icon_name(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, pos == 3 ? "pan-down-symbolic" : nullptr);
-    if (pos == 3) gtk_entry_set_icon_tooltip_text(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "Recent folders of this tab");
+    if (pos == 3) gtk_entry_set_icon_tooltip_text(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, "Recent folders of this tab (the key under Esc: ~ or ;)");
     GtkBox *box = GTK_BOX(path_row_);
     if (pos == 1) {                                      // [path][▾][◀][▶]
         gtk_box_reorder_child_after(box, path_entry_, nullptr);
@@ -566,7 +566,7 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     nav_back_ = gtk_button_new_from_icon_name("go-previous-symbolic");
     nav_fwd_ = gtk_button_new_from_icon_name("go-next-symbolic");
     nav_hist_ = gtk_button_new_from_icon_name("pan-down-symbolic");
-    gtk_widget_set_tooltip_text(nav_hist_, "Recent folders of this tab");
+    gtk_widget_set_tooltip_text(nav_hist_, "Recent folders of this tab (the key under Esc: ~ or ;)");
     g_signal_connect(nav_hist_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer s) {
         static_cast<FilePanel *>(s)->show_recent();
     }), this);
@@ -2382,6 +2382,11 @@ void FilePanel::update_nav() {
     if (!nav_back_ || !nav_fwd_) return;
     gtk_widget_set_sensitive(nav_back_, !back_stack_.empty());
     gtk_widget_set_sensitive(nav_fwd_, !fwd_stack_.empty());
+    // ▾ like the arrows: dim while the tab knows no other folder than this one (the first is always the current)
+    const bool others = recent_.size() > 1;
+    if (nav_hist_) gtk_widget_set_sensitive(nav_hist_, others);
+    if (path_entry_ && gtk_entry_get_icon_name(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY))
+        gtk_entry_set_icon_sensitive(GTK_ENTRY(path_entry_), GTK_ENTRY_ICON_SECONDARY, others);
     std::string tb = back_stack_.empty() ? "Back" : "Back to " + back_stack_.back() + "\n(Alt+Left; right click on .. too)";
     std::string tf = fwd_stack_.empty() ? "Forward" : "Forward to " + fwd_stack_.back() + "\n(Alt+Right)";
     gtk_widget_set_tooltip_text(nav_back_, tb.c_str());
