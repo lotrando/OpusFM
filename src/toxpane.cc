@@ -1184,13 +1184,30 @@ void build_chat(View *v) {
         gtk_widget_set_margin_end(emo, mic ? 5 + 36 + 2 : 5);    // left of the microphone
         GtkWidget *chooser = gtk_emoji_chooser_new();
         gtk_widget_set_parent(chooser, emo);
-        g_signal_connect(chooser, "emoji-picked", G_CALLBACK(+[](GtkEmojiChooser *, const char *text, gpointer p) {
+        g_signal_connect(chooser, "emoji-picked", G_CALLBACK(+[](GtkEmojiChooser *ch, const char *text, gpointer p) {
             auto *v = static_cast<View *>(p);
             if (!v->entry) return;
             int pos = gtk_editable_get_position(GTK_EDITABLE(v->entry));
             gtk_editable_insert_text(GTK_EDITABLE(v->entry), text, -1, &pos);
             gtk_editable_set_position(GTK_EDITABLE(v->entry), pos);
-            gtk_widget_grab_focus(v->entry);
+            g_object_set_data(G_OBJECT(ch), "picked", GINT_TO_POINTER(1));   // GTK closes it now: open it again
+        }), v);
+        // more emoji in a row: after a pick the chooser opens again; Esc or a click outside closes it for good, and
+        // the message field gets the keys back
+        g_signal_connect(chooser, "closed", G_CALLBACK(+[](GtkPopover *pop, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            if (g_object_get_data(G_OBJECT(pop), "picked")) {
+                g_object_set_data(G_OBJECT(pop), "picked", nullptr);
+                g_idle_add_once([](gpointer c) {
+                    if (gtk_widget_get_parent(GTK_WIDGET(c))) gtk_popover_popup(GTK_POPOVER(c));
+                    g_object_unref(c);
+                }, g_object_ref(pop));
+                return;
+            }
+            if (v->entry) {
+                gtk_widget_grab_focus(v->entry);
+                gtk_editable_set_position(GTK_EDITABLE(v->entry), -1);
+            }
         }), v);
         g_signal_connect(emo, "clicked", G_CALLBACK(+[](GtkButton *, gpointer c) { gtk_popover_popup(GTK_POPOVER(c)); }),
                          chooser);

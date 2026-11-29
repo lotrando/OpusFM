@@ -395,8 +395,10 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   v listeru: Name (před jménem prstenec, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum přidání), Progress (% z velikosti), Priority a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **roztáhnout / zúžit** tažením za okraj
   nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se pamatují.
   V hlavičce: **Find a torrent** (text ve jménech), seznam **trackerů** (stránka, odkud torrent je; *All trackers*
-  ukáže všechny) a **želva**: náhradní (pomalé) limity rychlosti Transmission zapnout / vypnout (bublina ukáže
-  limity). Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
+  ukáže všechny) a **želva**: náhradní (pomalé) limity rychlosti celé Transmission zapnout / vypnout; když je
+  zapnutá, tlačítko je oranžové a stavový řádek píše „🐢 slowed: ↓ … ↑ …“; pravé tlačítko na ní nastaví její
+  rychlosti. Vlastní limit jednoho torrentu: pravé tlačítko → **Speed limit…** (0 = bez limitu; stavový řádek
+  vybraného torrentu ho ukáže). Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
   ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
   víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,

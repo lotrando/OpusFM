@@ -246,7 +246,7 @@ void ensure_css() {
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
         ".calc-display { padding: 10px 14px; border-radius: 8px; background: alpha(currentColor, 0.06); }"
-        ".calc-history { opacity: 0.55; font-family: \"JetBrains Mono\", monospace; }"
+        ".calc-history { opacity: 0.55; font-family: \"JetBrains Mono\", monospace; font-size: 11pt; min-height: 22px; }"
         ".calc-entry, .calc-entry text { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; background: none;"
         "  border: none; box-shadow: none; }"
         /* no blue frame around the number (the focus ring of the field / of the selectable result) */
@@ -255,7 +255,12 @@ void ensure_css() {
         /* the digital font (Settings: DSEG, media-fonts/dseg): 14 segments also have letters (sin, cos …) */
         ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text, .calc-display.digital .calc-preview,"
         " .calc-display.digital .calc-history { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
-        ".calc-preview { opacity: 0.6; font-family: \"JetBrains Mono\", monospace; font-size: 13pt; }"
+        ".calc-preview { opacity: 0.6; font-family: \"JetBrains Mono\", monospace; font-size: 13pt; min-height: 26px; }"
+        /* the display keeps one height (empty lines and the digital font made it jump) */
+        ".calc-entry { min-height: 48px; }"
+        ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text { font-size: 20pt; }"
+        ".calc-display.digital .calc-preview { font-size: 12pt; }"
+        ".calc-display.digital .calc-history { font-size: 10pt; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
         ".calc-op { background: alpha(@accent_bg_color, 0.30); font-weight: 700; }"
@@ -381,6 +386,9 @@ void open(GtkWindow *parent) {
     gtk_widget_add_css_class(c->history, "calc-history");
     gtk_label_set_xalign(GTK_LABEL(c->history), 1.0f);
     gtk_label_set_ellipsize(GTK_LABEL(c->history), PANGO_ELLIPSIZE_START);
+    gtk_label_set_width_chars(GTK_LABEL(c->history), 1);
+    gtk_label_set_max_width_chars(GTK_LABEL(c->history), 1);
+    gtk_label_set_single_line_mode(GTK_LABEL(c->history), TRUE);
     c->entry = gtk_entry_new();
     gtk_widget_add_css_class(c->entry, "calc-entry");
     gtk_entry_set_alignment(GTK_ENTRY(c->entry), 1.0f);
@@ -388,6 +396,11 @@ void open(GtkWindow *parent) {
     c->preview = gtk_label_new("");
     gtk_widget_add_css_class(c->preview, "calc-preview");
     gtk_label_set_xalign(GTK_LABEL(c->preview), 1.0f);
+    // never wider than the display (a long result would widen the window): its start goes out of sight
+    gtk_label_set_ellipsize(GTK_LABEL(c->preview), PANGO_ELLIPSIZE_START);
+    gtk_label_set_width_chars(GTK_LABEL(c->preview), 1);
+    gtk_label_set_max_width_chars(GTK_LABEL(c->preview), 1);
+    gtk_label_set_single_line_mode(GTK_LABEL(c->preview), TRUE);
     gtk_label_set_selectable(GTK_LABEL(c->preview), TRUE);
     gtk_box_append(GTK_BOX(disp), c->history);
     gtk_box_append(GTK_BOX(disp), c->entry);

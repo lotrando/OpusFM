@@ -390,7 +390,9 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   their title, and **Fit Columns** fits them to the longest text (*Columns: reset* = the default widths); the
   widths are remembered. In the head: **Find a torrent** (a text in the names), a list of the **trackers** (the
   site a torrent came from; *All trackers* shows all) and the **turtle**: the alternative (slow) speed limits of
-  Transmission on / off (its tooltip says the limits). A click on a title sorts by it, another click the other way round (the
+  all of Transmission on / off; while it is on the button is orange and the status line says "🐢 slowed: ↓ … ↑ …";
+  a right click on it sets its speeds. One torrent's own limit: right click → **Speed limit…** (0 = no limit; the
+  status line of the selected torrent shows it). A click on a title sorts by it, another click the other way round (the
   arrow shows which); it is remembered. A **status line** like the lister's (in the same
   place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
   torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite

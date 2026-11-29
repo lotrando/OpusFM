@@ -119,6 +119,8 @@ struct Row {
     GtkWidget *cells[8] = {nullptr};              // the labels under the columns 1 … (index = the column)
     int64_t added = 0;                            // when it was added (unix time)
     std::string tracker;                          // the site of its first tracker (the category of the filter)
+    int64_t dl_limit = 0, ul_limit = 0;           // its own speed limits in kB/s (only when *_limited)
+    bool dl_limited = false, ul_limited = false;
     std::string dir, title;
     int status = 0;
     int64_t id = 0;                               // the order of adding (Transmission numbers them)
@@ -141,6 +143,9 @@ struct View {
     std::string filter_text, filter_cat;
     std::vector<std::string> cats;
     bool turtle_setting = false;              // the button is being set from Transmission's state (no request)
+    bool alt_on = false;                      // the turtle is on, with these limits (kB/s)
+    int64_t alt_down = 0, alt_up = 0;
+    double menu_x = 0, menu_y = 0;            // where the menu of the right click was (Speed limit… opens there)
     std::map<int64_t, Row> rows;
     double keep_scroll = -1;                  // where the list was before an update (put back after the layout)
     guint timer = 0;
@@ -601,6 +606,9 @@ void update_status(View *v) {
     std::string s;
     if (sel.size() == 1) {
         s = sel[0]->title + "  ·  " + sel[0]->info_text;
+        if (sel[0]->dl_limited || sel[0]->ul_limited)           // its own speed limit (Speed limit…)
+            s += "  ·  limit" + (sel[0]->dl_limited ? " ↓ " + std::to_string(sel[0]->dl_limit) + " kB/s" : std::string()) +
+                 (sel[0]->ul_limited ? " ↑ " + std::to_string(sel[0]->ul_limit) + " kB/s" : std::string());
     } else if (sel.size() > 1) {
         double size = 0, d = 0, u = 0;
         for (const Row *r : sel) {
@@ -625,6 +633,8 @@ void update_status(View *v) {
         if (paused) s += "  ·  " + std::to_string(paused) + " paused";
         s += "  ·  " + speeds(v->down, v->up);
     }
+    if (v->alt_on)                                     // the turtle: all of Transmission slowed down
+        s += "  ·  🐢 slowed: ↓ " + std::to_string(v->alt_down) + " ↑ " + std::to_string(v->alt_up) + " kB/s";
     gtk_label_set_text(GTK_LABEL(v->status), s.c_str());
 }
 
@@ -703,6 +713,63 @@ void update_categories(View *v) {
     if (keep == 0) v->filter_cat.clear();
 }
 
+// A small popover with two speeds in kB/s (Download, Upload) and Apply: the turtle's speeds, a torrent's limit.
+// `at` null = under `parent`; else that point of `parent`.
+void limits_popover(GtkWidget *parent, const GdkRectangle *at, const char *title, const char *note, int64_t down,
+                    int64_t up, std::function<void(int64_t, int64_t)> apply) {
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start,
+                     gtk_widget_set_margin_end})
+        set(grid, 6);
+    GtkWidget *t = gtk_label_new(title);
+    gtk_widget_add_css_class(t, "heading");
+    gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
+    gtk_grid_attach(GTK_GRID(grid), t, 0, 0, 2, 1);
+    GtkWidget *sd = gtk_spin_button_new_with_range(0, 1000000, 10);
+    GtkWidget *su = gtk_spin_button_new_with_range(0, 1000000, 10);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sd), static_cast<double>(down));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(su), static_cast<double>(up));
+    GtkWidget *ld = gtk_label_new("↓ Download (kB/s)");
+    GtkWidget *lu = gtk_label_new("↑ Upload (kB/s)");
+    for (GtkWidget *l : {ld, lu}) gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_grid_attach(GTK_GRID(grid), ld, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), sd, 1, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), lu, 0, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), su, 1, 2, 1, 1);
+    if (note) {
+        GtkWidget *n = gtk_label_new(note);
+        gtk_widget_add_css_class(n, "dim-label");
+        gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
+        gtk_grid_attach(GTK_GRID(grid), n, 0, 3, 2, 1);
+    }
+    GtkWidget *ok = gtk_button_new_with_label("Apply");
+    gtk_widget_add_css_class(ok, "suggested-action");
+    gtk_widget_set_halign(ok, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(grid), ok, 0, 4, 2, 1);
+    GtkWidget *pop = gtk_popover_new();
+    gtk_popover_set_child(GTK_POPOVER(pop), grid);
+    gtk_widget_set_parent(pop, parent);
+    if (at) gtk_popover_set_pointing_to(GTK_POPOVER(pop), at);
+    struct Ctx { GtkWidget *pop, *sd, *su; std::function<void(int64_t, int64_t)> apply; };
+    auto *c = new Ctx{pop, sd, su, std::move(apply)};
+    g_signal_connect_data(ok, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *c = static_cast<Ctx *>(p);
+        c->apply(gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(c->sd)),
+                 gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(c->su)));
+        gtk_popover_popdown(GTK_POPOVER(c->pop));
+    }), c, +[](gpointer p, GClosure *) { delete static_cast<Ctx *>(p); }, GConnectFlags(0));
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
+        g_idle_add_once([](gpointer w) {
+            gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+        }, g_object_ref(pp));
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(pop));
+    gtk_widget_grab_focus(sd);
+}
+
 // The turtle (alternative speed limits of Transmission): its state and limits from session-get.
 void read_turtle(View *v) {
     std::string body = request("session-get", [](JsonBuilder *b) {
@@ -719,8 +786,14 @@ void read_turtle(View *v) {
         w->turtle_setting = true;
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w->turtle), on);
         w->turtle_setting = false;
-        std::string tip = std::string("Turtle: slow down to the alternative limits of Transmission (↓ ") +
-                          std::to_string(down) + " kB/s, ↑ " + std::to_string(up) + " kB/s)" + (on ? " – on" : " – off");
+        w->alt_on = on;
+        w->alt_down = down;
+        w->alt_up = up;
+        if (on) gtk_widget_add_css_class(w->turtle, "turtle-on");     // clearly orange while it slows down
+        else gtk_widget_remove_css_class(w->turtle, "turtle-on");
+        update_status(w);
+        std::string tip = std::string("Turtle: all of Transmission slowed down to ↓ ") + std::to_string(down) + " kB/s, ↑ " +
+                          std::to_string(up) + " kB/s" + (on ? "  (on)" : "  (off)") + "\nRight click: set these speeds";
         gtk_widget_set_tooltip_text(w->turtle, tip.c_str());
     });
 }
@@ -767,6 +840,10 @@ void update(View *v, JsonObject *args) {
         r.size = size;
         r.added = json_object_get_int_member_with_default(t, "addedDate", 0);
         r.tracker = tracker_of(t);
+        r.dl_limit = json_object_get_int_member_with_default(t, "downloadLimit", 0);
+        r.ul_limit = json_object_get_int_member_with_default(t, "uploadLimit", 0);
+        r.dl_limited = json_object_get_boolean_member_with_default(t, "downloadLimited", FALSE);
+        r.ul_limited = json_object_get_boolean_member_with_default(t, "uploadLimited", FALSE);
         r.prio = static_cast<int>(json_object_get_int_member_with_default(t, "bandwidthPriority", 0));
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
@@ -848,7 +925,8 @@ void refresh(View *v) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
         for (const char *f : {"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
-                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority", "trackers"})
+                              "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority", "trackers",
+                              "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited"})
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
@@ -1027,6 +1105,34 @@ const MenuItem kMenu[] = {
     {"Priority: High", [](View *v) { set_priority(v, 1); }},
     {"Priority: Normal", [](View *v) { set_priority(v, 0); }},
     {"Priority: Low", [](View *v) { set_priority(v, -1); }},
+    // a speed limit of the selected torrents (Transmission keeps it; 0 = no limit)
+    {"Speed limit…", [](View *v) {
+        std::vector<int64_t> ids = selected_ids(v);
+        if (ids.empty()) return;
+        const Row &r = v->rows[ids[0]];
+        GdkRectangle at{static_cast<int>(v->menu_x), static_cast<int>(v->menu_y), 1, 1};
+        std::string title = ids.size() == 1 ? "Speed limit of this torrent"
+                                            : "Speed limit of " + std::to_string(ids.size()) + " torrents";
+        limits_popover(v->list, &at, title.c_str(), "0 = no limit", r.dl_limited ? r.dl_limit : 0,
+                       r.ul_limited ? r.ul_limit : 0, [v, ids](int64_t d, int64_t u) {
+            if (v->dead) return;
+            std::string body = request("torrent-set", [&](JsonBuilder *b) {
+                json_builder_set_member_name(b, "ids");
+                json_builder_begin_array(b);
+                for (int64_t id : ids) json_builder_add_int_value(b, id);
+                json_builder_end_array(b);
+                json_builder_set_member_name(b, "downloadLimited");
+                json_builder_add_boolean_value(b, d > 0);
+                json_builder_set_member_name(b, "downloadLimit");
+                json_builder_add_int_value(b, d);
+                json_builder_set_member_name(b, "uploadLimited");
+                json_builder_add_boolean_value(b, u > 0);
+                json_builder_set_member_name(b, "uploadLimit");
+                json_builder_add_int_value(b, u);
+            });
+            call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
+        });
+    }},
     {"Open folder", [](View *v) { open_selected(v); }},
     {"Remove…", [](View *v) { ask_remove(v); }},
 };
@@ -1043,6 +1149,8 @@ void on_right_click(GtkGestureClick *g, int, double x, double y, gpointer p) {
     GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(v->list), static_cast<int>(y));
     if (!row) return;
     gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    v->menu_x = x;
+    v->menu_y = y;
     if (!gtk_list_box_row_is_selected(row)) {
         gtk_list_box_unselect_all(GTK_LIST_BOX(v->list));
         gtk_list_box_select_row(GTK_LIST_BOX(v->list), row);
@@ -1104,6 +1212,8 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
             /* the rows of the list add nothing of their own: the height is the row's (Settings → Row spacing) */
             "list.torrent-list > row { padding: 0; min-height: 0; }"
             ".torrent-paused .torrent-name { opacity: 0.6; }"
+            /* the turtle while it slows Transmission down: clearly orange */
+            ".torrent-turtle.turtle-on, .torrent-turtle.turtle-on:hover { background: alpha(#ffa348, 0.30); color: #ffa348; }"
             /* the bar in the colour of the state (tone_colour) */
             "progressbar.torrent-done > trough > progress { background-color: #33d17a; }"
             "progressbar.torrent-loading > trough > progress { background-color: #ffa348; }"
@@ -1166,6 +1276,26 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_widget_set_focusable(v->turtle, FALSE);
     gtk_widget_set_valign(v->turtle, GTK_ALIGN_CENTER);
     gtk_widget_set_tooltip_text(v->turtle, "Turtle: slow down to the alternative limits of Transmission");
+    gtk_widget_add_css_class(v->turtle, "torrent-turtle");
+    {   // right click: the turtle's speeds (Transmission's alt-speed-down / -up)
+        GtkGesture *rc = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+        g_signal_connect(rc, "pressed", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            limits_popover(v->turtle, nullptr, "Turtle speeds (all of Transmission)", "While the turtle is on",
+                           v->alt_down, v->alt_up, [v](int64_t d, int64_t u) {
+                if (v->dead) return;
+                std::string body = request("session-set", [&](JsonBuilder *b) {
+                    json_builder_set_member_name(b, "alt-speed-down");
+                    json_builder_add_int_value(b, d);
+                    json_builder_set_member_name(b, "alt-speed-up");
+                    json_builder_add_int_value(b, u);
+                });
+                call(v, body, [](View *w, JsonObject *, const std::string &) { read_turtle(w); });
+            });
+        }), v);
+        gtk_widget_add_controller(v->turtle, GTK_EVENT_CONTROLLER(rc));
+    }
     g_signal_connect(v->turtle, "toggled", G_CALLBACK(+[](GtkToggleButton *b, gpointer p) {
         auto *v = static_cast<View *>(p);
         if (v->turtle_setting) return;
