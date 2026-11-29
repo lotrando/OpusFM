@@ -10,6 +10,7 @@ namespace toxpane {
 bool available() { return false; }
 void setup(std::function<void(FilePanel *, const std::string &)>, std::function<void()>) {}
 GtkWidget *call_bar() { return nullptr; }
+void set_call_bar_shown(bool) {}
 GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
 void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 }  // namespace toxpane
@@ -19,6 +20,7 @@ void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 #include "dlgframe.hh"
 #include "fileops.hh"
 #include "voice.hh"
+#include "emojibtn.hh"
 #include "debuglog.hh"
 #include "filepanel.hh"
 #include "tox/audio.hpp"
@@ -47,12 +49,15 @@ struct View {
     // contacts (laid out like a lister: head, sort bar, rows, status line)
     GtkWidget *list = nullptr, *self_line = nullptr, *reqs = nullptr;
     GtkWidget *head = nullptr, *body = nullptr, *status = nullptr;
+    // conversation: a strip like the lister's column titles (a hint; the state of a call with this contact)
+    GtkWidget *strip = nullptr, *strip_btns = nullptr;   // strip_btns: the call's buttons on the strip's right end
+    GtkColumnViewColumn *strip_col = nullptr;
     // conversation
     GtkWidget *title = nullptr, *sub = nullptr, *call_btn = nullptr, *msgs = nullptr, *scroller = nullptr;
     GtkWidget *typing = nullptr, *entry = nullptr;
     GtkWidget *av_slot = nullptr;           // the avatar of the contact (conversation) / own avatar (contacts)
     std::map<uint64_t, GtkWidget *> xfer;   // transfer uid → its bubble
-    std::map<uint64_t, GtkWidget *> ticks;  // message id → its time line (✓ / ✓✓)
+    std::map<uint64_t, GtkWidget *> ticks;  // message id → its time line (✓ when delivered)
     guint typing_off = 0;
     bool typing_sent = false;
 };
@@ -184,12 +189,20 @@ void ensure_css() {
         ".tox-input { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         ".tox-input entry { min-height: 44px; }"
         ".tox-send { min-width: 52px; padding: 0; border-radius: 6px; }"
+        /* Tox's own colour (a module, not the file manager): green Send and the green frame of the active panel */
+        "button.tox-send, button.tox-send.suggested-action { background: #26a269; color: white; }"
+        "button.tox-send:hover { background: #2ec27e; }"
+        "button.tox-send:active { background: #1f8a58; }"
+        ".pane.active.tox-module { border-color: #33d17a; }"
+        /* the strip of a conversation during a call with this contact: green (ringing: amber) */
+        ".tox-strip.calling > header > button { background: alpha(#26a269, 0.45); }"
+        ".tox-strip.ringing > header > button { background: alpha(#e5a50a, 0.40); }"
+        ".tox-strip-btn { min-height: 0; padding: 2px 10px; }"
         ".tox-input entry.with-mic { padding-right: 46px; }"
         ".tox-input entry.with-emoji { padding-right: 46px; }"
         ".tox-input entry.with-mic-emoji { padding-right: 86px; }"
         /* the emoji chooser: smaller emoji than GTK's (x-large), more of them in sight */
-        /* GTK scales them 1.44x: 12px gives emoji of about 17px */
-        "popover.emoji-picker emoji { font-size: 12px; padding: 2px; min-width: 26px; min-height: 26px; }"
+
         ".tox-input .voice-mic.tox-mic { min-width: 36px; min-height: 34px; border-radius: 6px; opacity: 0.75; }"
         ".tox-input .voice-mic.tox-mic:hover { opacity: 1; background: alpha(currentColor, 0.1); }"
         ".tox-input .voice-mic.tox-mic.recording { opacity: 1; }"
@@ -622,6 +635,7 @@ bool start(GtkWindow *parent) {
 
 // ---- the conversation -------------------------------------------------------------------------------
 
+
 // Whoever is at the end of the conversation stays there, whatever changes later: a bubble that gets its real height
 // a moment after it was added, a link preview or a picture that arrives, the "typing…" line, a taller window …
 // (a time limit after opening or sending was not enough: the last bubble ended behind the input panel). Scrolled
@@ -987,7 +1001,8 @@ GtkWidget *bubble(View *v, const tc::HistoryEntry &e, uint64_t uid = 0, uint64_t
         }
     }
     std::string meta = fmt_time(e.ts);
-    if (e.outgoing && e.kind == tc::HistoryEntry::Kind::Text) meta += e.delivered ? "  ✓✓" : "  ✓";
+    // one tick = delivered (Tox confirms the delivery, it knows nothing of reading); nothing yet = on the way
+    if (e.outgoing && e.kind == tc::HistoryEntry::Kind::Text && e.delivered) meta += "  ✓";
     GtkWidget *m = label(meta, "tox-meta", e.outgoing ? 1.0f : 0.0f);
     gtk_box_append(GTK_BOX(b), m);
     if (e.outgoing && e.mid && !e.delivered) v->ticks[e.mid] = m;
@@ -1104,6 +1119,62 @@ void on_clear(GtkButton *, gpointer vp) {
     });
 }
 
+// The strip of a conversation: the hint, or (green) the call with this contact: who calls whom, its time, muted.
+std::string elapsed();
+void on_answer(GtkButton *, gpointer);
+void on_hangup(GtkButton *, gpointer);
+void on_mute(GtkButton *, gpointer);
+void update_strip(View *v) {
+    if (!v->strip_col || v->pk.empty()) return;
+    Svc &s = S();
+    std::string text = "Copy (F5) in the other lister sends the selected files to this contact";
+    bool call = false, ringing = false;
+    if (s.core && s.core->call_state() != tc::CallState::Idle && s.core->call_friend() >= 0) {
+        tc::Friend f = s.core->friend_info(static_cast<uint32_t>(s.core->call_friend()));
+        if (f.pk_hex == v->pk) {
+            tc::CallState st = s.core->call_state();
+            call = true;
+            ringing = st != tc::CallState::Active;
+            text = st == tc::CallState::Incoming ? "📞  " + name_of(f) + " is calling you…"
+                 : st == tc::CallState::Outgoing ? "📞  Calling " + name_of(f) + "…"
+                 : "📞  Call with " + name_of(f) + "  ·  " + elapsed() + (s.audio && s.audio->muted() ? "  ·  muted" : "");
+        }
+    }
+    gtk_column_view_column_set_title(v->strip_col, text.c_str());
+    // the buttons of this state of the call, built anew only when the state changes (the time ticks every second:
+    // a button built anew under the pointer would lose the click)
+    int key = !call ? 0 : 1 + static_cast<int>(s.core->call_state()) * 2 + (s.audio && s.audio->muted() ? 1 : 0);
+    if (v->strip_btns && GPOINTER_TO_INT(g_object_get_data(G_OBJECT(v->strip_btns), "state")) != key + 1) {
+        g_object_set_data(G_OBJECT(v->strip_btns), "state", GINT_TO_POINTER(key + 1));
+        while (GtkWidget *c = gtk_widget_get_first_child(v->strip_btns)) gtk_box_remove(GTK_BOX(v->strip_btns), c);
+        if (call) {
+            auto btn = [&](const char *ic, const char *t, GCallback cb, const char *css) {
+                GtkWidget *b = icon_button(ic, t, t);
+                gtk_widget_add_css_class(b, "tox-strip-btn");
+                if (css) gtk_widget_add_css_class(b, css);
+                gtk_widget_set_focusable(b, FALSE);
+                g_signal_connect(b, "clicked", cb, nullptr);
+                gtk_box_append(GTK_BOX(v->strip_btns), b);
+            };
+            tc::CallState st = s.core->call_state();
+            if (st == tc::CallState::Incoming) {
+                btn("call-end", "Decline", G_CALLBACK(on_hangup), "destructive-action");
+                btn("call", "Answer", G_CALLBACK(on_answer), "suggested-action");
+            } else if (st == tc::CallState::Outgoing) {
+                btn("call-end", "Cancel", G_CALLBACK(on_hangup), "destructive-action");
+            } else {
+                bool m = s.audio && s.audio->muted();
+                btn(m ? "mic-off" : "mic", m ? "Muted" : "Mute", G_CALLBACK(on_mute), nullptr);
+                btn("call-end", "Hang up", G_CALLBACK(on_hangup), "destructive-action");
+            }
+        }
+    }
+    if (call && !ringing) gtk_widget_add_css_class(v->strip, "calling");
+    else gtk_widget_remove_css_class(v->strip, "calling");
+    if (ringing) gtk_widget_add_css_class(v->strip, "ringing");
+    else gtk_widget_remove_css_class(v->strip, "ringing");
+}
+
 void build_chat(View *v) {
     // one line, as low as the contacts' head (the path line of the lister): ‹ contacts, a small avatar, the name,
     // its state; the buttons
@@ -1129,6 +1200,28 @@ void build_chat(View *v) {
     gtk_box_append(GTK_BOX(head), header_button("trash", "Clear history", G_CALLBACK(on_clear), v));
     gtk_box_append(GTK_BOX(head), header_button("folder", "Close the chat: this tab shows a folder again", G_CALLBACK(on_folder), v));
     gtk_box_append(GTK_BOX(v->root), head);
+    {   // the strip under the head, like the lister's column titles (no columns): a hint, or the call with this contact
+        GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
+        v->strip = gtk_column_view_new(empty);
+        gtk_widget_add_css_class(v->strip, "tox-strip");
+        gtk_widget_set_focusable(v->strip, FALSE);
+        gtk_widget_set_vexpand(v->strip, FALSE);
+        v->strip_col = gtk_column_view_column_new("", gtk_signal_list_item_factory_new());
+        gtk_column_view_column_set_expand(v->strip_col, TRUE);
+        gtk_column_view_append_column(GTK_COLUMN_VIEW(v->strip), v->strip_col);
+        g_object_unref(v->strip_col);
+        // the call's buttons laid over the strip's right end (Answer / Decline, Mute / Hang up)
+        GtkWidget *ov = gtk_overlay_new();
+        gtk_widget_set_margin_top(ov, 4);                    // the lister's gap between the path line and the list
+        gtk_overlay_set_child(GTK_OVERLAY(ov), v->strip);
+        v->strip_btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_widget_set_halign(v->strip_btns, GTK_ALIGN_END);
+        gtk_widget_set_valign(v->strip_btns, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_end(v->strip_btns, 8);
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), v->strip_btns);
+        gtk_box_append(GTK_BOX(v->root), ov);
+        update_strip(v);
+    }
 
     v->msgs = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_valign(v->msgs, GTK_ALIGN_END);
@@ -1171,49 +1264,20 @@ void build_chat(View *v) {
         gtk_overlay_add_overlay(GTK_OVERLAY(field), mic);
         gtk_widget_add_css_class(v->entry, "with-mic");   // the text does not run under it
     }
-    {   // emoji: GTK's own chooser (recent ones, search, all groups); the one picked goes in at the cursor
-        GtkWidget *emo = gtk_button_new_from_icon_name("face-smile-symbolic");
-        gtk_widget_add_css_class(emo, "flat");
-        gtk_widget_add_css_class(emo, "tox-mic");             // the same look as the microphone
-        gtk_widget_add_css_class(emo, "tox-emoji");
-        gtk_widget_set_focusable(emo, FALSE);
-        gtk_widget_set_tooltip_text(emo, "Emoji");
-        gtk_widget_set_halign(emo, GTK_ALIGN_END);
-        gtk_widget_set_valign(emo, GTK_ALIGN_CENTER);
-        bool mic = gtk_widget_has_css_class(v->entry, "with-mic");
-        gtk_widget_set_margin_end(emo, mic ? 5 + 36 + 2 : 5);    // left of the microphone
-        GtkWidget *chooser = gtk_emoji_chooser_new();
-        gtk_widget_set_parent(chooser, emo);
-        g_signal_connect(chooser, "emoji-picked", G_CALLBACK(+[](GtkEmojiChooser *ch, const char *text, gpointer p) {
-            auto *v = static_cast<View *>(p);
+    {   // emoji: GTK's chooser (recent ones, search, all groups), the one picked goes in at the cursor (emojibtn)
+        GtkWidget *emo = emojibtn::button([v](const char *text) {
             if (!v->entry) return;
             int pos = gtk_editable_get_position(GTK_EDITABLE(v->entry));
             gtk_editable_insert_text(GTK_EDITABLE(v->entry), text, -1, &pos);
             gtk_editable_set_position(GTK_EDITABLE(v->entry), pos);
-            g_object_set_data(G_OBJECT(ch), "picked", GINT_TO_POINTER(1));   // GTK closes it now: open it again
-        }), v);
-        // more emoji in a row: after a pick the chooser opens again; Esc or a click outside closes it for good, and
-        // the message field gets the keys back
-        g_signal_connect(chooser, "closed", G_CALLBACK(+[](GtkPopover *pop, gpointer p) {
-            auto *v = static_cast<View *>(p);
-            if (g_object_get_data(G_OBJECT(pop), "picked")) {
-                g_object_set_data(G_OBJECT(pop), "picked", nullptr);
-                g_idle_add_once([](gpointer c) {
-                    if (gtk_widget_get_parent(GTK_WIDGET(c))) gtk_popover_popup(GTK_POPOVER(c));
-                    g_object_unref(c);
-                }, g_object_ref(pop));
-                return;
-            }
-            if (v->entry) {
-                gtk_widget_grab_focus(v->entry);
-                gtk_editable_set_position(GTK_EDITABLE(v->entry), -1);
-            }
-        }), v);
-        g_signal_connect(emo, "clicked", G_CALLBACK(+[](GtkButton *, gpointer c) { gtk_popover_popup(GTK_POPOVER(c)); }),
-                         chooser);
-        // the chooser belongs to the button: it goes with it
-        g_signal_connect(emo, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer c) { gtk_widget_unparent(GTK_WIDGET(c)); }),
-                         chooser);
+        }, [v] {
+            if (v->entry) gtk_widget_grab_focus(v->entry);
+        });
+        gtk_widget_add_css_class(emo, "tox-mic");             // the same look as the microphone
+        gtk_widget_set_halign(emo, GTK_ALIGN_END);
+        gtk_widget_set_valign(emo, GTK_ALIGN_CENTER);
+        bool mic = gtk_widget_has_css_class(v->entry, "with-mic");
+        gtk_widget_set_margin_end(emo, mic ? 5 + 36 + 2 : 5);    // left of the microphone
         gtk_overlay_add_overlay(GTK_OVERLAY(field), emo);
         gtk_widget_add_css_class(v->entry, mic ? "with-mic-emoji" : "with-emoji");
     }
@@ -1492,6 +1556,126 @@ void fill_contacts(View *v) {
     }
 }
 
+// ---- the menu of a contact (right click; Delete removes) ----
+
+void contact_rename(GtkWindow *w, const std::string &pk) {
+    tc::Friend f;
+    if (!friend_by_pk(pk, &f)) return;
+    std::string now = S().aliases ? S().aliases->get(pk) : "";
+    fileops::prompt_text(w, "Rename the contact",
+                         ("Your own name for " + f.display_name() + " (only you see it; empty = its own name):").c_str(),
+                         (now.empty() ? f.display_name() : now).c_str(), [pk](const std::string &alias) {
+        if (!S().aliases) return;
+        tc::Friend g;
+        bool own = friend_by_pk(pk, &g) && alias == g.display_name();   // its own name again = no alias
+        S().aliases->set(pk, own ? "" : alias);
+        refresh_contacts();
+        for (View *o : S().views)
+            if (o->pk == pk) update_header(o);
+    }, true);
+}
+
+void contact_info(GtkWindow *w, const std::string &pk) {
+    tc::Friend f;
+    if (!friend_by_pk(pk, &f)) return;
+    std::string alias = S().aliases ? S().aliases->get(pk) : "";
+    std::vector<tc::HistoryEntry> hist = S().hist ? S().hist->load(pk, 100000) : std::vector<tc::HistoryEntry>{};
+    std::string d = "Name:  " + (f.name.empty() ? std::string("(none sent yet)") : f.name) + "\n";
+    if (!alias.empty()) d += "Your name for it:  " + alias + "\n";
+    d += std::string("State:  ") + (!f.online ? "offline" : f.presence == tc::Presence::Away ? "online, away"
+                                                : f.presence == tc::Presence::Busy ? "online, busy" : "online") + "\n";
+    if (!f.status_message.empty()) d += "Status message:  " + f.status_message + "\n";
+    d += "Messages in the history:  " + std::to_string(hist.size()) + "\n";
+    if (!hist.empty()) {
+        d += "First message:  " + fmt_time(hist.front().ts) + "\n";
+        d += "Last message:  " + fmt_time(hist.back().ts) + "\n";
+    }
+    d += "\nPublic key:\n" + f.pk_hex;
+    fileops::show_message(w, "Contact: " + name_of(f), d);
+}
+
+void contact_remove(GtkWindow *w, const std::string &pk) {
+    tc::Friend f;
+    if (!friend_by_pk(pk, &f)) return;
+    fileops::ask(w, "Remove the contact", "Remove " + name_of(f) + " from your contacts?\n"
+                 "To talk again, one of you must send a friend request.",
+                 {"Cancel", "Remove", "Remove with the history"}, 0, 0, [pk](int idx) {
+        if (idx == 0 || !S().core) return;
+        tc::Friend g;
+        if (!friend_by_pk(pk, &g)) return;
+        S().core->remove_friend(g.id);
+        S().core->save();
+        if (S().aliases) S().aliases->set(pk, "");
+        if (idx == 2 && S().hist) S().hist->remove(pk);
+        for (View *o : std::set<View *>(S().views))
+            if (o->pk == pk) o->panel->open_chat("");   // its open chat: back to the contacts
+        refresh_contacts();
+    });
+}
+
+void contact_clear(GtkWindow *w, const std::string &pk) {
+    fileops::ask(w, "Clear history", "Delete the whole conversation with this contact from the history?\n"
+                 "Received files stay where they are.", {"Cancel", "Clear"}, 0, 0, [pk](int idx) {
+        if (idx != 1 || !S().hist) return;
+        S().hist->remove(pk);
+        for (View *o : std::set<View *>(S().views))
+            if (o->pk == pk) rebuild(o);
+        refresh_contacts();
+    });
+}
+
+struct ContactMenuItem { const char *label; void (*run)(View *, const std::string &pk); };
+const ContactMenuItem kContactMenu[] = {
+    {"Open chat", [](View *v, const std::string &pk) { v->panel->open_chat(pk); }},
+    {"Rename…", [](View *v, const std::string &pk) { contact_rename(window_of(v->root), pk); }},
+    {"Copy public key", [](View *v, const std::string &pk) {
+        gdk_clipboard_set_text(gtk_widget_get_clipboard(v->root), pk.c_str());
+    }},
+    {"Contact info…", [](View *v, const std::string &pk) { contact_info(window_of(v->root), pk); }},
+    {"Clear history…", [](View *v, const std::string &pk) { contact_clear(window_of(v->root), pk); }},
+    {"Remove contact…", [](View *v, const std::string &pk) { contact_remove(window_of(v->root), pk); }},
+};
+
+void on_contact_menu(GtkGestureClick *g, int, double x, double y, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(v->list), static_cast<int>(y));
+    const char *pk = row ? static_cast<const char *>(g_object_get_data(G_OBJECT(row), "pk")) : nullptr;
+    if (!pk) return;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    gtk_list_box_select_row(GTK_LIST_BOX(v->list), row);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *pop = gtk_popover_new();
+    for (guint i = 0; i < G_N_ELEMENTS(kContactMenu); ++i) {
+        GtkWidget *b = gtk_button_new_with_label(kContactMenu[i].label);
+        gtk_widget_add_css_class(b, "flat");
+        if (GtkWidget *l = gtk_button_get_child(GTK_BUTTON(b)); l && GTK_IS_LABEL(l)) gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        g_object_set_data(G_OBJECT(b), "item", GUINT_TO_POINTER(i));
+        g_object_set_data_full(G_OBJECT(b), "pk", g_strdup(pk), g_free);
+        g_object_set_data(G_OBJECT(b), "pop", pop);
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer vp) {
+            auto *v = static_cast<View *>(vp);
+            guint i = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(btn), "item"));
+            std::string pk = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "pk"));
+            gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(btn), "pop")));
+            if (i < G_N_ELEMENTS(kContactMenu)) kContactMenu[i].run(v, pk);
+        }), v);
+        gtk_box_append(GTK_BOX(box), b);
+    }
+    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+    gtk_widget_set_halign(pop, GTK_ALIGN_START);
+    gtk_widget_set_parent(pop, v->list);
+    GdkRectangle at{static_cast<int>(x), static_cast<int>(y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(pop), &at);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
+        g_idle_add_once([](gpointer w) {
+            gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+        }, g_object_ref(pp));
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(pop));
+}
+
 void on_previews_toggled(GtkCheckButton *b, gpointer) {
     if (!S().settings) return;
     S().settings->set_link_previews(gtk_check_button_get_active(b));
@@ -1551,6 +1735,24 @@ void build_contacts(View *v) {
     gtk_widget_add_css_class(v->list, "tox-list");
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->list), TRUE);
     g_signal_connect(v->list, "row-activated", G_CALLBACK(on_contact), v);
+    {   // the menu of a contact: right click; Delete on a selected contact removes it (asks first)
+        GtkGesture *rc = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+        g_signal_connect(rc, "pressed", G_CALLBACK(on_contact_menu), v);
+        gtk_widget_add_controller(v->list, GTK_EVENT_CONTROLLER(rc));
+        GtkEventController *kc = gtk_event_controller_key_new();
+        g_signal_connect(kc, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType,
+                                                           gpointer p) -> gboolean {
+            auto *v = static_cast<View *>(p);
+            if (kv != GDK_KEY_Delete && kv != GDK_KEY_KP_Delete) return FALSE;
+            GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(v->list));
+            const char *pk = row ? static_cast<const char *>(g_object_get_data(G_OBJECT(row), "pk")) : nullptr;
+            if (!pk) return FALSE;
+            contact_remove(window_of(v->root), pk);
+            return TRUE;
+        }), v);
+        gtk_widget_add_controller(v->list, kc);
+    }
     GtkWidget *sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), v->list);
@@ -1593,7 +1795,8 @@ void on_retry(GtkButton *, gpointer vp) {
 void rebuild(View *v) {
     while (GtkWidget *c = gtk_widget_get_first_child(v->root)) gtk_box_remove(GTK_BOX(v->root), c);
     v->list = v->self_line = v->reqs = v->title = v->sub = v->call_btn = v->msgs = v->scroller = v->typing = v->entry = nullptr;
-    v->head = v->body = v->status = nullptr;
+    v->head = v->body = v->status = v->strip = v->strip_btns = nullptr;
+    v->strip_col = nullptr;
     gtk_box_set_spacing(GTK_BOX(v->root), 0);           // the conversation has no gaps (the contacts: 4, like the lister)
     v->av_slot = nullptr;
     v->xfer.clear();
@@ -1660,8 +1863,7 @@ void on_receipt(uint32_t id, uint32_t receipt) {
         auto t = v->ticks.find(mid);
         if (t == v->ticks.end()) continue;
         std::string txt = gtk_label_get_text(GTK_LABEL(t->second));
-        size_t at = txt.rfind("✓");
-        if (at != std::string::npos) txt = txt.substr(0, at) + "✓✓";
+        if (txt.find("✓") == std::string::npos) txt += "  ✓";   // delivered: the one tick
         gtk_label_set_text(GTK_LABEL(t->second), txt.c_str());
         v->ticks.erase(t);
     }
@@ -1740,13 +1942,16 @@ void on_mute(GtkButton *, gpointer) {
     g_idle_add_once([](gpointer) { rebuild_bar(); }, nullptr);   // the button shows the new state (built anew)
 }
 
+bool g_bar_shown = true;                           // Settings: the call bar shown during a call
+
 void rebuild_bar() {
     Svc &s = S();
     if (!s.bar) return;
     while (GtkWidget *c = gtk_widget_get_first_child(s.bar)) gtk_box_remove(GTK_BOX(s.bar), c);
     s.clock_label = nullptr;
     tc::CallState st = s.core ? s.core->call_state() : tc::CallState::Idle;
-    gtk_widget_set_visible(s.bar, st != tc::CallState::Idle);
+    gtk_widget_set_visible(s.bar, st != tc::CallState::Idle && g_bar_shown);
+    for (View *v : s.views) update_strip(v);             // the strips of the conversations show the call too
     if (st == tc::CallState::Idle) return;
     if (st == tc::CallState::Active) gtk_widget_remove_css_class(s.bar, "ringing");
     else gtk_widget_add_css_class(s.bar, "ringing");
@@ -1801,6 +2006,7 @@ void on_call_changed() {
         stop_call_timers();
         s.clock = g_timeout_add_seconds(1, [](gpointer) -> gboolean {
             if (S().clock_label) gtk_label_set_text(GTK_LABEL(S().clock_label), elapsed().c_str());
+            for (View *v : S().views) update_strip(v);
             return G_SOURCE_CONTINUE;
         }, nullptr);
         s.pump = g_timeout_add(10, [](gpointer) -> gboolean {        // the microphone → Tox
@@ -1831,6 +2037,11 @@ bool available() { return true; }
 void setup(std::function<void(FilePanel *, const std::string &)> reveal, std::function<void()> raise) {
     S().reveal = std::move(reveal);
     S().raise = std::move(raise);
+}
+
+void set_call_bar_shown(bool on) {
+    g_bar_shown = on;
+    rebuild_bar();
 }
 
 GtkWidget *call_bar() {
@@ -1867,6 +2078,18 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
             refresh_contacts();
         }
     }), v);
+    // the frame of the active panel while it shows Tox: green (a module, not the file manager; Claude: its colour)
+    auto mark = +[](GtkWidget *w, bool on) {
+        for (GtkWidget *a = gtk_widget_get_parent(w); a; a = gtk_widget_get_parent(a))
+            if (gtk_widget_has_css_class(a, "pane")) {
+                if (on) gtk_widget_add_css_class(a, "tox-module");
+                else gtk_widget_remove_css_class(a, "tox-module");
+                return;
+            }
+    };
+    static void (*mark_fn)(GtkWidget *, bool) = mark;
+    g_signal_connect(v->root, "map", G_CALLBACK(+[](GtkWidget *w, gpointer) { mark_fn(w, true); }), nullptr);
+    g_signal_connect(v->root, "unmap", G_CALLBACK(+[](GtkWidget *w, gpointer) { mark_fn(w, false); }), nullptr);
     start(window_of(panel->widget()));
     rebuild(v);
     return v->root;

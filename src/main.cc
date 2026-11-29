@@ -2104,6 +2104,22 @@ GtkWidget *build_services_page() {
     gtk_widget_add_css_class(wn, "gen-note");
     gen_add(wb, wn);
 
+    GenCard tx = shared(gen_card(P[0], "Tox"));
+    gen_add_field(tx, check("Show the call bar during a call (where the docked player is: Settings → Player)",
+                            g_state.buttons.tox_call_bar != "0", [](bool on) {
+        g_state.buttons.tox_call_bar = on ? "" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        toxpane::set_call_bar_shown(on);
+    }));
+    GtkWidget *txn = gtk_label_new(toxpane::available()
+        ? "Without it the call is answered, muted and hung up on the strip of the contact's conversation."
+        : "This OpusFM was built without Tox (USE flag \"tox\").");
+    gtk_label_set_xalign(GTK_LABEL(txn), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(txn), TRUE);
+    gtk_widget_add_css_class(txn, "gen-note");
+    gen_add(tx, txn);
+
     GenCard gh = shared(gen_card(P[1], "GitHub"));
     g_ghui.user = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_ghui.user), "your GitHub user name");
@@ -3507,7 +3523,7 @@ void apply_ui_css() {
                // the Torrents, Apps and Tox tabs too (the titles stay bold, the round initials keep their size)
                ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
                ".tox-head label, .tox-row label:not(.tox-initial), .tox-lrow label:not(.tox-initial), .tox-bubble label, .tox-input, "
-               ".tox-input text { " + f + " }\n"
+               ".tox-input text, .claude-input textview, .claude-input textview text, .claude-placeholder { " + f + " }\n"
                ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
     // the spacing of the rows in the listers (Settings → General → Lists); "" = the theme's (normal)
     {
@@ -6017,6 +6033,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         bcfg::load(early);
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         calc::set_digital(early.calc_font == "digital");
+        toxpane::set_call_bar_shown(early.tox_call_bar != "0");
         start_dir[0] = expand_home(early.start_left);
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";

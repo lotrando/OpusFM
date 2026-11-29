@@ -1,6 +1,7 @@
 #include "claudepane.hh"
 
 #include "filepanel.hh"
+#include "emojibtn.hh"
 #include "fileops.hh"
 #include "mdview.hh"
 
@@ -988,8 +989,7 @@ void new_conversation(View *v) {
     set_busy(v, false);
     while (GtkWidget *c = gtk_widget_get_first_child(v->list)) gtk_box_remove(GTK_BOX(v->list), c);
     gchar *base = g_path_get_basename(v->dir.c_str());
-    v->welcome = note(std::string("Ask Claude about the files in ") + base + " (" + v->dir + ").\n\n"
-                      "Copy (F5) in the other lister adds the selected files to the message.\n"
+    v->welcome = note(std::string("Ask Claude about the files in ") + base + ".\n\n"
                       "Enter sends, Shift+Enter starts a new line. Claude asks here before it changes anything.",
                       "claude-welcome");
     g_free(base);
@@ -1610,10 +1610,10 @@ void ensure_css() {
         ".claude-busy { padding: 4px 14px; opacity: 0.7; }"
         ".claude-chips { padding: 4px 10px 0 10px; }"
         ".claude-chip { padding: 2px 8px; min-height: 0; font-size: 0.9em; }"
-        ".claude-inputbox { padding: 8px 10px 10px 10px; }"
-        /* one frame (like VS Code): three lines of JetBrains Mono, under them the bar of buttons */
+        /* the input like the Tox chat's: one line high (it grows with the text), the font of the lists */
+        ".claude-inputbox { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         ".claude-composer { background: alpha(currentColor, 0.05); border: 1px solid alpha(currentColor, 0.15);"
-        "  border-radius: 8px; }"
+        "  border-radius: 8px; min-height: 42px; }"
         ".claude-composer:focus-within { border-color: #c15f3c; }"
         /* the frame of the active panel while it shows a Claude tab: Claude's colour */
         ".pane.active.claude-pane { border-color: #c15f3c; }"
@@ -1627,10 +1627,8 @@ void ensure_css() {
         ".claude-model-desc { font-size: 0.85em; }"
         ".claude-tick { color: #c15f3c; font-weight: 700; }"
         ".claude-effort { padding: 6px 10px 2px 10px; }"
-        ".claude-input textview, .claude-input textview text { background: transparent;"
-        "  font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font\", monospace; }"
-        ".claude-placeholder { opacity: 0.45; margin: 7px 0 0 9px;"
-        "  font-family: \"JetBrains Mono\", \"JetBrainsMono Nerd Font\", monospace; }"
+        ".claude-input textview, .claude-input textview text { background: transparent; }"
+        ".claude-placeholder { opacity: 0.45; margin-left: 9px; }"
         /* the buttons as high as the field; Send in Claude's own colour */
         ".claude-send { min-width: 52px; padding: 0; border-radius: 8px; }"
         ".claude-mic { min-width: 36px; min-height: 34px; border-radius: 6px; opacity: 0.75; }"
@@ -1713,6 +1711,21 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         }
     }), v);
 
+    // a strip like the column titles of the lister (no columns): where Claude works and how files come in
+    {
+        GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
+        GtkWidget *strip = gtk_column_view_new(empty);
+        gtk_widget_set_focusable(strip, FALSE);
+        gtk_widget_set_vexpand(strip, FALSE);
+        GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+        std::string text = v->dir + "   ·   Copy (F5) in the other lister adds the selected files to the message";
+        GtkColumnViewColumn *col = gtk_column_view_column_new(text.c_str(), f);
+        gtk_column_view_column_set_expand(col, TRUE);
+        gtk_column_view_append_column(GTK_COLUMN_VIEW(strip), col);
+        g_object_unref(col);
+        gtk_box_append(GTK_BOX(v->root), strip);
+    }
+
     v->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_add_css_class(v->list, "claude-list");
     v->scroll = gtk_scrolled_window_new();
@@ -1756,7 +1769,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_add_css_class(isw, "claude-input");
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(isw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(isw), TRUE);
-    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(isw), 66);   // three lines
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(isw), 30);   // one line (like the Tox chat)
+    gtk_widget_set_valign(isw, GTK_ALIGN_CENTER);                                // in the middle of the field
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(isw), 220);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(isw), v->input);
     gtk_widget_set_hexpand(isw, TRUE);
@@ -1767,7 +1781,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_add_css_class(hint, "claude-placeholder");
     gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
     gtk_widget_set_halign(hint, GTK_ALIGN_START);
-    gtk_widget_set_valign(hint, GTK_ALIGN_START);
+    gtk_widget_set_valign(hint, GTK_ALIGN_CENTER);
     gtk_widget_set_can_target(hint, FALSE);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), hint);
     gtk_widget_set_hexpand(overlay, TRUE);
@@ -1833,12 +1847,22 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         }), v);
         mic_state(v);
         gtk_widget_set_halign(v->mic, GTK_ALIGN_END);
-        gtk_widget_set_valign(v->mic, GTK_ALIGN_FILL);        // over the whole height of the field
-        gtk_widget_set_margin_end(v->mic, 6);
-        gtk_widget_set_margin_top(v->mic, 6);
-        gtk_widget_set_margin_bottom(v->mic, 6);
+        gtk_widget_set_valign(v->mic, GTK_ALIGN_CENTER);      // as in the Tox chat
+        gtk_widget_set_margin_end(v->mic, 5);
         gtk_overlay_add_overlay(GTK_OVERLAY(overlay), v->mic);
         gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v->input), 46);   // the text does not run under it
+    }
+    {   // emoji (as in the Tox chat), left of the microphone, as high as the field
+        GtkWidget *emo = emojibtn::button([v](const char *text) {
+            GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
+            gtk_text_buffer_insert_at_cursor(b, text, -1);
+        }, [v] { gtk_widget_grab_focus(v->input); });
+        gtk_widget_add_css_class(emo, "claude-mic");           // the look of the microphone
+        gtk_widget_set_halign(emo, GTK_ALIGN_END);
+        gtk_widget_set_valign(emo, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_end(emo, v->mic ? 5 + 36 + 2 : 5);
+        gtk_overlay_add_overlay(GTK_OVERLAY(overlay), emo);
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(v->input), v->mic ? 86 : 46);   // the text does not run under them
     }
     gtk_widget_set_valign(v->send, GTK_ALIGN_FILL);
     gtk_box_append(GTK_BOX(irow), v->send);

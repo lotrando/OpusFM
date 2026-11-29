@@ -1067,6 +1067,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.force_dark = get(kf, "ui", "force_dark");
     out.show_keys = get(kf, "ui", "show_keys");
     out.calc_font = get(kf, "ui", "calc_font");
+    out.tox_call_bar = get(kf, "tox", "call_bar");
     out.player_dock_pos = get(kf, "ui", "player_dock");
     for (int i = 0; i < 6; ++i) out.player_keys[i] = get(kf, "player_keys", kPlayerKeyNames[i]);
     out.player_title = get(kf, "ui", "player_title");
@@ -1187,6 +1188,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.force_dark.empty()) g_key_file_set_string(kf, "ui", "force_dark", in.force_dark.c_str());
     if (!in.show_keys.empty()) g_key_file_set_string(kf, "ui", "show_keys", in.show_keys.c_str());
     if (!in.calc_font.empty()) g_key_file_set_string(kf, "ui", "calc_font", in.calc_font.c_str());
+    if (!in.tox_call_bar.empty()) g_key_file_set_string(kf, "tox", "call_bar", in.tox_call_bar.c_str());
     if (!in.player_dock_pos.empty()) g_key_file_set_string(kf, "ui", "player_dock", in.player_dock_pos.c_str());
     for (int i = 0; i < 6; ++i)
         if (!in.player_keys[i].empty())

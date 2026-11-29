@@ -23,6 +23,9 @@ bool available();          // OpusFM was built with Tox
 void setup(std::function<void(FilePanel *chat, const std::string &path)> reveal, std::function<void()> raise);
 
 GtkWidget *call_bar();     // the strip of a call, for the main window (hidden while there is no call)
+// Settings → Services → Tox: the call bar (by the player) shown during a call or not (the conversation's strip
+// shows the call anyway).
+void set_call_bar_shown(bool on);
 
 // The content of a chat tab: the contacts (pk = "") or the conversation with the contact `pk`.
 GtkWidget *create(FilePanel *panel, const std::string &pk);

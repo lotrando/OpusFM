@@ -453,7 +453,7 @@ Shift+Enter starts a new line, Esc (or the pause button) stops it. The head of t
 of the lister, like the Tox and Torrents tabs) holds the clock that lists the earlier conversations, the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
 **effort**, how much Claude thinks: default / low / medium / high / extra high / max) and the permissions (ask before changes /
 edit files freely / only plan). Under the conversation is only the field to write in (three lines, growing with
-the text) with the microphone inside it and Send beside it. The head of
+the text) with the microphone and the emoji inside it and Send beside it. The head of
 the tab shows the limits of the subscription (`5 h 68 % · week 35 %`, the times of the resets in its tooltip;
 yellow from 85 %), updated with every answer. The clock lists the earlier conversations in the folder
 (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the terminal and of VS Code
@@ -481,14 +481,19 @@ With Tox built in (meson `-Dtox=enabled`), **`tox`** opens a tab with your **con
 **conversation**. The contacts look like a lister (and line up with the one opposite): a head as high as the path
 line (your square avatar, name and state, the buttons), a sort bar **Name · Status · Last message**, one line per
 contact ("**Name** – status message", a small avatar with a dot of its state) and the status line with the number
-of contacts online and the last message.
-- **Messages:** Enter sends; ✓ sent, ✓✓ delivered; typing is shown. The microphone in the field dictates the
+of contacts online and the last message. A **right click on a contact**: Open chat, **Rename…** (your own name for
+it, only you see it), **Copy public key**, **Contact info…** (name, state, status message, messages, the public
+key), **Clear history…**, **Remove contact…** (also Delete; with or without the history).
+- **Messages:** Enter sends; ✓ = delivered (Tox confirms the delivery, not the reading); typing is shown. The microphone in the field dictates the
   message (whisper.cpp, as in the Claude tab; only when it is installed); the smiley next to it opens the **emoji**
   (recent ones, search, all groups).
 - **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
 - **Pictures** show as previews; **links** can be clicked, optional link previews (off by default: the page
   would see your IP address).
-- **Calls** (voice, over PipeWire), with a call bar that stays while you work.
+- **Calls** (voice, over PipeWire), with a call bar that stays while you work. The strip under the head of the
+  conversation (like the lister's column titles) shows the call with that contact: green with its time while
+  you talk, amber while it rings, with the call's buttons on its right end (Answer / Decline, Mute / Hang up);
+  else a hint how to send files. The call bar by the player can be turned off: Settings → Services → Tox.
 - Avatars, presence, *Add contact*, *Copy my Tox ID* and a **QR code** of your Tox ID for a phone.
 
 The profile is shared with toxchat-gtk (`~/.local/share/toxchat-gtk`); the two must

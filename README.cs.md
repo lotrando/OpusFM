@@ -468,7 +468,7 @@ tab** (vždy v této záložce) nebo **Do not allow** (nepovolit). **Copy (F5)**
 k příští zprávě. Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví. Hlavička záložky (vysoká jako řádek cesty v listeru, jako u Toxu a torrentů) má hodiny s dřívějšími konverzacemi, model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
 přemýšlí: výchozí / low / medium / high / extra high / max) a povolení (ptát se před změnami / upravovat soubory
 volně / jen plánovat). Pod konverzací je jen pole na psaní (tři řádky, s textem roste) s mikrofonem uvnitř
-a tlačítkem Odeslat vedle. Hlavička záložky ukazuje i limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
+a emoji a tlačítkem Odeslat vedle. Hlavička záložky ukazuje i limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
 žlutě), aktualizují se s každou odpovědí. Tlačítko s hodinami ukáže dřívější konverzace v této složce (s názvy,
 jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code): vybraná se otevře i se zprávami
 a další zpráva v ní pokračuje; koš ji smaže (do koše systému, po druhém kliknutí).
@@ -495,9 +495,11 @@ Když je OpusFM sestavený s Tox (USE flag `tox`, závislosti `net-libs/tox[av]`
 v té záložce **konverzaci**. Kontakty vypadají jako lister (a lícují s tím naproti): hlavička vysoká jako řádek
 cesty (tvůj hranatý avatar, jméno a stav, tlačítka), lišta s řazením **Name · Status · Last message**, jeden řádek
 na kontakt („**Jméno** – stavová zpráva“, malý avatar s tečkou stavu) a stavový řádek s počtem kontaktů online
-a poslední zprávou.
+a poslední zprávou. **Pravé tlačítko na kontaktu**: Open chat, **Rename…** (tvoje vlastní jméno pro kontakt, vidíš
+ho jen ty), **Copy public key**, **Contact info…** (jméno, stav, stavová zpráva, počet zpráv, veřejný klíč),
+**Clear history…**, **Remove contact…** (i klávesa Delete; s historií, nebo bez ní).
 
-- **Zprávy:** pole dole, Enter odešle. ✓ = odesláno, ✓✓ = doručeno. Je vidět, když druhá strana píše.
+- **Zprávy:** pole dole, Enter odešle. ✓ = doručeno (Tox potvrzuje doručení, ne přečtení). Je vidět, když druhá strana píše.
   Mikrofon v poli zprávu nadiktuje (whisper.cpp, stejně jako v záložce Claude; jen když je nainstalovaný); smajlík
   vedle něj otevře **emoji** (naposledy použité, hledání, všechny skupiny).
 - **Posílání souborů:** vyber soubory ve druhém listeru a dej **Copy (F5)** do záložky s chatem.
@@ -509,6 +511,9 @@ a poslední zprávou.
   vypnutá: stránka při stažení náhledu vidí tvoji IP adresu. Adresy do lokální sítě se nestahují nikdy.
 - **Hovor:** tlačítko 📞 *Call* v hlavičce chatu. Probíhající hovor je proužek nad lištou tlačítek
   (Zvednout / Odmítnout, Ztlumit, Zavěsit) a funguje, i když chat zavřeš nebo přepneš záložku.
+  Pruh pod hlavičkou konverzace (jako záhlaví sloupců listeru) ukazuje hovor s tím kontaktem: zeleně s časem
+  při hovoru, oranžově, když zvoní, a vpravo na něm tlačítka hovoru (Answer / Decline, Mute / Hang up); jinak
+  nápovědu k posílání souborů. Pruh hovoru u přehrávače se dá vypnout: Settings → Services → Tox.
 - **Kontakty** mají avatary (obrázek kontaktu, jinak barevná iniciála) s tečkou stavu. *Add contact* (Tox ID), *Copy my Tox ID*,
   **QR kód** mého Tox ID (naskenuje ho mobil), žádosti o přátelství se přijímají nahoře v seznamu.
 - **← Contacts** vrátí seznam kontaktů, **📁 Folder** udělá ze záložky zase obyčejnou složku.
