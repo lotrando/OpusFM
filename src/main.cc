@@ -1724,8 +1724,10 @@ bool set_magnet_handler(bool on, std::string *err) {
                                                                         G_KEY_FILE_KEEP_TRANSLATIONS), nullptr);
     if (on) {
         g_key_file_set_string(kf, "Default Applications", "x-scheme-handler/magnet", (std::string(kMagnetDesktop) + ";").c_str());
+        g_key_file_set_string(kf, "Default Applications", "application/x-bittorrent", (std::string(kMagnetDesktop) + ";").c_str());
     } else if (magnet_is_ours()) {
         g_key_file_remove_key(kf, "Default Applications", "x-scheme-handler/magnet", nullptr);
+        g_key_file_remove_key(kf, "Default Applications", "application/x-bittorrent", nullptr);
     }
     GError *e = nullptr;
     bool ok = g_key_file_save_to_file(kf, file.c_str(), &e);
@@ -2032,7 +2034,7 @@ GtkWidget *build_services_page() {
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }));
-    gen_add_field(t, check("Open magnet links with OpusFM (a magnet clicked in Firefox, Tox … goes to Transmission)",
+    gen_add_field(t, check("Open magnet links and .torrent files with OpusFM (clicked in Firefox, Tox … they go to Transmission)",
                      magnet_is_ours(), [](bool on) {
         std::string err;
         if (!set_magnet_handler(on, &err) && g_tui.status)
@@ -6462,12 +6464,29 @@ int add_magnet_cli(const char *link) {
     torrentpane::set_server(c.torrent_url, c.torrent_user, pass);
     std::string msg;
     bool ok = torrentpane::add_link_sync(link, &msg);
-    if (gchar *ns = g_find_program_in_path("notify-send")) {
-        const char *argv2[] = {ns, "-a", "OpusFM", "-i", "opusfm", ok ? "Torrent" : "Torrent not added", msg.c_str(), nullptr};
-        g_spawn_sync(nullptr, const_cast<char **>(argv2), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr,
-                     nullptr, nullptr);
-        g_free(ns);
+    // the desktop's notification (swaync, mako, GNOME …): straight over D-Bus, notify-send only if that fails
+    const char *title = ok ? "Torrent added" : "Torrent not added";
+    bool shown = false;
+    if (GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
+        GVariantBuilder actions, hints;
+        g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
+        g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
+        g_variant_builder_add(&hints, "{sv}", "desktop-entry", g_variant_new_string("org.example.OpusFM"));
+        if (!ok) g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(2));
+        GVariant *r = g_dbus_connection_call_sync(
+            bus, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+            "Notify", g_variant_new("(susssasa{sv}i)", "OpusFM", 0u, "opusfm", title, msg.c_str(), &actions, &hints, 6000),
+            G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr);
+        if (r) { shown = true; g_variant_unref(r); }
+        g_object_unref(bus);
     }
+    if (!shown)
+        if (gchar *ns = g_find_program_in_path("notify-send")) {
+            const char *argv2[] = {ns, "-a", "OpusFM", "-i", "opusfm", title, msg.c_str(), nullptr};
+            g_spawn_sync(nullptr, const_cast<char **>(argv2), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, nullptr,
+                         nullptr, nullptr);
+            g_free(ns);
+        }
     std::fprintf(ok ? stdout : stderr, "%s\n", msg.c_str());
     return ok ? 0 : 1;
 }
@@ -6528,9 +6547,11 @@ int main(int argc, char **argv) {
     }
     // opusfm "magnet:…" (the system, for a clicked magnet link; Settings → Services → Torrents): straight to
     // Transmission, no window; the answer as a desktop notification (notify-send) or on the terminal.
+    // Also a .torrent file (a path or file://): what Firefox hands over for a downloaded one.
     if (argc > 1 && (g_str_has_prefix(argv[1], "magnet:") ||
-                     ((g_str_has_prefix(argv[1], "http://") || g_str_has_prefix(argv[1], "https://")) &&
-                      g_str_has_suffix(argv[1], ".torrent"))))
+                     ((g_str_has_prefix(argv[1], "http://") || g_str_has_prefix(argv[1], "https://") ||
+                       g_str_has_prefix(argv[1], "file://") || argv[1][0] == '/') &&
+                      (g_str_has_suffix(argv[1], ".torrent") || g_str_has_suffix(argv[1], ".TORRENT")))))
         return add_magnet_cli(argv[1]);
     char *cwd = g_get_current_dir();
     g_state.start[0] = argc > 1 ? argv[1] : cwd;

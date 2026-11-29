@@ -333,9 +333,11 @@ z klávesnice (`,` i `.` je desetinná čárka; funguje i `2π`, `3(4+1)`, `200*
 ### Magnet linky
 
 Tlačítko **+** v záložce Torrents přidá magnet link (ten ze schránky je už v poli). Magnet, na který klikneš na
-webové stránce v OpusFM, jde rovnou do Transmission. Volba *Open magnet links with OpusFM* (Settings → Services →
-Torrents) udělá z OpusFM program systému pro magnet linky: magnet kliknutý ve Firefoxu, v Toxu … se přidá do
-Transmission bez okna (co se stalo, řekne upozornění na ploše; `notify-send`).
+webové stránce v OpusFM, jde rovnou do Transmission. Volba *Open magnet links and .torrent files with OpusFM*
+(Settings → Services → Torrents) udělá z OpusFM program systému pro magnet linky i soubory .torrent: kliknutý ve
+Firefoxu, v Toxu … se přidá do Transmission bez okna a upozornění na ploše řekne, co se stalo („Torrent added:
+název“). Ve Firefoxu: Nastavení → Aplikace → *BitTorrent seed file* → *Použít výchozí aplikaci systému* (nebo
+OpusFM), jinak Firefox soubor .torrent jen stáhne.
 
 ## Undo (zpět)
 

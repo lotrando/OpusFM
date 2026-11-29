@@ -332,9 +332,11 @@ works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1
 ### Magnet links
 
 The **+** of the Torrents tab adds a magnet link (one in the clipboard is already in the field). A magnet clicked
-in a web page of OpusFM goes straight to Transmission. *Open magnet links with OpusFM* (Settings → Services →
-Torrents) makes OpusFM the program of the system for magnet links: one clicked in Firefox, Tox … is added to
-Transmission without a window (a desktop notification says what happened; `notify-send`).
+in a web page of OpusFM goes straight to Transmission. *Open magnet links and .torrent files with OpusFM*
+(Settings → Services → Torrents) makes OpusFM the program of the system for magnet links and .torrent files: one
+clicked in Firefox, Tox … is added to Transmission without a window, and a desktop notification says what happened
+("Torrent added: name"). In Firefox: Settings → Applications → *BitTorrent seed file* → *Use system default* (or
+OpusFM), else Firefox only downloads the .torrent file.
 
 ## Undo
 

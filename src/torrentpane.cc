@@ -1171,7 +1171,28 @@ SoupMessage *link_message(const std::string &body) {
     return msg;
 }
 
+// A magnet / the address of a .torrent: Transmission fetches it ("filename"). A .torrent file on this computer
+// (a path or file://, e.g. downloaded by Firefox and handed over): its contents go along ("metainfo"), so a
+// Transmission on another computer gets it too.
 std::string link_body(const std::string &link) {
+    std::string path;
+    if (g_str_has_prefix(link.c_str(), "file://")) {
+        if (gchar *p = g_filename_from_uri(link.c_str(), nullptr, nullptr)) { path = p; g_free(p); }
+    } else if (!link.empty() && link[0] == '/') {
+        path = link;
+    }
+    gchar *data = nullptr;
+    gsize len = 0;
+    if (!path.empty() && g_file_get_contents(path.c_str(), &data, &len, nullptr)) {
+        gchar *b64 = g_base64_encode(reinterpret_cast<const guchar *>(data), len);
+        g_free(data);
+        std::string meta = b64;
+        g_free(b64);
+        return request("torrent-add", [&](JsonBuilder *b) {
+            json_builder_set_member_name(b, "metainfo");
+            json_builder_add_string_value(b, meta.c_str());
+        });
+    }
     return request("torrent-add", [&](JsonBuilder *b) {
         json_builder_set_member_name(b, "filename");
         json_builder_add_string_value(b, link.c_str());
