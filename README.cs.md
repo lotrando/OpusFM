@@ -500,6 +500,9 @@ se přepíná klikem do spodní lišty nebo funkcemi *Next / Previous bank*. Ved
 Tlačítka složek mohou místo svých popisků ukazovat **skutečné názvy složek** tak, jak jsou na disku (`Documents`,
 `Downloads`, název domovské složky): přepíná se **prostředním tlačítkem myši** (stisk kolečka) kdekoli na sloupci;
 také zaškrtávátkem tamtéž, nebo funkcí `path_names` na tlačítku.
+Při **prvním spuštění** (ještě bez `buttons.conf`) si tlačítka cest vezmou skutečné složky uživatele
+z `~/.config/user-dirs.dirs`: na českém systému *Dokumenty*, *Stažené*… s popisky DOKUMENTY, STAŽENÉ…;
+od té chvíle platí tvoje konfigurace a nic se znovu nenačítá.
 
 ### Jak tlačítko funguje
 

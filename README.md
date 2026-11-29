@@ -463,6 +463,9 @@ Below the listers is a grid of buttons (rows × columns), with several **banks**
 The folder buttons can show the **folders' own names** as they are on the disk (`Documents`, `Downloads`, the
 home folder's name) in place of their labels: the **middle mouse button** (a press of the wheel) anywhere on the
 column switches between the two; also Settings → General → Window, or the function `path_names` on a button.
+On the **first start** (no `buttons.conf` yet) the path buttons take the user's own folders from
+`~/.config/user-dirs.dirs`: on a Czech system *Dokumenty*, *Stažené* … with the labels DOKUMENTY, STAŽENÉ …;
+from then on the configuration is yours and nothing is read again.
 Every path button has a **lister icon** on each side: the left one opens the folder in the left lister, the right
 one in the right lister; the name itself does the same with the left / right mouse button.
 

@@ -857,13 +857,55 @@ left=goto ~/Downloads
 right=goto_other ~/Downloads
 )CFG";
 
+namespace {
+void replace_all(std::string &s, const std::string &from, const std::string &to) {
+    for (size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
+}
+
+// The default with the user's own folders (~/.config/user-dirs.dirs: "Dokumenty", "Stažené" … on a Czech system)
+// in place of ~/Documents, ~/Downloads …; the label is the folder's name in capitals (DOKUMENTY). A folder the
+// system does not know (or set to the home folder itself) keeps the default.
+std::string default_with_user_dirs() {
+    std::string text = kDefaultText;
+    struct Dir { GUserDirectory which; const char *rel, *label; };
+    const Dir dirs[] = {
+        {G_USER_DIRECTORY_DESKTOP, "~/Desktop", "DESKTOP"},
+        {G_USER_DIRECTORY_DOWNLOAD, "~/Downloads", "DOWNLOADS"},
+        {G_USER_DIRECTORY_DOCUMENTS, "~/Documents", "DOCUMENTS"},
+        {G_USER_DIRECTORY_MUSIC, "~/Music", "MUSIC"},
+        {G_USER_DIRECTORY_PICTURES, "~/Pictures", "PICTURES"},
+        {G_USER_DIRECTORY_VIDEOS, "~/Videos", "VIDEOS"},
+        {G_USER_DIRECTORY_PUBLIC_SHARE, "~/Public", "PUBLIC"},
+    };
+    std::string home = g_get_home_dir();
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    for (const Dir &d : dirs) {
+        const char *p = g_get_user_special_dir(d.which);
+        if (!p || !*p) continue;
+        std::string full = p;
+        while (full.size() > 1 && full.back() == '/') full.pop_back();
+        if (full == home) continue;                     // "disabled" in user-dirs.dirs
+        std::string rel = full.rfind(home + "/", 0) == 0 ? "~" + full.substr(home.size()) : full;
+        if (rel == d.rel) continue;                     // the English name: nothing to change
+        gchar *base = g_path_get_basename(full.c_str());
+        gchar *up = g_utf8_strup(base, -1);
+        replace_all(text, std::string(" ") + d.rel + "\n", " " + rel + "\n");      // goto / goto_other <dir>
+        replace_all(text, std::string("label=") + d.label + "\n", std::string("label=") + up + "\n");
+        g_free(up);
+        g_free(base);
+    }
+    return text;
+}
+}  // namespace
+
 void ensure_default() {
     std::string file = path();
-    if (g_file_test(file.c_str(), G_FILE_TEST_EXISTS)) return;
+    if (g_file_test(file.c_str(), G_FILE_TEST_EXISTS)) return;   // the user's own configuration: it wins
     gchar *dir = g_path_get_dirname(file.c_str());
     g_mkdir_with_parents(dir, 0700);
     g_free(dir);
-    g_file_set_contents(file.c_str(), kDefaultText, -1, nullptr);
+    std::string text = default_with_user_dirs();
+    g_file_set_contents(file.c_str(), text.c_str(), -1, nullptr);
 }
 
 namespace {
