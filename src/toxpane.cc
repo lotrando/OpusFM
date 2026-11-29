@@ -182,7 +182,10 @@ void ensure_css() {
         ".tox-input { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         ".tox-input entry { min-height: 44px; }"
         ".tox-send { min-width: 52px; padding: 0; border-radius: 6px; }"
-        ".tox-input .voice-mic.tox-mic { min-width: 44px; border-radius: 6px; }"
+        ".tox-input entry.with-mic { padding-right: 46px; }"
+        ".tox-input .voice-mic.tox-mic { min-width: 36px; min-height: 34px; border-radius: 6px; opacity: 0.75; }"
+        ".tox-input .voice-mic.tox-mic:hover { opacity: 1; background: alpha(currentColor, 0.1); }"
+        ".tox-input .voice-mic.tox-mic.recording { opacity: 1; }"
         ".tox-dot-on { color: #57e389; } .tox-dot-away { color: #f6d32d; } .tox-dot-off { color: alpha(currentColor, 0.35); }"
         ".tox-badge { background: #e01b24; color: white; border-radius: 9px; padding: 0 6px; font-weight: 700; }"
         ".tox-call { padding: 4px 10px; background: alpha(#26a269, 0.30); }"
@@ -1032,12 +1035,21 @@ void build_chat(View *v) {
     gtk_widget_set_hexpand(v->entry, TRUE);
     g_signal_connect(v->entry, "activate", G_CALLBACK(on_send), v);
     g_signal_connect(v->entry, "changed", G_CALLBACK(on_entry_changed), v);
-    gtk_box_append(GTK_BOX(in), v->entry);
-    if (GtkWidget *mic = voice::mic_button(GTK_EDITABLE(v->entry))) {   // dictation (whisper.cpp), when it is there
+    // dictation (whisper.cpp), when it is there: the microphone inside the field at its right end (like the error
+    // report's), flat and with the field's corners; the blue Send stays beside the field
+    GtkWidget *field = gtk_overlay_new();
+    gtk_widget_set_hexpand(field, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(field), v->entry);
+    if (GtkWidget *mic = voice::mic_button(GTK_EDITABLE(v->entry))) {
+        gtk_widget_add_css_class(mic, "flat");
         gtk_widget_add_css_class(mic, "tox-mic");
-        gtk_widget_set_valign(mic, GTK_ALIGN_FILL);
-        gtk_box_append(GTK_BOX(in), mic);
+        gtk_widget_set_halign(mic, GTK_ALIGN_END);
+        gtk_widget_set_valign(mic, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_end(mic, 5);
+        gtk_overlay_add_overlay(GTK_OVERLAY(field), mic);
+        gtk_widget_add_css_class(v->entry, "with-mic");   // the text does not run under it
     }
+    gtk_box_append(GTK_BOX(in), field);
     GtkWidget *send = icon_button("send", "Send (Enter)");
     gtk_widget_add_css_class(send, "suggested-action");
     gtk_widget_add_css_class(send, "tox-send");

@@ -270,7 +270,7 @@ the picture to the trash (asks).
   | Ctrl+← / Ctrl+→ | previous / next track |
   | Ctrl+Space | pause / play |
   | Ctrl+U | docks the player into the bottom bar / back into its own window (U = undock) |
-  | Ctrl+P | opens the track list, the playlist (arrows and Enter pick a track, Esc closes it) |
+  | Ctrl+P | opens / hides the track list, the playlist (arrows and Enter pick a track, Esc closes it too) |
 - In videos: **Audio track** and **Subtitles** lists. Decoding on the GPU where possible (`hwdec=auto-safe`).
 
 ### Markdown viewer
@@ -378,7 +378,7 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   (path line, header, rows, status line).
   **Progress** (Settings → Services → Torrents): a bar under the name (two lines), a small ring before the name
   whose line goes round with the progress, or nothing; the last two give one line per torrent, as high as a lister row
-  (Row spacing). The ring, the bar and the texts of the row are **green** when complete, **yellow** while downloading and
+  (Row spacing). The ring, the bar and the texts of the row are **green** when complete, **orange** while downloading and
   **red** on an error.
 - **Right click** on a torrent: a menu with Resume, Pause, **Verify local data** (Transmission reads the files
   again and compares them with the torrent; damaged or missing parts download again, the row shows
@@ -482,7 +482,8 @@ home folder's name) in place of their labels: the **middle mouse button** (a pre
 column switches between the two; also Settings → General → Window, or the function `path_names` on a button.
 On the **first start** (no `buttons.conf` yet) the path buttons take the user's own folders from
 `~/.config/user-dirs.dirs`: on a Czech system *Dokumenty*, *Stažené* … with the labels DOKUMENTY, STAŽENÉ …;
-from then on the configuration is yours and nothing is read again.
+from then on the configuration is yours and nothing is read again. A button whose folder does not exist (set
+for another computer, a renamed folder) says so and where to change it, instead of showing an empty list.
 Every path button has a **lister icon** on each side: the left one opens the folder in the left lister, the right
 one in the right lister; the name itself does the same with the left / right mouse button.
 

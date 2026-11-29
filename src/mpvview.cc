@@ -552,6 +552,10 @@ void dock(Player *p) {
 // The track list (Ctrl+P while music plays, P = playlist): the popover of the list button, in the dock or in the window.
 void show_list(Player *p) {
     if (!p->list_btn) return;
+    if (p->list_pop && gtk_widget_get_visible(p->list_pop)) {   // the same key again: the list goes (a toggle)
+        gtk_popover_popdown(GTK_POPOVER(p->list_pop));
+        return;
+    }
     if (!p->docked) {
         gtk_window_present(GTK_WINDOW(p->win));
         show_controls(p);                    // the bar with the button may be hidden
@@ -1169,6 +1173,15 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         p->list_pop = gtk_popover_new();
         gtk_popover_set_child(GTK_POPOVER(p->list_pop), sw);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(p->list_btn), p->list_pop);
+        {   // the player's keys inside the open list too: Ctrl+P again hides it, Ctrl+arrows change the track …
+            GtkEventController *lk = gtk_event_controller_key_new();
+            gtk_event_controller_set_propagation_phase(lk, GTK_PHASE_CAPTURE);
+            g_signal_connect(lk, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType st,
+                                                               gpointer) -> gboolean {
+                return g_key_hook && g_key_hook(kv, st);
+            }), nullptr);
+            gtk_widget_add_controller(p->list_pop, lk);
+        }
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         gtk_box_append(GTK_BOX(box), p->top_rev);
         if (has_cover) {   // the cover is drawn by GTK itself, so it does not depend on mpv

@@ -103,11 +103,11 @@ SoupSession *session() {
     return s;
 }
 
-// The colours of the state (the ring, the bar, the texts of the row): complete green, downloading yellow,
+// The colours of the state (the ring, the bar, the texts of the row): complete green, downloading orange (not the yellow of the selection),
 // an error red (the GNOME palette, readable on a dark and a light theme)
 enum { kDone = 1, kLoading = 2, kFailed = 3 };
 const char *tone_colour(int tone) {
-    return tone == kDone ? "#33d17a" : tone == kLoading ? "#f6d32d" : tone == kFailed ? "#f66151" : nullptr;
+    return tone == kDone ? "#33d17a" : tone == kLoading ? "#ffa348" : tone == kFailed ? "#f66151" : nullptr;
 }
 
 struct Row {
@@ -1017,11 +1017,11 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
             ".torrent-paused .torrent-name { opacity: 0.6; }"
             /* the bar in the colour of the state (tone_colour) */
             "progressbar.torrent-done > trough > progress { background-color: #33d17a; }"
-            "progressbar.torrent-loading > trough > progress { background-color: #f6d32d; }"
+            "progressbar.torrent-loading > trough > progress { background-color: #ffa348; }"
             "progressbar.torrent-failed > trough > progress { background-color: #f66151; }"
             /* the texts of the row too (not while selected: then the colour of the selection's text) */
             "row:not(:selected) > .torrent-row.torrent-done label { color: #33d17a; }"
-            "row:not(:selected) > .torrent-row.torrent-loading label { color: #f6d32d; }"
+            "row:not(:selected) > .torrent-row.torrent-loading label { color: #ffa348; }"
             "row:not(:selected) > .torrent-row.torrent-failed label { color: #f66151; }"
             ".torrent-state { padding: 10px; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),

@@ -272,7 +272,7 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
   | Ctrl+← / Ctrl+→ | předchozí / další skladba |
   | Ctrl+mezerník | pauza / přehrávání |
   | Ctrl+U | sklopí přehrávač do spodní lišty / vrátí ho do vlastního okna (U = undock) |
-  | Ctrl+P | otevře seznam skladeb, playlist (šipky a Enter vyberou skladbu, Esc ho zavře) |
+  | Ctrl+P | otevře / schová seznam skladeb, playlist (šipky a Enter vyberou skladbu, zavře ho i Esc) |
   Nová audio skladba nahradí tu, která hraje, a otevře se ve stejné podobě (okno nebo dock).
 
 ### Markdown viewer
@@ -385,7 +385,7 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   (dva řádky), malý prstenec před názvem, jehož čára se podle průběhu
   vyplňuje dokola, nebo nic; poslední dvě dávají jeden řádek
   na torrent, vysoký stejně jako řádek listeru (Row spacing). Prstenec, pruh i texty řádku jsou **zelené**, když je
-  torrent stažený, **žluté** při stahování a **červené** při chybě.
+  torrent stažený, **oranžové** při stahování a **červené** při chybě.
 - **Pravé tlačítko** na torrentu: menu Resume, Pause, **Verify local data** (Transmission znovu přečte soubory
   a porovná je s torrentem; poškozené nebo chybějící části se stáhnou znovu, řádek ukazuje „Checking … %“),
   **Priority: High / Normal / Low** (vyšší dostanou víc z rychlosti linky), Open folder a Remove.
@@ -516,7 +516,8 @@ Tlačítka složek mohou místo svých popisků ukazovat **skutečné názvy slo
 také zaškrtávátkem tamtéž, nebo funkcí `path_names` na tlačítku.
 Při **prvním spuštění** (ještě bez `buttons.conf`) si tlačítka cest vezmou skutečné složky uživatele
 z `~/.config/user-dirs.dirs`: na českém systému *Dokumenty*, *Stažené*… s popisky DOKUMENTY, STAŽENÉ…;
-od té chvíle platí tvoje konfigurace a nic se znovu nenačítá.
+od té chvíle platí tvoje konfigurace a nic se znovu nenačítá. Tlačítko, jehož složka neexistuje (nastavené pro
+jiný počítač, přejmenovaná složka), to řekne i kde cestu změnit, místo aby ukázalo prázdný seznam.
 
 ### Jak tlačítko funguje
 

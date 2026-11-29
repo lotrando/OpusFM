@@ -633,20 +633,26 @@ bool save_state(std::string *error = nullptr) {
     return ostate::save(d, error);
 }
 
-// GtkPaned only knows its width after the first allocation (and the window may
-// still get maximized), so the saved ratio is re-applied for a short moment.
-struct RatioFix { double ratio; gint64 start = 0; int last_w = 0; };
+// The two listers keep their ratio whenever the window changes its width (maximized at the start, a second window
+// tiled beside it and closed again …): GtkPaned alone keeps the divider in pixels, so after a narrow moment it
+// stayed somewhere in the middle. A drag of the divider sets a new ratio.
+struct PanedRatio { double ratio = 0.5; int last_w = 0; bool setting = false; };
+PanedRatio g_pratio;
 
-gboolean ratio_tick(GtkWidget *paned, GdkFrameClock *clock, gpointer p) {
-    auto *r = static_cast<RatioFix *>(p);
-    gint64 now = gdk_frame_clock_get_frame_time(clock);
-    if (!r->start) r->start = now;
-    int w = gtk_widget_get_width(paned);
-    if (w > 0 && w != r->last_w) {
-        r->last_w = w;
-        gtk_paned_set_position(GTK_PANED(paned), static_cast<int>(r->ratio * w));
-    }
-    return now - r->start < 800000 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+void paned_width_changed(GtkDrawingArea *, int w, int, gpointer) {
+    if (w <= 0 || !g_state.paned || w == g_pratio.last_w) return;
+    g_pratio.last_w = w;
+    g_pratio.setting = true;
+    gtk_paned_set_position(GTK_PANED(g_state.paned), static_cast<int>(g_pratio.ratio * w));
+    g_pratio.setting = false;
+}
+
+void paned_moved(GObject *o, GParamSpec *, gpointer) {
+    if (g_pratio.setting) return;
+    int w = gtk_widget_get_width(GTK_WIDGET(o));
+    // only a move at the same width is the user's (a resize moves it too, before the new width is known here)
+    if (w <= 0 || w != g_pratio.last_w) return;
+    g_pratio.ratio = std::clamp(static_cast<double>(gtk_paned_get_position(GTK_PANED(o))) / w, 0.1, 0.9);
 }
 
 [[maybe_unused]] GtkWidget *info_label(const std::string &caption, const std::string &text) {
@@ -4509,7 +4515,19 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         bool other = id == "goto_other";
         return [arg, other] {
             std::string p = expand_home(arg);
-            goto_path(other ? other_panel() : active_panel(), p.c_str());
+            FilePanel &panel = other ? other_panel() : active_panel();
+            // a local folder that is not there (a button set for another computer, a renamed folder): say so,
+            // instead of showing an empty list of a folder that does not exist
+            if (!p.empty() && p[0] == '/' && !g_file_test(p.c_str(), G_FILE_TEST_IS_DIR)) {
+                bool file = g_file_test(p.c_str(), G_FILE_TEST_EXISTS);
+                fileops::show_message(panel.window(), file ? "Not a folder" : "Folder not found",
+                    std::string(file ? "This is a file, not a folder:\n\n" : "This folder does not exist:\n\n") + p +
+                    "\n\nChange the path of the button: Settings → Disks and media (the path column), or the "
+                    "button's editor (Settings → Buttons). Deleting ~/.config/opusfm/paths.conf brings back the path "
+                    "column with your own folders (Documents, Downloads …).");
+                return;
+            }
+            goto_path(panel, p.c_str());
         };
     }
     if (id == "shell") {
@@ -5659,9 +5677,20 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_paned_set_shrink_end_child(GTK_PANED(paned), FALSE);
     gtk_paned_set_position(GTK_PANED(paned), 600);
     g_state.paned = paned;
-    // the saved ratio of the two listers; the first start (nothing saved): half and half
-    gtk_widget_add_tick_callback(paned, ratio_tick, new RatioFix{g_state.restored ? sv.ratio : 0.5},
-                                 [](gpointer p) { delete static_cast<RatioFix *>(p); });
+    // the saved ratio of the two listers (the first start: half and half), kept at every change of the width:
+    // a drawing area laid over the paned (it draws nothing, takes no clicks) reports the width ("resize")
+    g_pratio.ratio = g_state.restored ? std::clamp(sv.ratio, 0.1, 0.9) : 0.5;
+    g_signal_connect(paned, "notify::position", G_CALLBACK(paned_moved), nullptr);
+    GtkWidget *paned_box = gtk_overlay_new();
+    gtk_widget_set_vexpand(paned_box, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(paned_box), paned);
+    {
+        GtkWidget *watch = gtk_drawing_area_new();
+        gtk_widget_set_can_target(watch, FALSE);
+        gtk_widget_set_can_focus(watch, FALSE);
+        g_signal_connect(watch, "resize", G_CALLBACK(paned_width_changed), nullptr);
+        gtk_overlay_add_overlay(GTK_OVERLAY(paned_box), watch);
+    }
 
     // ---- button area: [path buttons | button bank], below it the bar with bank, time, disk, RAM
     g_state.base_banks = build_buttons();
@@ -5769,7 +5798,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_add_css_class(bottom, "button-area");
-    gtk_box_append(GTK_BOX(vbox), paned);
+    gtk_box_append(GTK_BOX(vbox), paned_box);
     if (GtkWidget *cb = toxpane::call_bar()) gtk_box_append(GTK_BOX(vbox), cb);   // a Tox call (hidden without one)
     GtkWidget *dock_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the docked audio player
     gtk_widget_set_visible(dock_host, FALSE);
@@ -5781,8 +5810,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
         return true;
     });
     gtk_box_append(GTK_BOX(vbox), bottom);               // the button bar is below the listers
-    gtk_box_append(GTK_BOX(vbox), status_box);
-    gtk_box_append(GTK_BOX(vbox), dock_host);            // the docked player: the very bottom, below the bank switch bar
+    // the bottom bar and the docked player in one block, without the 4 px gap of the window's rows: in the same
+    // colour (Settings → Colours → Bottom bar) they make one strip
+    GtkWidget *bottom_strip = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(bottom_strip), status_box);
+    gtk_box_append(GTK_BOX(bottom_strip), dock_host);   // the docked player: the very bottom, below the bank switch bar
+    gtk_box_append(GTK_BOX(vbox), bottom_strip);
     gtk_window_set_child(GTK_WINDOW(win), vbox);
 
     // ---- keys. Capture phase: GtkPaned binds F6/F8 itself and would swallow them otherwise.

@@ -212,8 +212,9 @@ GtkWidget *make_mic(GtkWidget *target) {
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp, ".voice-mic { border-radius: 999px; min-width: 34px; min-height: 34px; padding: 0; }"
                                               ".voice-mic.recording { background: @error_color; color: white; }");
+        // a step below the application's: the look a window gives its microphone (Tox, the report) wins over this
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
-                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
         g_object_unref(cp);
     }
     auto *m = new Mic;
