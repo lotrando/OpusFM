@@ -100,6 +100,9 @@ Potřebuje GTK >= 4.12. Volitelné části (`sourceview`, `mpv`) se zapínají p
 
 Zadaný adresář přebije uložené záložky příslušného listeru.
 
+OpusFM je **tmavý** i na světlém desktopu (XFCE, KDE…): téma GTK Adwaita v tmavé variantě. Vypnutím
+Settings → General → Window → *Dark mode always* se použije téma desktopu.
+
 ## Panely a ovládání
 
 | Klávesa / akce | Co dělá |
@@ -238,7 +241,8 @@ Pokud se po připojení soubory neukážou, chybí `gvfs` s `USE=fuse` nebo neb�
 ### Prohlížeč a editor textu
 
 Funkce *View* (jen čtení) a *Edit* otevřou soubor ve vlastním okně. S GtkSourceView 5 se zvýrazňuje syntaxe;
-jazyk se pozná podle přípony, typu obsahu a řádku `#!`. Ve file types je lze nastavit jako `@view` a `@edit`.
+jazyk se pozná podle přípony, typu obsahu a řádku `#!`. **Hledání** (Ctrl+F, F3 / Shift+F3) podbarví všechny
+nalezené výskyty jemně žlutě a ten aktuální oranžově. Barva textového kurzoru: Settings → Colours → Text cursor. Ve file types je lze nastavit jako `@view` a `@edit`.
 
 ### Prohlížeč obrázků
 
@@ -660,7 +664,8 @@ přesouvají se a přidávají vlastní složky. V jeho seznamech jsou názvy za
 Funkce *Open OpusFM as root* (nebo zástupce `opusfm-root`) spustí druhou instanci přes `sudo`. Heslo
 se zeptá **grafické okno** (`opusfm --askpass`) a pamatuje si ho pro celou relaci. Root instance má
 **tmavý režim** a v titulku je to poznat. Při prvním spuštění si **převezme nastavení uživatele**,
-potom má svoji kopii v konfiguraci roota.
+potom má svoji kopii v konfiguraci roota. Písmo oken a dialogů, ikony a kurzor myši si při každém startu vezme
+z nastavení GTK uživatele (`~/.config/gtk-4.0/settings.ini`), aby nebylo malé výchozí písmo.
 
 ## Konfigurační soubory a proměnné
 

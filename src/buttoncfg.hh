@@ -60,6 +60,7 @@ struct Config {
     std::string ui_selected, ui_cursor, ui_active;     // colours of selected rows, the cursor row, the active panel's frame
     std::string ui_root_selected, ui_root_active;      // the same two when OpusFM runs as root ("" = red)
     std::string ui_status_bg, ui_status_fg;            // the bottom bar: background and text ("" = the theme's)
+    std::string ui_caret;                              // the text cursor of the editor, viewer … ("" = the theme's)
     std::string icons_dirs, icons_files;            // "0" = hide the icons of folders / files (empty = shown)
     std::string yt_layout;                          // YouTube viewer: "top" (player above the list, default) or "side"
     std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
@@ -74,6 +75,7 @@ struct Config {
     std::string yt_audio;                           // audio format of the YouTube downloads: "opus" (default), "mp3", "m4a" ...
     std::string player_title;                       // characters: width of the track title of the docked player (default 40)
     std::string player_docked;                      // "1": the audio player starts docked at the bottom
+    std::string force_dark;                         // "" = OpusFM is always dark (default), "0" = follows the system
     // the keys of the music player (GTK accelerator names, "<Shift>Escape"; "" = the default, "-" = off):
     // stop, previous, next, pause, dock / undock, track list
     std::string player_keys[6];

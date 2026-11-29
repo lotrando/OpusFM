@@ -112,6 +112,9 @@ Settings → About shows their versions and which programs are missing.
 
 A folder given on the command line wins over the saved tabs of that lister.
 
+OpusFM is **dark** also on a light desktop (XFCE, KDE …): GTK's Adwaita theme in its dark variant. Settings →
+General → Window → *Dark mode always* off: the desktop's own theme.
+
 ## Listers and keys
 
 | Key / action | What it does |
@@ -242,7 +245,9 @@ user, start folder and **password**.
 *View* (read only, F3) and *Edit* (F4) open a file in its own window. With GtkSourceView 5 the syntax is
 highlighted (language from the extension, the content type and the `#!` line), with the One Dark theme or
 your terminal's colours (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
-Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file.
+Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file. **Find**
+(Ctrl+F, F3 / Shift+F3) colours every match soft yellow and the current one orange. The colour of the text
+cursor: Settings → Colours → Text cursor.
 
 ### Picture viewer
 
@@ -587,6 +592,8 @@ longest one (a tooltip shows a name that is cut).
 
 *Open OpusFM as root* (or `opusfm-root`) starts a second instance through `sudo`, with a **graphical password
 window**. It has its own colours (red selection and frame) and takes over the user's settings on its first start.
+The letters of the windows and dialogs, the icons and the mouse cursor come from the user's GTK settings
+(`~/.config/gtk-4.0/settings.ini`) at every start, so root does not get GTK's tiny default font.
 It gets only the Wayland socket, not the user's runtime folder or session bus, so it cannot change the user's
 desktop settings.
 

@@ -214,9 +214,36 @@ bool save(Doc *d) {
     return ok;
 }
 
+// The matches of the search, coloured in the text (the selection alone is hardly seen while the search field has the
+// focus): every match a soft yellow, the current one orange. Tags above the syntax colours (the highest priority).
+GtkTextTag *search_tag(GtkTextBuffer *buf, const char *name, const char *bg, const char *fg) {
+    GtkTextTagTable *tt = gtk_text_buffer_get_tag_table(buf);
+    GtkTextTag *t = gtk_text_tag_table_lookup(tt, name);
+    if (!t) t = gtk_text_buffer_create_tag(buf, name, "background", bg, fg ? "foreground" : nullptr, fg, nullptr);
+    gtk_text_tag_set_priority(t, gtk_text_tag_table_get_size(tt) - 1);
+    return t;
+}
+
+void mark_matches(Doc *d, const char *q) {
+    GtkTextIter a, b;
+    gtk_text_buffer_get_bounds(d->buf, &a, &b);
+    GtkTextTag *all = search_tag(d->buf, "opusfm-match", "rgba(246,211,45,0.35)", nullptr);
+    GtkTextTag *cur = search_tag(d->buf, "opusfm-match-current", "#ffa348", "#000000");
+    gtk_text_buffer_remove_tag(d->buf, all, &a, &b);
+    gtk_text_buffer_remove_tag(d->buf, cur, &a, &b);
+    if (!q || !*q) return;
+    auto flags = static_cast<GtkTextSearchFlags>(GTK_TEXT_SEARCH_TEXT_ONLY | GTK_TEXT_SEARCH_CASE_INSENSITIVE);
+    GtkTextIter s = a, ms, me;
+    for (int n = 0; n < 10000 && gtk_text_iter_forward_search(&s, q, flags, &ms, &me, nullptr); ++n) {
+        gtk_text_buffer_apply_tag(d->buf, all, &ms, &me);
+        s = me;
+    }
+}
+
 // Find the text of the search entry. incremental: restart from the start of the current match.
 void find(Doc *d, bool forward, bool incremental) {
     const char *q = gtk_editable_get_text(GTK_EDITABLE(d->search));
+    if (incremental) mark_matches(d, q);           // the query changed: colour all its matches (none: clear)
     if (!q || !*q) return;
     GtkTextIter s, e, ms, me;
     if (gtk_text_buffer_get_selection_bounds(d->buf, &s, &e)) {
@@ -235,6 +262,11 @@ void find(Doc *d, bool forward, bool incremental) {
                         : gtk_text_iter_backward_search(&edge, q, flags, &ms, &me, nullptr);
     }
     if (found) {
+        GtkTextTag *cur = search_tag(d->buf, "opusfm-match-current", "#ffa348", "#000000");
+        GtkTextIter a, b;
+        gtk_text_buffer_get_bounds(d->buf, &a, &b);
+        gtk_text_buffer_remove_tag(d->buf, cur, &a, &b);
+        gtk_text_buffer_apply_tag(d->buf, cur, &ms, &me);
         gtk_text_buffer_select_range(d->buf, &ms, &me);
         gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(d->view), &ms, 0.1, FALSE, 0.0, 0.0);
         d->note.clear();

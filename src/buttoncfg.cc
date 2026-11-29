@@ -1047,6 +1047,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.ui_root_active = get(kf, "ui", "root_active");
     out.ui_status_bg = get(kf, "ui", "status_bg");
     out.ui_status_fg = get(kf, "ui", "status_fg");
+    out.ui_caret = get(kf, "ui", "caret");
     out.font_list = get(kf, "ui", "font_list");
     out.font_buttons = get(kf, "ui", "font_buttons");
     out.font_tabs = get(kf, "ui", "font_tabs");
@@ -1063,6 +1064,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.mpv_hwdec = get(kf, "ui", "mpv_hwdec");
     out.col_owner = get(kf, "ui", "col_owner");
     out.player_docked = get(kf, "ui", "player_docked");
+    out.force_dark = get(kf, "ui", "force_dark");
     for (int i = 0; i < 6; ++i) out.player_keys[i] = get(kf, "player_keys", kPlayerKeyNames[i]);
     out.player_title = get(kf, "ui", "player_title");
     out.yt_audio = get(kf, "ui", "yt_audio");
@@ -1162,6 +1164,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.ui_root_active.empty())   g_key_file_set_string(kf, "ui", "root_active", in.ui_root_active.c_str());
     if (!in.ui_status_bg.empty()) g_key_file_set_string(kf, "ui", "status_bg", in.ui_status_bg.c_str());
     if (!in.ui_status_fg.empty()) g_key_file_set_string(kf, "ui", "status_fg", in.ui_status_fg.c_str());
+    if (!in.ui_caret.empty()) g_key_file_set_string(kf, "ui", "caret", in.ui_caret.c_str());
     if (!in.font_list.empty())    g_key_file_set_string(kf, "ui", "font_list", in.font_list.c_str());
     if (!in.font_buttons.empty()) g_key_file_set_string(kf, "ui", "font_buttons", in.font_buttons.c_str());
     if (!in.font_tabs.empty())    g_key_file_set_string(kf, "ui", "font_tabs", in.font_tabs.c_str());
@@ -1178,6 +1181,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.mpv_hwdec.empty())    g_key_file_set_string(kf, "ui", "mpv_hwdec", in.mpv_hwdec.c_str());
     if (!in.col_owner.empty())    g_key_file_set_string(kf, "ui", "col_owner", in.col_owner.c_str());
     if (!in.player_docked.empty()) g_key_file_set_string(kf, "ui", "player_docked", in.player_docked.c_str());
+    if (!in.force_dark.empty()) g_key_file_set_string(kf, "ui", "force_dark", in.force_dark.c_str());
     for (int i = 0; i < 6; ++i)
         if (!in.player_keys[i].empty())
             g_key_file_set_string(kf, "player_keys", kPlayerKeyNames[i], in.player_keys[i].c_str());

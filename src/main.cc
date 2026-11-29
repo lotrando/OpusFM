@@ -566,6 +566,32 @@ void migrate_ini_to_conf() {
 
 // A root instance started from the user's OpusFM (OPUSFM_SEED_DIR) copies the user's settings
 // on its very first start; afterwards it keeps its own copy in root's config directory.
+// As root (started for the user: OPUSFM_SEED_DIR = the user's ~/.config/opusfm) GTK reads root's own settings,
+// which usually do not exist: tiny default letters in the windows and dialogs, other icons and cursor. The user's
+// ~/.config/gtk-4.0/settings.ini gives them, read at every start (a change of the user's reaches root too).
+void use_user_gtk_settings() {
+    const char *seed = g_getenv("OPUSFM_SEED_DIR");
+    if (!seed || !*seed) return;
+    gchar *cfg = g_path_get_dirname(seed);                     // the user's ~/.config
+    gchar *ini = g_build_filename(cfg, "gtk-4.0", "settings.ini", nullptr);
+    GKeyFile *kf = g_key_file_new();
+    if (g_key_file_load_from_file(kf, ini, G_KEY_FILE_NONE, nullptr)) {
+        GtkSettings *st = gtk_settings_get_default();
+        for (const char *key : {"gtk-font-name", "gtk-icon-theme-name", "gtk-cursor-theme-name"}) {
+            gchar *v = g_key_file_get_string(kf, "Settings", key, nullptr);
+            if (v && *v && st) g_object_set(st, key, v, nullptr);
+            g_free(v);
+        }
+        GError *e = nullptr;
+        int size = g_key_file_get_integer(kf, "Settings", "gtk-cursor-theme-size", &e);
+        if (!e && size > 0 && st) g_object_set(st, "gtk-cursor-theme-size", size, nullptr);
+        if (e) g_error_free(e);
+    }
+    g_key_file_free(kf);
+    g_free(ini);
+    g_free(cfg);
+}
+
 void seed_config_from_user() {
     const char *seed = g_getenv("OPUSFM_SEED_DIR");
     if (!seed || !*seed) return;
@@ -574,7 +600,7 @@ void seed_config_from_user() {
     // Same directory (HOME kept by sudo) or already taken over once: nothing to do.
     if (g_strcmp0(seed, new_dir) != 0 && !g_file_test(mark, G_FILE_TEST_EXISTS)) {
         g_mkdir_with_parents(new_dir, 0700);
-        for (const char *base : {"state", "buttons", "filetypes"}) {
+        for (const char *base : {"state", "buttons", "paths", "filetypes"}) {
             gchar *name = g_strconcat(base, ".conf", nullptr);
             gchar *oldname = g_strconcat(base, ".ini", nullptr);
             gchar *from = g_build_filename(seed, name, nullptr);
@@ -631,6 +657,30 @@ bool save_state(std::string *error = nullptr) {
     ostate::Data d = collect_state();
     g_state.saved = d;
     return ostate::save(d, error);
+}
+
+// Dark mode (Settings → General → Window): on (the default) OpusFM is dark also on a light desktop (XFCE …):
+// GTK's own Adwaita theme in its dark variant, whatever theme the desktop gives; off: the desktop's theme again.
+void apply_dark_mode(bool dark) {
+    GtkSettings *st = gtk_settings_get_default();
+    if (!st) return;
+    static bool saved = false;
+    static gchar *theme0 = nullptr;
+    static gboolean prefer0 = FALSE;
+    static int scheme0 = 0;
+    const bool has_scheme = g_object_class_find_property(G_OBJECT_GET_CLASS(st), "gtk-interface-color-scheme");
+    if (!saved) {                                      // what the desktop gave, for turning it off again
+        saved = true;
+        g_object_get(st, "gtk-theme-name", &theme0, "gtk-application-prefer-dark-theme", &prefer0, nullptr);
+        if (has_scheme) g_object_get(st, "gtk-interface-color-scheme", &scheme0, nullptr);
+    }
+    if (dark) {
+        g_object_set(st, "gtk-theme-name", "Adwaita", "gtk-application-prefer-dark-theme", TRUE, nullptr);
+        if (has_scheme) g_object_set(st, "gtk-interface-color-scheme", 2, nullptr);   // GTK_INTERFACE_COLOR_SCHEME_DARK
+    } else {
+        g_object_set(st, "gtk-theme-name", theme0, "gtk-application-prefer-dark-theme", prefer0, nullptr);
+        if (has_scheme) g_object_set(st, "gtk-interface-color-scheme", scheme0, nullptr);
+    }
 }
 
 // The two listers keep their ratio whenever the window changes its width (maximized at the start, a second window
@@ -2196,12 +2246,14 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     settingsui::ensure_css();
     GtkWidget *G[3];
     GtkWidget *K[3];
-    GtkWidget *P[1];
+    GtkWidget *P[2];                                 // Player | Keys of the music player, side by side
     GtkWidget *general_sw = card_page(3, G);
     *look_page = card_page(3, K);
-    *player_page = card_page(1, P);
-    gtk_widget_set_hexpand(P[0], FALSE);
-    gtk_widget_set_size_request(P[0], 520, -1);
+    *player_page = card_page(2, P);
+    for (GtkWidget *col : P) {
+        gtk_widget_set_hexpand(col, FALSE);
+        gtk_widget_set_size_request(col, 520, -1);
+    }
     gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
     GtkWidget *L = G[0], *R = G[2], *row_columns = K[0], *row_looks = K[1];
     auto card = [](GtkWidget *col, const char *title) {
@@ -2314,6 +2366,13 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     // ---- right column ----
     GenCard window = card(R, "Window");
     GtkWidget *tray_cover_row = nullptr;
+    gen_add(window, check("Dark mode always (also on a light desktop: XFCE, KDE …; off: the desktop's theme)",
+                          g_state.buttons.force_dark != "0", [](bool on) {
+        g_state.buttons.force_dark = on ? "" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_dark_mode(on || geteuid() == 0);           // as root OpusFM stays dark
+    }));
     gen_add(window, check("Remember window, tabs and columns on exit", g_state.saved.remember,
                                           [](bool on) { g_state.saved.remember = on; }));
     gen_add(window, check("Closing the window hides it to the tray (Quit ends OpusFM)", g_state.buttons.close_to_tray == "1", [](bool on) {
@@ -2455,7 +2514,7 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     if (tray_cover_row) gen_add(pc, tray_cover_row);
     GenCard pc_player = pc;
     {   // the keys of the music player
-        GenCard kc = card(P[0], "Keys of the music player");
+        GenCard kc = card(P[1], "Keys of the music player");
         for (int i = 0; i < 6; ++i) gen_add(kc, player_key_row(i));
         GtkWidget *kn = gtk_label_new("Click into a field and press the key; Backspace = the default, Delete = off. "
                                       "They work while OpusFM has the focus and music plays (in the main window and in "
@@ -2477,6 +2536,7 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
     // the bottom bar (clock, disk, CPU …) is a big button (it switches the banks): coloured like one
     gen_add(pc, ui_colour_row("Bottom bar background", &g_state.buttons.ui_status_bg, "rgba(0,0,0,0)"));
     gen_add(pc, ui_colour_row("Bottom bar text", &g_state.buttons.ui_status_fg, "#ffffff"));
+    gen_add(pc, ui_colour_row("Text cursor", &g_state.buttons.ui_caret, "#ffffff"));
     {
         // "Vlastní" (custom) colours of the GTK colour picker: GTK keeps them in its own GSettings; this empties the list.
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -2513,7 +2573,8 @@ ButtonSpec effective_spec(int bank, int slot);
 // ---- Disks and media: what is mounted (Add) and what the path column holds now (move / remove) ----
 
 // The system directories offered in Settings → Disks; their buttons share one look (sysdir_fg / sysdir_bg).
-const char *const kSysdirs[] = {"/", "/boot", "/dev", "/etc", "/home", "/media", "/mnt", "/opt", "/proc",
+// /home is not one (the users' own folders: the HOME button and the user's folders cover it).
+const char *const kSysdirs[] = {"/", "/boot", "/dev", "/etc", "/media", "/mnt", "/opt", "/proc",
                                 "/root", "/run", "/srv", "/sys", "/tmp", "/usr", "/var", nullptr};
 const char *const kSysdirFg = "#ffffff";
 const char *const kSysdirBg = "#1c71d8";
@@ -3356,6 +3417,9 @@ void apply_ui_css() {
                ".statusbar:hover { background-image: linear-gradient(alpha(white, 0.10), alpha(white, 0.10)); }\n";
     if (!c.ui_status_fg.empty())
         css += ".statusbar, .statusbar label { color: " + c.ui_status_fg + "; }\n";
+    // the text cursor (Settings → Colours): the editor, the viewer and every text field
+    if (!c.ui_caret.empty())
+        css += "textview, textview text, entry, entry text, text { caret-color: " + c.ui_caret + "; }\n";
     if (std::string f = font_css(c.font_code); !f.empty())       // the editor (F4), the viewer (F3), the preview
         css += "textview.opusfm-code, textview.opusfm-code text { " + f + " }\n";
     {   // tabs (Settings → General → Tabs). Own provider with USER priority: the rules hold against a gtk.css of the
@@ -5515,8 +5579,10 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_window_set_default_icon_name("opusfm");
     // The root instance is always dark, so it cannot be mistaken for the normal one.
     const bool is_root = geteuid() == 0;
-    if (is_root)
+    if (is_root) {
         g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, nullptr);
+        use_user_gtk_settings();                     // the user's letters, icons and cursor (root has none of its own)
+    }
     GtkWidget *win = gtk_application_window_new(app);
     g_state.win = win;
     gtk_window_set_title(GTK_WINDOW(win), is_root ? "OpusFM (root) — Modern GTK dual-panel file manager inspired by Directory Opus"
@@ -5552,6 +5618,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     {   // the address line position must be known before the panels are built
         bcfg::Config early;
         bcfg::load(early);
+        if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         start_dir[0] = expand_home(early.start_left);
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
