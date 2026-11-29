@@ -2,7 +2,11 @@
 #include "settingsui.hh"
 
 #include <algorithm>
+#include <cstring>
+#include <map>
 #include <memory>
+#include <set>
+#include <tuple>
 #include <vector>
 
 namespace buttoned {
@@ -25,6 +29,9 @@ struct Editor {
     GtkCssProvider *css = nullptr;
     int bank = 0, slot = -1;
     bool updating = false;
+    // search and duplicates: the buttons found (bank key, slot, side) are marked in the grids; results lists them
+    GtkWidget *search = nullptr, *results = nullptr;
+    std::set<std::tuple<int, int, int>> found, dups;
 };
 Editor *ed = nullptr;
 
@@ -312,6 +319,8 @@ void refresh_grids() {
                 css += " }\n";
             }
             if (i == ed->slot) gtk_widget_add_css_class(b, "ed-selected");
+            if (ed->found.count({key(), i, side})) gtk_widget_add_css_class(b, "ed-found");
+            if (ed->dups.count({key(), i, side})) gtk_widget_add_css_class(b, "ed-dup");
             g_signal_connect(b, "clicked", G_CALLBACK(on_cell), GINT_TO_POINTER(i));
             make_draggable(b, i, side);
             ed->cells[side].push_back(b);
@@ -319,6 +328,9 @@ void refresh_grids() {
         }
     }
     css += "button.ed-selected { outline: 3px solid #e5a50a; outline-offset: -1px; }\n";
+    css += "button.ed-found { outline: 3px solid #33d17a; outline-offset: -1px; }\n";
+    css += "button.ed-dup { outline: 3px dashed #f66151; outline-offset: -1px; }\n";
+    css += "button.ed-selected.ed-found, button.ed-selected.ed-dup { outline-color: #e5a50a; }\n";
     gtk_css_provider_load_from_string(ed->css, css.c_str());
 
     std::string t = is_path() ? "Path column" : "Bank " + std::to_string(ed->bank + 1) + "/" + std::to_string(ed->host.banks());
@@ -424,6 +436,131 @@ void select_slot(int slot) {
 }
 
 void on_cell(GtkButton *, gpointer slot) { select_slot(GPOINTER_TO_INT(slot)); }
+
+// ---- search and duplicates ---------------------------------------------------------------------------
+// Every button of every bank and of the path column: (bank key, slot, side) with what it shows and does.
+struct Place { int bank, slot, side; std::string label, func; };
+
+std::vector<Place> all_places() {
+    std::vector<Place> out;
+    int saved = ed->bank;
+    int nb = std::max(1, ed->host.banks());
+    for (int b = 0; b <= nb; ++b) {                     // the last one: the path column
+        ed->bank = b;
+        int k = key();
+        for (int i = 0; i < nslots(); ++i) {
+            ButtonSpec e = ed->host.effective(k, i);
+            const bcfg::Override *o = ed->host.config->find(k, i);
+            for (int side = 0; side < 2; ++side) {
+                Look lk = look_of(e, side);
+                if (!lk.shown && side == 1) continue;
+                std::string func;
+                if (o && o->side[side].has_func && !o->side[side].func.id.empty())
+                    func = o->side[side].func.id + (o->side[side].func.arg.empty() ? "" : " " + o->side[side].func.arg);
+                else
+                    func = side == 0 ? e.left_title : e.right_title;
+                if (side == 1 && !e.on_right) func.clear();
+                out.push_back({k, i, side, lk.text == "·" || lk.text == "—" ? "" : lk.text, func});
+            }
+        }
+    }
+    ed->bank = saved;
+    return out;
+}
+
+std::string where(const Place &p) {
+    std::string s;
+    if (p.bank == bcfg::kPathBank) s = "Path column, row " + std::to_string(p.slot + 1);
+    else s = "Bank " + std::to_string(p.bank + 1) + ", row " + std::to_string(p.slot / std::max(1, ed->host.cols()) + 1) +
+             ", column " + std::to_string(p.slot % std::max(1, ed->host.cols()) + 1);
+    return s + (p.side ? " (right click)" : "");
+}
+
+void go_to(int bank, int slot) {
+    ed->bank = bank == bcfg::kPathBank ? std::max(1, ed->host.banks()) : bank;
+    select_slot(slot);
+}
+
+// The results under the search: one line per button found, a click shows it.
+void show_results(const std::vector<Place> &list, const std::string &head) {
+    while (GtkWidget *c = gtk_widget_get_first_child(ed->results)) gtk_box_remove(GTK_BOX(ed->results), c);
+    gtk_widget_set_visible(ed->results, !head.empty());
+    if (head.empty()) return;
+    GtkWidget *h = gtk_label_new(head.c_str());
+    gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(h), TRUE);
+    gtk_box_append(GTK_BOX(ed->results), h);
+    int n = 0;
+    for (const Place &p : list) {
+        if (++n > 40) break;
+        std::string text = where(p) + ":  " + (p.label.empty() ? "(no label)" : p.label) + (p.func.empty() ? "" : "  ·  " + p.func);
+        GtkWidget *b = gtk_button_new_with_label(text.c_str());
+        gtk_widget_add_css_class(b, "flat");
+        if (GtkWidget *l = gtk_button_get_child(GTK_BUTTON(b)); l && GTK_IS_LABEL(l)) gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        g_object_set_data(G_OBJECT(b), "bank", GINT_TO_POINTER(p.bank));
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer slot) {
+            go_to(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "bank")), GPOINTER_TO_INT(slot));
+        }), GINT_TO_POINTER(p.slot));
+        gtk_box_append(GTK_BOX(ed->results), b);
+    }
+}
+
+// Typing in the search: the buttons whose label or function contain the text are marked green in every bank;
+// the grid turns to the first bank with one (if the shown bank has none).
+void on_search(GtkSearchEntry *e, gpointer) {
+    std::string q = gtk_editable_get_text(GTK_EDITABLE(e));
+    ed->found.clear();
+    ed->dups.clear();
+    if (q.empty()) {
+        show_results({}, "");
+        refresh_grids();
+        return;
+    }
+    gchar *qf = g_utf8_casefold(q.c_str(), -1);
+    std::vector<Place> hits;
+    for (const Place &p : all_places()) {
+        std::string hay = p.label + " " + p.func;
+        gchar *hf = g_utf8_casefold(hay.c_str(), -1);
+        if (std::strstr(hf, qf)) {
+            hits.push_back(p);
+            ed->found.insert({p.bank, p.slot, p.side});
+        }
+        g_free(hf);
+    }
+    g_free(qf);
+    bool here = false;
+    for (const Place &p : hits) here = here || p.bank == key();
+    if (!here && !hits.empty()) ed->bank = hits[0].bank == bcfg::kPathBank ? std::max(1, ed->host.banks()) : hits[0].bank;
+    show_results(hits, hits.empty() ? "Nothing found." : std::to_string(hits.size()) + " found (green; click a line to show it):");
+    refresh_grids();
+}
+
+// Check duplicates: the same function on more buttons (colours and labels may differ): marked red, listed.
+void on_dups(GtkButton *, gpointer) {
+    gtk_editable_set_text(GTK_EDITABLE(ed->search), "");
+    ed->found.clear();
+    ed->dups.clear();
+    std::map<std::string, std::vector<Place>> by_func;
+    for (const Place &p : all_places())
+        if (!p.func.empty() && p.func != "(built-in function)") by_func[p.func].push_back(p);
+    std::vector<Place> list;
+    int groups = 0;
+    for (auto &[f, ps] : by_func) {
+        if (ps.size() < 2) continue;
+        ++groups;
+        for (const Place &p : ps) {
+            list.push_back(p);
+            ed->dups.insert({p.bank, p.slot, p.side});
+        }
+    }
+    bool here = false;                                  // the shown bank has none: turn to the first that has
+    for (const Place &p : list) here = here || p.bank == key();
+    if (!here && !list.empty()) ed->bank = list[0].bank == bcfg::kPathBank ? std::max(1, ed->host.banks()) : list[0].bank;
+    show_results(list, groups == 0 ? "No duplicates: every function is on one button only."
+                                   : std::to_string(groups) + (groups == 1 ? " function is" : " functions are") +
+                                         " on more buttons (red; click a line to show it):");
+    refresh_grids();
+}
 
 bool read_side(int side, const ButtonSpec &base, bcfg::Side &n) {
     SideForm &f = ed->form[side];
@@ -713,6 +850,26 @@ GtkWidget *build(const Host &host) {
     gtk_widget_set_tooltip_text(ed->copy_check, "Dropping a button on another one copies it instead of swapping (same as holding Ctrl)");
     gtk_box_append(GTK_BOX(nav), ed->copy_check);
     gtk_box_append(GTK_BOX(root), settingsui::card("Bank", nav));
+
+    // find a button / check duplicates
+    {
+        GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+        GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        ed->search = gtk_search_entry_new();
+        gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(ed->search), "Find a button: its label or function (all banks)");
+        gtk_widget_set_hexpand(ed->search, TRUE);
+        g_signal_connect(ed->search, "search-changed", G_CALLBACK(on_search), nullptr);
+        GtkWidget *dupb = gtk_button_new_with_label("Check duplicates");
+        gtk_widget_set_tooltip_text(dupb, "Buttons with the same function (in any bank, labels and colours may differ)");
+        g_signal_connect(dupb, "clicked", G_CALLBACK(on_dups), nullptr);
+        gtk_box_append(GTK_BOX(srow), ed->search);
+        gtk_box_append(GTK_BOX(srow), dupb);
+        gtk_box_append(GTK_BOX(col), srow);
+        ed->results = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_visible(ed->results, FALSE);
+        gtk_box_append(GTK_BOX(col), ed->results);
+        gtk_box_append(GTK_BOX(root), settingsui::card("Find", col));
+    }
 
     // the two grids: look and function of the left click, below it the right click (one above the other,
     // side by side they don't fit on the screen)

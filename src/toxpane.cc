@@ -599,10 +599,51 @@ bool start(GtkWindow *parent) {
 void keep_at_end(GtkWidget *scroller) {
     GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
     g_object_set_data(G_OBJECT(a), "opusfm-at-end", GINT_TO_POINTER(1));
+    // Only the user leaves the end: the wheel / touchpad, the scrollbar, the keys. Every other move up is GTK's own
+    // (a conversation built again after Contacts → back starts at its top): put back to the end.
+    auto user_now = +[](gpointer adj) {
+        g_object_set_data(G_OBJECT(adj), "opusfm-user", GSIZE_TO_POINTER(static_cast<gsize>(g_get_monotonic_time() / 1000)));
+    };
+    GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+    gtk_event_controller_set_propagation_phase(wheel, GTK_PHASE_CAPTURE);
+    g_signal_connect_swapped(wheel, "scroll-begin", G_CALLBACK(user_now), a);
+    g_signal_connect(wheel, "scroll", G_CALLBACK(+[](GtkEventControllerScroll *, double, double, gpointer adj) -> gboolean {
+        g_object_set_data(G_OBJECT(adj), "opusfm-user", GSIZE_TO_POINTER(static_cast<gsize>(g_get_monotonic_time() / 1000)));
+        return FALSE;
+    }), a);
+    gtk_widget_add_controller(scroller, wheel);
+    GtkGesture *bar = gtk_gesture_click_new();              // the scrollbar pressed / dragged
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(bar), GTK_PHASE_CAPTURE);
+    g_signal_connect(bar, "pressed", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer adj) {
+        g_object_set_data(G_OBJECT(adj), "opusfm-user", GSIZE_TO_POINTER(static_cast<gsize>(g_get_monotonic_time() / 1000)));
+        g_object_set_data(G_OBJECT(adj), "opusfm-dragging", GINT_TO_POINTER(1));
+    }), a);
+    g_signal_connect(bar, "released", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer adj) {
+        g_object_set_data(G_OBJECT(adj), "opusfm-dragging", nullptr);
+    }), a);
+    gtk_widget_add_controller(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(scroller)), GTK_EVENT_CONTROLLER(bar));
+    GtkEventController *keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint, guint, GdkModifierType,
+                                                         gpointer adj) -> gboolean {
+        g_object_set_data(G_OBJECT(adj), "opusfm-user", GSIZE_TO_POINTER(static_cast<gsize>(g_get_monotonic_time() / 1000)));
+        return FALSE;
+    }), a);
+    gtk_widget_add_controller(scroller, keys);
     g_signal_connect(a, "value-changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {
         if (g_object_get_data(G_OBJECT(adj), "opusfm-moving")) return;   // our own move to the end
         double end = gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj);
-        g_object_set_data(G_OBJECT(adj), "opusfm-at-end", GINT_TO_POINTER(gtk_adjustment_get_value(adj) >= end - 4));
+        bool at = gtk_adjustment_get_value(adj) >= end - 4;
+        gsize last = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(adj), "opusfm-user"));
+        gsize now = static_cast<gsize>(g_get_monotonic_time() / 1000);
+        bool user = g_object_get_data(G_OBJECT(adj), "opusfm-dragging") || (last && now - last < 1500);
+        if (user) {                                              // the user: where they went is where they want to be
+            g_object_set_data(G_OBJECT(adj), "opusfm-at-end", GINT_TO_POINTER(at));
+        } else if (!at && g_object_get_data(G_OBJECT(adj), "opusfm-at-end")) {   // GTK moved it: back to the end
+            g_object_set_data(G_OBJECT(adj), "opusfm-moving", GINT_TO_POINTER(1));
+            gtk_adjustment_set_value(adj, end);
+            g_object_set_data(G_OBJECT(adj), "opusfm-moving", nullptr);
+        }
     }), nullptr);
     g_signal_connect(a, "changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {   // the size of the content / view
         if (!g_object_get_data(G_OBJECT(adj), "opusfm-at-end")) return;

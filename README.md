@@ -513,7 +513,9 @@ one in the right lister; the name itself does the same with the left / right mou
 
 Click a button in the preview and edit its **left** and **right** function: label, text and background colour,
 function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
-*Restore original* resets a button.
+*Restore original* resets a button. **Find** looks for a label or a function in all banks and the path column:
+the buttons found are framed green, the list under it shows where (a click goes there). **Check duplicates**
+frames red the buttons that have the same function as another one (labels and colours may differ) and lists them.
 
 | Function type | What it does | Example |
 |---|---|---|

@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -160,6 +161,9 @@ struct Calc {
     GtkWidget *win = nullptr, *entry = nullptr, *preview = nullptr, *history = nullptr, *sci = nullptr, *degbtn = nullptr;
     bool deg = true;
     std::string ans = "0";                         // the last result (Ans)
+    // Hyprland: where the window was when Scientific changed (its centre is kept)
+    std::string hypr_addr;
+    int cx = 0, cy = 0, old_w = 0, wait_frames = 0;
 };
 
 void update_preview(Calc *c) {
@@ -267,6 +271,60 @@ double evaluate(const std::string &expr, bool degrees, bool *ok) {
     return v;
 }
 
+// ---- Hyprland: keep the window's centre when Scientific changes its width ----
+// Where the window is (hyprctl activewindow -j: "address", "at", "size"); false = not known.
+bool hypr_geometry(std::string *addr, int *x, int *y, int *w, int *h) {
+    gchar *out = nullptr;
+    const char *argv[] = {"hyprctl", "activewindow", "-j", nullptr};
+    if (!g_spawn_sync(nullptr, const_cast<char **>(argv), nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+                      nullptr, nullptr, &out, nullptr, nullptr, nullptr) || !out)
+        return false;
+    std::string j = out;
+    g_free(out);
+    auto pair = [&](const char *name, int *a, int *b) {
+        size_t at = j.find(std::string("\"") + name + "\"");
+        return at != std::string::npos && std::sscanf(j.c_str() + j.find('[', at), "[%d, %d]", a, b) == 2;
+    };
+    size_t ad = j.find("\"address\"");
+    if (ad == std::string::npos) return false;
+    size_t q1 = j.find('"', j.find(':', ad));
+    size_t q2 = j.find('"', q1 + 1);
+    *addr = j.substr(q1 + 1, q2 - q1 - 1);
+    return pair("at", x, y) && pair("size", w, h);
+}
+
+void remember_centre(Calc *c) {
+    std::string addr;
+    int x, y, w, h;
+    if (!hypr_geometry(&addr, &x, &y, &w, &h)) { c->hypr_addr.clear(); return; }
+    c->hypr_addr = addr;
+    c->cx = x + w / 2;
+    c->cy = y;                                          // the top stays (it grows downwards like a menu)
+    c->old_w = gtk_widget_get_width(c->win);
+}
+
+// After the new width shows (a few frames), the window is put back around its centre.
+void keep_centre(Calc *c) {
+    if (c->hypr_addr.empty()) return;
+    c->wait_frames = 0;
+    gtk_widget_add_tick_callback(c->win, [](GtkWidget *w, GdkFrameClock *, gpointer p) -> gboolean {
+        auto *c = static_cast<Calc *>(p);
+        int nw = gtk_widget_get_width(w);
+        if (nw == c->old_w && ++c->wait_frames < 30) return G_SOURCE_CONTINUE;   // not resized yet (≤ ½ s)
+        std::string addr;
+        int x, y, ww, hh;
+        if (hypr_geometry(&addr, &x, &y, &ww, &hh) && addr == c->hypr_addr) {
+            std::string arg = "exact " + std::to_string(c->cx - ww / 2) + " " + std::to_string(c->cy) +
+                              ",address:" + addr;
+            const char *argv[] = {"hyprctl", "dispatch", "movewindowpixel", arg.c_str(), nullptr};
+            if (GSubprocess *s = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
+                                                                                     G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr))
+                g_object_unref(s);
+        }
+        return G_SOURCE_REMOVE;
+    }, c, nullptr);
+}
+
 void open(GtkWindow *parent) {
     ensure_css();
     auto *c = new Calc;
@@ -359,18 +417,14 @@ void open(GtkWindow *parent) {
     g_signal_connect(sci, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
         auto *c = static_cast<Calc *>(p);
         bool on = gtk_toggle_button_get_active(t);
+        // Hyprland: the window grows / shrinks from its top left corner; it is moved back so that its centre stays
+        // where it was: it widens and narrows to both sides alike (a program on Wayland cannot move itself; elsewhere
+        // nothing happens)
+        if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) remember_centre(c);
         gtk_widget_set_visible(c->sci, on);
         gtk_widget_set_visible(c->degbtn, on);
         gtk_widget_grab_focus(c->entry);
-        // Hyprland: a window grows from its top left corner; once it has its new size, centre it again (a program
-        // on Wayland cannot move itself; elsewhere nothing happens)
-        if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE"))
-            g_timeout_add_once(120, [](gpointer) {
-                const char *argv[] = {"hyprctl", "dispatch", "centerwindow", nullptr};
-                if (GSubprocess *p = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
-                                                                                         G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr))
-                    g_object_unref(p);
-            }, nullptr);
+        if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) keep_centre(c);
     }), c);
     g_signal_connect(c->degbtn, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
         auto *c = static_cast<Calc *>(p);

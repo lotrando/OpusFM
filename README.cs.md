@@ -550,6 +550,10 @@ jiný počítač, přejmenovaná složka), to řekne i kde cestu změnit, místo
 - Pravá funkce bez popisku má popisek levé.
 - **Přetažení** tlačítka na jiné místo je prohodí, **s Ctrl** se tlačítko zkopíruje.
 - Nahoře se nastaví počet **řádků, sloupců a bank**.
+- **Find**: hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený
+  rámeček, seznam pod polem ukazuje, kde jsou (klik tam skočí).
+- **Check duplicates**: červeně orámuje tlačítka se stejnou funkcí jako jiné tlačítko (popisky a barvy se můžou
+  lišit) a vypíše, kde jsou.
 - *Restore original* vrátí tlačítko do výchozího stavu.
 
 ### Typy funkcí
