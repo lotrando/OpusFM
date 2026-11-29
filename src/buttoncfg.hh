@@ -121,6 +121,7 @@ struct Config {
     // Claude tab: the program ("" = found by itself), the e-mail for the login page, the model ("" = Claude's
     // default; opus, sonnet, haiku …), the permissions ("" = ask, "acceptEdits" = edits without asking, "plan")
     std::string claude_path, claude_email, claude_model, claude_perm;
+    std::string claude_effort;                          // Claude tab: --effort ("" = Claude's default; low … max)
     std::string claude_voice_model, claude_voice_lang;    // dictation: whisper.cpp model ("" = found), language ("" = system)
     std::string web_adblock;                           // "0" = no blocking of ads in the web views (default: on)
     std::string web_force_dark;                        // "1" = every page dark (colours inverted, pictures kept)

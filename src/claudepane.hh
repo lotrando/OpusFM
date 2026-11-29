@@ -27,7 +27,10 @@ void add_files(FilePanel *tab, const std::vector<std::string> &paths, GtkWindow 
 
 // Settings → Services → Claude: the program ("" = find it), the model ("" = Claude's default) and the permission
 // mode ("" = ask for each change, "acceptEdits", "plan"). New conversations use them.
-void set_config(const std::string &program, const std::string &model, const std::string &permissions);
+void set_config(const std::string &program, const std::string &model, const std::string &permissions,
+                const std::string &effort);
+// A model, an effort or permissions chosen in a tab become the defaults: `save` stores them in the settings.
+void on_choice(std::function<void(const std::string &model, const std::string &effort, const std::string &perm)> save);
 
 // Dictation (the microphone of the tab): the Whisper model (a ggml .bin of whisper.cpp; "" = found in
 // ~/.local/share/whisper) and the language ("" = that of the system, "auto", "cs", "en" …).

@@ -467,8 +467,9 @@ malé řádky s výstupem k rozkliknutí. Než cokoli změní, zeptá se v zálo
 tab** (vždy v této záložce) nebo **Do not allow** (nepovolit). **Copy (F5)** souborů v druhém listeru je přidá
 k příští zprávě. Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví. Hlavička záložky (vysoká jako řádek cesty v listeru, jako u Toxu a torrentů) má hodiny s dřívějšími konverzacemi, model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
 přemýšlí: výchozí / low / medium / high / extra high / max) a povolení (ptát se před změnami / upravovat soubory
-volně / jen plánovat). Pod konverzací je jen pole na psaní (tři řádky, s textem roste) s mikrofonem uvnitř
-a emoji a tlačítkem Odeslat vedle. Hlavička záložky ukazuje i limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
+volně / jen plánovat); co tam zvolíš, zůstane v nastavení (Nastavení → Služby → Claude: Model, Effort, Permissions)
+pro nové záložky. Pod konverzací je jen pole na psaní (jeden řádek, s textem roste, jako u Toxu) se smajlíkem
+a mikrofonem uvnitř a tlačítkem Odeslat vedle. Hlavička záložky ukazuje i limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
 žlutě), aktualizují se s každou odpovědí. Tlačítko s hodinami ukáže dřívější konverzace v této složce (s názvy,
 jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code): vybraná se otevře i se zprávami
 a další zpráva v ní pokračuje; koš ji smaže (do koše systému, po druhém kliknutí).

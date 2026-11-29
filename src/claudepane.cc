@@ -24,7 +24,8 @@
 namespace claudepane {
 
 namespace {
-std::string g_program, g_model, g_perm;           // Settings → Services → Claude
+std::string g_program, g_model, g_perm, g_effort;  // Settings → Services → Claude
+std::function<void(const std::string &, const std::string &, const std::string &)> g_save_choice;
 std::string g_voice_model, g_voice_lang;          // dictation
 
 std::string home_path(const std::string &p) {
@@ -56,11 +57,27 @@ std::string from_vscode() {
 }
 }  // namespace
 
-void set_config(const std::string &program, const std::string &model, const std::string &permissions) {
+void set_config(const std::string &program, const std::string &model, const std::string &permissions,
+                const std::string &effort) {
     g_program = program;
     g_model = model;
     g_perm = permissions;
+    g_effort = effort;
 }
+
+void on_choice(std::function<void(const std::string &, const std::string &, const std::string &)> save) {
+    g_save_choice = std::move(save);
+}
+
+namespace {
+// The choice of a tab becomes the default of new tabs and is kept in the settings.
+[[maybe_unused]] void remember_choice(const std::string &model, const std::string &effort, const std::string &perm) {
+    g_model = model;
+    g_effort = effort;
+    g_perm = perm;
+    if (g_save_choice) g_save_choice(model, effort, perm);
+}
+}  // namespace
 
 std::string program() {
     if (runnable(home_path(g_program))) return home_path(g_program);
@@ -1522,6 +1539,7 @@ void show_models(View *v, GtkWidget *button) {
         auto *v = static_cast<View *>(pv);
         guint i = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(row), "index"));
         v->model = i < G_N_ELEMENTS(kModelIds) ? kModelIds[i] : "";
+        remember_choice(v->model, v->effort, v->perm);
         if (v->proc && !v->busy_now) kill_program(v);   // the next message: the new model, the same conversation
         update_chip(v);
         gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(l), "popover")));
@@ -1541,6 +1559,7 @@ void show_models(View *v, GtkWidget *button) {
         auto *v = static_cast<View *>(pv);
         guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(dd));
         v->effort = i < G_N_ELEMENTS(kEffortIds) ? kEffortIds[i] : "";
+        remember_choice(v->model, v->effort, v->perm);
         if (v->proc && !v->busy_now) kill_program(v);
         update_chip(v);
     }), v);
@@ -1555,6 +1574,7 @@ void on_perm(GObject *dd, GParamSpec *, gpointer p) {
     auto *v = static_cast<View *>(p);
     guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(dd));
     v->perm = i < G_N_ELEMENTS(kPermIds) ? kPermIds[i] : "";
+    remember_choice(v->model, v->effort, v->perm);
     if (v->proc && !v->busy_now) kill_program(v);   // the next message starts it so (the same conversation)
 }
 
@@ -1795,6 +1815,16 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(isw), 220);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(isw), v->input);
     gtk_widget_set_hexpand(isw, TRUE);
+    // a new tab: the empty text view first says its line is 0 px high (it lays its text out later), so the line
+    // sat off the middle and the first letters were written above the frame; at least one line of its font
+    g_signal_connect(v->input, "map", G_CALLBACK(+[](GtkWidget *w, gpointer sw) {
+        PangoLayout *l = gtk_widget_create_pango_layout(w, "Ag");
+        int h = 0;
+        pango_layout_get_pixel_size(l, nullptr, &h);
+        g_object_unref(l);
+        h += gtk_text_view_get_top_margin(GTK_TEXT_VIEW(w)) + gtk_text_view_get_bottom_margin(GTK_TEXT_VIEW(w));
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), h);
+    }), isw);
     // the hint while it is empty (a text view has no placeholder of its own)
     GtkWidget *overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), isw);
@@ -1833,6 +1863,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         show_history(static_cast<View *>(p), GTK_WIDGET(b));
     }), v));
     v->model = g_model;
+    v->effort = g_effort;
     v->model_btn = gtk_button_new();
     {   // the label and the arrow of a drop-down (the same as the chip of the permissions next to it)
         GtkWidget *inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

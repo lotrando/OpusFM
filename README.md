@@ -452,8 +452,9 @@ with the output to expand. Before it changes anything it asks in the tab: **Allo
 Shift+Enter starts a new line, Esc (or the pause button) stops it. The head of the tab (as high as the path line
 of the lister, like the Tox and Torrents tabs) holds the clock that lists the earlier conversations, the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
 **effort**, how much Claude thinks: default / low / medium / high / extra high / max) and the permissions (ask before changes /
-edit files freely / only plan). Under the conversation is only the field to write in (three lines, growing with
-the text) with the microphone and the emoji inside it and Send beside it. The head of
+edit files freely / only plan); what you choose there is kept in the settings (Settings → Services → Claude: Model,
+Effort, Permissions) for new tabs. Under the conversation is only the field to write in (one line, growing with
+the text, like the Tox chat's) with the emoji and the microphone inside it and Send beside it. The head of
 the tab shows the limits of the subscription (`5 h 68 % · week 35 %`, the times of the resets in its tooltip;
 yellow from 85 %), updated with every answer. The clock lists the earlier conversations in the folder
 (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the terminal and of VS Code

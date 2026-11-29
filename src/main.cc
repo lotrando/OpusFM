@@ -1907,7 +1907,8 @@ struct ClaudeUi { GtkWidget *path = nullptr, *email = nullptr, *status = nullptr
 ClaudeUi g_clui;
 
 void claude_apply() {
-    claudepane::set_config(g_state.buttons.claude_path, g_state.buttons.claude_model, g_state.buttons.claude_perm);
+    claudepane::set_config(g_state.buttons.claude_path, g_state.buttons.claude_model, g_state.buttons.claude_perm,
+                           g_state.buttons.claude_effort);
     claudepane::set_voice(g_state.buttons.claude_voice_model, g_state.buttons.claude_voice_lang);
 }
 
@@ -2185,6 +2186,22 @@ GtkWidget *build_services_page() {
             claude_apply();
         }), const_cast<char **>(model_ids));
         gen_add(cl, entry_row("Model", dd));
+        static const char *const efforts[] = {"Claude's default", "Low", "Medium", "High", "Extra high", "Max", nullptr};
+        static const char *const effort_ids[] = {"", "low", "medium", "high", "xhigh", "max"};
+        GtkWidget *ef = gtk_drop_down_new_from_strings(efforts);
+        sel = 0;
+        for (guint i = 0; i < G_N_ELEMENTS(effort_ids); ++i)
+            if (g_state.buttons.claude_effort == effort_ids[i]) sel = i;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(ef), sel);
+        gtk_widget_set_tooltip_text(ef, "How much Claude thinks before it answers: more = better and slower");
+        g_signal_connect(ef, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer ids) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.claude_effort = i < 6 ? static_cast<const char *const *>(ids)[i] : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            claude_apply();
+        }), const_cast<char **>(effort_ids));
+        gen_add(cl, entry_row("Effort", ef));
         static const char *const perms[] = {"Ask before every change", "Edit files without asking, ask for commands",
                                             "Only plan, change nothing", nullptr};
         static const char *const perm_ids[] = {"", "acceptEdits", "plan"};
@@ -6039,7 +6056,14 @@ void on_app_activate(GtkApplication *app, gpointer) {
         FilePanel::path_at_bottom_ = early.path_pos != "top";
         FilePanel::status_at_bottom_ = early.status_pos != "top";
         FilePanel::auto_fit_ = early.fit_auto == "0" ? 0 : early.fit_auto == "reset" ? 2 : 1;
-        claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm);
+        claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm, early.claude_effort);
+        claudepane::on_choice([](const std::string &model, const std::string &effort, const std::string &perm) {
+            g_state.buttons.claude_model = model;     // a choice in a Claude tab: the new default, kept
+            g_state.buttons.claude_effort = effort;
+            g_state.buttons.claude_perm = perm;
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
         torrentpane::set_progress(early.torrent_compact);
         torrentpane::set_columns(early.torrent_cols, [](const std::string &w) {   // the widths of its columns
