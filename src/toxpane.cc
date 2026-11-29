@@ -19,6 +19,7 @@ void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 #include "dlgframe.hh"
 #include "fileops.hh"
 #include "voice.hh"
+#include "debuglog.hh"
 #include "filepanel.hh"
 #include "tox/audio.hpp"
 #include "tox/core.hpp"
@@ -596,9 +597,31 @@ bool start(GtkWindow *parent) {
 // a moment after it was added, a link preview or a picture that arrives, the "typing…" line, a taller window …
 // (a time limit after opening or sending was not enough: the last bubble ended behind the input panel). Scrolled
 // up to read older messages: left alone until scrolled to the end again.
+// To the end, after the layout in progress: set inside it (the "changed" of a new size) the scrollbar went to the
+// end but the content stayed where it was (the log showed value = end while an old message was on the screen). The
+// viewport is told to place its content again.
+void pin_to_end(GtkAdjustment *adj) {
+    if (g_object_get_data(G_OBJECT(adj), "opusfm-pin")) return;   // one is on the way
+    g_object_set_data(G_OBJECT(adj), "opusfm-pin", GINT_TO_POINTER(1));
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer p) -> gboolean {
+        auto *adj = GTK_ADJUSTMENT(p);
+        g_object_set_data(G_OBJECT(adj), "opusfm-pin", nullptr);
+        if (g_object_get_data(G_OBJECT(adj), "opusfm-at-end")) {
+            double end = gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj);
+            g_object_set_data(G_OBJECT(adj), "opusfm-moving", GINT_TO_POINTER(1));
+            gtk_adjustment_set_value(adj, end);
+            g_object_set_data(G_OBJECT(adj), "opusfm-moving", nullptr);
+            if (auto *vp = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(adj), "opusfm-viewport")))
+                gtk_widget_queue_allocate(vp);
+        }
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(adj), g_object_unref);
+}
+
 void keep_at_end(GtkWidget *scroller) {
     GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
     g_object_set_data(G_OBJECT(a), "opusfm-at-end", GINT_TO_POINTER(1));
+    g_object_set_data(G_OBJECT(a), "opusfm-viewport", gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scroller)));
     // Only the user leaves the end: the wheel / touchpad, the scrollbar, the keys. Every other move up is GTK's own
     // (a conversation built again after Contacts → back starts at its top): put back to the end.
     auto user_now = +[](gpointer adj) {
@@ -640,16 +663,12 @@ void keep_at_end(GtkWidget *scroller) {
         if (user) {                                              // the user: where they went is where they want to be
             g_object_set_data(G_OBJECT(adj), "opusfm-at-end", GINT_TO_POINTER(at));
         } else if (!at && g_object_get_data(G_OBJECT(adj), "opusfm-at-end")) {   // GTK moved it: back to the end
-            g_object_set_data(G_OBJECT(adj), "opusfm-moving", GINT_TO_POINTER(1));
-            gtk_adjustment_set_value(adj, end);
-            g_object_set_data(G_OBJECT(adj), "opusfm-moving", nullptr);
+            pin_to_end(adj);
         }
     }), nullptr);
     g_signal_connect(a, "changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {   // the size of the content / view
         if (!g_object_get_data(G_OBJECT(adj), "opusfm-at-end")) return;
-        g_object_set_data(G_OBJECT(adj), "opusfm-moving", GINT_TO_POINTER(1));
-        gtk_adjustment_set_value(adj, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
-        g_object_set_data(G_OBJECT(adj), "opusfm-moving", nullptr);
+        pin_to_end(adj);                                   // after this layout, not inside it
     }), nullptr);
 }
 
@@ -661,8 +680,7 @@ void stick_bottom(View *v) {
     gulong id = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(a), "opusfm-stick"));
     if (!id) {
         id = g_signal_connect(a, "changed", G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {
-            if (g_object_get_data(G_OBJECT(adj), "opusfm-stick-on"))
-                gtk_adjustment_set_value(adj, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+            if (g_object_get_data(G_OBJECT(adj), "opusfm-stick-on")) pin_to_end(adj);   // after the layout
         }), nullptr);
         g_object_set_data(G_OBJECT(a), "opusfm-stick", GSIZE_TO_POINTER(id));
     }
@@ -1084,6 +1102,10 @@ void build_chat(View *v) {
     v->scroller = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(v->scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->scroller), v->msgs);
+    // the viewport would scroll to a focused bubble (their text can be selected, so they take the focus): somewhere
+    // in the middle of the conversation when it is opened again
+    if (GtkWidget *vp = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(v->scroller)); vp && GTK_IS_VIEWPORT(vp))
+        gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(vp), FALSE);
     gtk_widget_set_vexpand(v->scroller, TRUE);
     gtk_box_append(GTK_BOX(v->root), v->scroller);
     keep_at_end(v->scroller);

@@ -1088,7 +1088,7 @@ bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
         if (!info) continue;
         if (!is_dotdot(info)) {
             char *nm = g_utf8_casefold(g_file_info_get_display_name(info), -1);
-            if (strncmp(nm, want, wlen) == 0) { set_cursor(i); found = true; }
+            if (strncmp(nm, want, wlen) == 0) { set_cursor(i); cursor_to_top(); found = true; }
             g_free(nm);
         }
         g_object_unref(info);
@@ -1961,6 +1961,26 @@ void FilePanel::select_position(guint pos) {
 }
 
 // Scroll to / focus a row in what is shown: the list or the grid of thumbnails.
+// Type-ahead: the row found goes to the top of the list (under the column titles), so what follows it is seen too.
+// After the scroll that showed it (one layout later): the focused row's place, the list moved by that much.
+void FilePanel::cursor_to_top() {
+    g_idle_add_once([](gpointer self) {
+        auto *p = static_cast<FilePanel *>(self);
+        if (p->grid_mode_ || !p->list_ || !gtk_widget_get_root(p->list_)) return;
+        GtkWidget *f = gtk_root_get_focus(gtk_widget_get_root(p->list_));
+        while (f && f != p->list_ && g_strcmp0(gtk_widget_get_css_name(f), "row") != 0) f = gtk_widget_get_parent(f);
+        if (!f || f == p->list_) return;
+        GtkAdjustment *a = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(p->list_));
+        GtkWidget *header = gtk_widget_get_first_child(p->list_);          // the column titles stay on top
+        graphene_point_t in{0, 0}, out;
+        if (!a || !gtk_widget_compute_point(f, p->list_, &in, &out)) return;
+        double head = header ? gtk_widget_get_height(header) : 0;
+        double v = gtk_adjustment_get_value(a) + (out.y - head);
+        double max = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+        gtk_adjustment_set_value(a, std::clamp(v, 0.0, std::max(0.0, max)));
+    }, this);
+}
+
 void FilePanel::scroll_view(guint pos, GtkListScrollFlags flags) {
     if (grid_mode_) gtk_grid_view_scroll_to(GTK_GRID_VIEW(grid_), pos, flags, nullptr);
     else gtk_column_view_scroll_to(GTK_COLUMN_VIEW(list_), pos, nullptr, flags, nullptr);

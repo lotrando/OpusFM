@@ -266,6 +266,7 @@ private:
     guint         git_timer_ = 0;
     void          refresh_git();
     void          scroll_view(guint pos, GtkListScrollFlags flags);   // in the list or the grid
+    void          cursor_to_top();                // the cursor's row to the top of the list (type-ahead found it)
     void          schedule_git();
     static void   on_git_done(GObject *src, GAsyncResult *res, gpointer data);
     std::string   git_branch_;                 // "main ↑2 ↓1" of the repository of this folder ("" = none)
