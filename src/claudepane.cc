@@ -1769,6 +1769,14 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_overlay_add_overlay(GTK_OVERLAY(frame), composer);
     gtk_overlay_set_measure_overlay(GTK_OVERLAY(frame), composer, TRUE);
     gtk_box_append(GTK_BOX(irow), frame);
+    {   // a click anywhere in the frame writes into the field (one line is only a thin strip in its middle)
+        GtkGesture *g = gtk_gesture_click_new();
+        g_signal_connect(g, "pressed", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            if (v->input && !gtk_widget_has_focus(v->input)) gtk_widget_grab_focus(v->input);
+        }), v);
+        gtk_widget_add_controller(frame, GTK_EVENT_CONTROLLER(g));
+    }
     GtkWidget *bar = head_chips;
     // the line in the middle of the frame (as in the entry); the hint starts where the cursor does
     constexpr int kPadX = 10, kPadY = 4;
