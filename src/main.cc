@@ -636,7 +636,7 @@ bool save_state(std::string *error = nullptr) {
 // The two listers keep their ratio whenever the window changes its width (maximized at the start, a second window
 // tiled beside it and closed again …): GtkPaned alone keeps the divider in pixels, so after a narrow moment it
 // stayed somewhere in the middle. A drag of the divider sets a new ratio.
-struct PanedRatio { double ratio = 0.5; int last_w = 0; bool setting = false; };
+struct PanedRatio { double ratio = 0.5; int last_w = 0; bool setting = false, dragging = false; };
 PanedRatio g_pratio;
 
 void paned_width_changed(GtkDrawingArea *, int w, int, gpointer) {
@@ -648,11 +648,35 @@ void paned_width_changed(GtkDrawingArea *, int w, int, gpointer) {
 }
 
 void paned_moved(GObject *o, GParamSpec *, gpointer) {
-    if (g_pratio.setting) return;
+    // only a drag of the divider by the user sets the ratio: while the window gets narrower GTK moves the divider
+    // itself (the listers must fit), and that must not become the new ratio
+    if (g_pratio.setting || !g_pratio.dragging) return;
     int w = gtk_widget_get_width(GTK_WIDGET(o));
-    // only a move at the same width is the user's (a resize moves it too, before the new width is known here)
-    if (w <= 0 || w != g_pratio.last_w) return;
+    if (w <= 0) return;
     g_pratio.ratio = std::clamp(static_cast<double>(gtk_paned_get_position(GTK_PANED(o))) / w, 0.1, 0.9);
+}
+
+// A press on the divider (the paned's "separator"): from now until the release the moves are the user's. A legacy
+// controller only watches the events: the paned's own drag takes the press, a gesture here would be cancelled.
+gboolean paned_event(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer) {
+    GdkEventType t = gdk_event_get_event_type(ev);
+    if (t == GDK_BUTTON_PRESS && gdk_button_event_get_button(ev) == GDK_BUTTON_PRIMARY) {
+        GtkWidget *paned = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+        double x = 0, y = 0;
+        gdk_event_get_position(ev, &x, &y);                  // in the surface: to the paned's coordinates
+        graphene_point_t in{static_cast<float>(x), static_cast<float>(y)}, out;
+        GtkWidget *root = GTK_WIDGET(gtk_widget_get_native(paned));
+        double sx = 0, sy = 0;
+        gtk_native_get_surface_transform(GTK_NATIVE(root), &sx, &sy);
+        in.x -= static_cast<float>(sx);
+        in.y -= static_cast<float>(sy);
+        GtkWidget *hit = nullptr;
+        if (gtk_widget_compute_point(root, paned, &in, &out)) hit = gtk_widget_pick(paned, out.x, out.y, GTK_PICK_DEFAULT);
+        g_pratio.dragging = hit && gtk_widget_get_css_name(hit) && std::strcmp(gtk_widget_get_css_name(hit), "separator") == 0;
+    } else if (t == GDK_BUTTON_RELEASE) {
+        g_pratio.dragging = false;
+    }
+    return FALSE;                                            // only watching
 }
 
 [[maybe_unused]] GtkWidget *info_label(const std::string &caption, const std::string &text) {
@@ -5681,6 +5705,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
     // a drawing area laid over the paned (it draws nothing, takes no clicks) reports the width ("resize")
     g_pratio.ratio = g_state.restored ? std::clamp(sv.ratio, 0.1, 0.9) : 0.5;
     g_signal_connect(paned, "notify::position", G_CALLBACK(paned_moved), nullptr);
+    {   // watching (not taking) the presses: one on the divider starts a drag of the user
+        GtkEventController *pe = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(pe, GTK_PHASE_CAPTURE);
+        g_signal_connect(pe, "event", G_CALLBACK(paned_event), nullptr);
+        gtk_widget_add_controller(paned, pe);
+    }
     GtkWidget *paned_box = gtk_overlay_new();
     gtk_widget_set_vexpand(paned_box, TRUE);
     gtk_overlay_set_child(GTK_OVERLAY(paned_box), paned);
