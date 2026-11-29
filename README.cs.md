@@ -368,8 +368,10 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
   víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,
   řádky, stavový řádek). **Průběh** (Settings → Services → Torrents): pruh pod názvem
-  (dva řádky), malé kolečko před názvem, které se plní podle průběhu, nebo nic; poslední dvě dávají jeden řádek
-  na torrent, vysoký stejně jako řádek listeru (Row spacing).
+  (dva řádky), malý prstenec před názvem, jehož čára se podle průběhu
+  vyplňuje dokola, nebo nic; poslední dvě dávají jeden řádek
+  na torrent, vysoký stejně jako řádek listeru (Row spacing). Prstenec, pruh i texty řádku jsou **zelené**, když je
+  torrent stažený, **žluté** při stahování a **červené** při chybě.
 - **Pravé tlačítko** na torrentu: menu Resume, Pause, **Verify local data** (Transmission znovu přečte soubory
   a porovná je s torrentem; poškozené nebo chybějící části se stáhnou znovu, řádek ukazuje „Checking … %“),
   Open folder a Remove.

@@ -359,9 +359,10 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
   torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite
   (path line, header, rows, status line).
-  **Progress** (Settings → Services → Torrents): a bar under the name (two lines), a small circle before the name
-  that fills up with the progress, or nothing; the last two give one line per torrent, as high as a lister row
-  (Row spacing).
+  **Progress** (Settings → Services → Torrents): a bar under the name (two lines), a small ring before the name
+  whose line goes round with the progress, or nothing; the last two give one line per torrent, as high as a lister row
+  (Row spacing). The ring, the bar and the texts of the row are **green** when complete, **yellow** while downloading and
+  **red** on an error.
 - **Right click** on a torrent: a menu with Resume, Pause, **Verify local data** (Transmission reads the files
   again and compares them with the torrent; damaged or missing parts download again, the row shows
   "Checking … %"), Open folder and Remove.

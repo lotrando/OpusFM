@@ -85,6 +85,13 @@ SoupSession *session() {
     return s;
 }
 
+// The colours of the state (the ring, the bar, the texts of the row): complete green, downloading yellow,
+// an error red (the GNOME palette, readable on a dark and a light theme)
+enum { kDone = 1, kLoading = 2, kFailed = 3 };
+const char *tone_colour(int tone) {
+    return tone == kDone ? "#33d17a" : tone == kLoading ? "#f6d32d" : tone == kFailed ? "#f66151" : nullptr;
+}
+
 struct Row {
     GtkWidget *row = nullptr, *name = nullptr, *info = nullptr, *bar = nullptr;
     GtkWidget *pie = nullptr;                     // the compact list: a 16×16 circle filled by the progress
@@ -95,6 +102,7 @@ struct Row {
     double down = 0, up = 0;                      // the speeds (the status line of a selection)
     std::string info_text;                        // the text after the name (the status line of one selected)
     std::string key;                              // the name as a sort key (natural order, case ignored)
+    int tone = 0;                                 // the colour of the progress: 0 the text's, kDone, kLoading, kFailed
 };
 
 struct View {
@@ -362,17 +370,20 @@ void draw_pie(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer) {
     double pct = r ? std::clamp(r->pct, 0.0, 1.0) : 0;
     GdkRGBA c;
     gtk_widget_get_color(GTK_WIDGET(area), &c);
-    double cx = w / 2.0, cy = h / 2.0, rad = std::min(w, h) / 2.0 - 1.5;
-    cairo_set_line_width(cr, 1.2);
-    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.55);
+    if (const char *tc = r ? tone_colour(r->tone) : nullptr) gdk_rgba_parse(&c, tc);
+    // a ring: a faint track all round, and over it the line drawn clockwise from the top as far as it is done
+    const double line = 2.5;
+    double cx = w / 2.0, cy = h / 2.0, rad = std::min(w, h) / 2.0 - line / 2 - 0.5;
+    cairo_set_line_width(cr, line);
+    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.22);
     cairo_arc(cr, cx, cy, rad, 0, 2 * G_PI);
     cairo_stroke(cr);
     if (pct > 0) {
-        cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.9);
-        cairo_move_to(cr, cx, cy);
-        cairo_arc(cr, cx, cy, rad - 1.0, -G_PI / 2, -G_PI / 2 + pct * 2 * G_PI);
-        cairo_close_path(cr);
-        cairo_fill(cr);
+        cairo_set_line_cap(cr, pct < 1.0 ? CAIRO_LINE_CAP_ROUND : CAIRO_LINE_CAP_BUTT);
+        cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha);
+        cairo_new_path(cr);
+        cairo_arc(cr, cx, cy, rad, -G_PI / 2, -G_PI / 2 + pct * 2 * G_PI);
+        cairo_stroke(cr);
     }
 }
 
@@ -534,6 +545,17 @@ void update(View *v, JsonObject *args) {
         info += error ? "Error: " + std::string(json_object_get_string_member_with_default(t, "errorString", "")) : status_text(r.status);
         if (r.status == 2 && !error)              // checking the data (Verify): how far
             info += " " + std::to_string(static_cast<int>(json_object_get_double_member_with_default(t, "recheckProgress", 0.0) * 100)) + " %";
+        int tone = error ? kFailed : pct >= 1.0 && r.status != 2 ? kDone : r.status == 4 ? kLoading : 0;
+        if (tone != r.tone && r.pie) gtk_widget_queue_draw(r.pie);
+        r.tone = tone;
+        // the class on the row (its texts) and on the bar
+        for (int k : {kDone, kLoading, kFailed}) {
+            const char *cls = k == kDone ? "torrent-done" : k == kLoading ? "torrent-loading" : "torrent-failed";
+            for (GtkWidget *w : {r.bar, gtk_widget_get_parent(r.bar)}) {
+                if (k == tone) gtk_widget_add_css_class(w, cls);
+                else gtk_widget_remove_css_class(w, cls);
+            }
+        }
         gtk_label_set_text(GTK_LABEL(r.info), info.c_str());
         r.info_text = info;
         gtk_widget_set_tooltip_text(r.row, (r.dir + "/" + r.title).c_str());
@@ -808,6 +830,14 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
             /* the rows of the list add nothing of their own: the height is the row's (Settings → Row spacing) */
             "list.torrent-list > row { padding: 0; min-height: 0; }"
             ".torrent-paused .torrent-name { opacity: 0.6; }"
+            /* the bar in the colour of the state (tone_colour) */
+            "progressbar.torrent-done > trough > progress { background-color: #33d17a; }"
+            "progressbar.torrent-loading > trough > progress { background-color: #f6d32d; }"
+            "progressbar.torrent-failed > trough > progress { background-color: #f66151; }"
+            /* the texts of the row too (not while selected: then the colour of the selection's text) */
+            "row:not(:selected) > .torrent-row.torrent-done label { color: #33d17a; }"
+            "row:not(:selected) > .torrent-row.torrent-loading label { color: #f6d32d; }"
+            "row:not(:selected) > .torrent-row.torrent-failed label { color: #f66151; }"
             ".torrent-state { padding: 10px; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
