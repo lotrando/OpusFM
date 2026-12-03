@@ -22,31 +22,13 @@ configuration files see [CONFIG.md](CONFIG.md).
 10. [Modules: tabs that are not folders](#10-modules-tabs-that-are-not-folders)
 11. [The button bar](#11-the-button-bar)
 12. [Making OpusFM your own: Settings](#12-making-opusfm-your-own-settings)
-13. [Safety nets: undo, reports, logs](#13-safety-nets-undo-reports-logs)
+13. [Safety nets: undo, reporting a problem, logs](#13-safety-nets-undo-reporting-a-problem-logs)
 14. [Keyboard cheat sheet](#14-keyboard-cheat-sheet)
 15. [Appendix: all functions for buttons](#15-appendix-all-functions-for-buttons)
 
 ---
 
 ## 1. A first look
-
-```
-┌──────────────── left lister ────────────────┐┌──────────────── right lister ───────────────┐
-│ [tab] [tab] [+]                              ││ [tab] [tab] [+]                              │
-│ /home/you/Pictures                  ▾ ◀ ▶    ││ /                                   ▾ ◀ ▶    │
-│ .. │ Name ^      Ext   Size   Modified  …    ││ .. │ Name ^      Ext   Size   Modified  …    │
-│ .. │ ..                                      ││ .. │ ..                                      │
-│ .. │ Holiday           <DIR>  2026-07-14     ││ .. │ boot              <DIR>  …              │
-│ .. │ photo.jpg   jpg   2.1 MB 2026-07-14     ││ .. │ etc               <DIR>  …              │
-│  12 folders, 30 files (3.0 GB) | 174 GB free ││  19 folders, 0 files | 754 GB free           │
-└──────────────────────────────────────────────┘└──────────────────────────────────────────────┘
-┌ path column ┐┌──────────────────────── button bar (bank 1) ────────────────────────────────┐
-│ ftp: server ││ F2 - Rename │ F3 - View │ F4 - Edit │ F5 - Copy │ F6 - Move │ …             │
-│ HOME        ││ Select All  │ …                                                            │
-│ DOCUMENTS   ││ …                                                                          │
-└─────────────┘└────────────────────────────────────────────────────────────────────────────┘
-  Thu 03.12.2026  15:55   |   Disk 174 GB free   |   RAM 9 GB / 64 GB   |   CPU 2 %   |   Kernel …
-```
 
 - **Two listers.** OpusFM always shows two folders side by side. The **active** lister has a colored frame;
   most functions work on it, and the **other** lister is the target (copy, move …). **Tab** switches between them,
@@ -476,16 +458,58 @@ Passwords and tokens always go into the **system keyring**, never into a file.
 
 ### About
 
-The version, the built-in parts and the libraries.
+The version, the built-in parts and the libraries, and the **Report a problem…** button (see
+[Reporting a problem](#reporting-a-problem)).
 
-## 13. Safety nets: undo, reports, logs
+## 13. Safety nets: undo, reporting a problem, logs
 
 - **Undo (Ctrl+Z):** takes back the last file operation (OpusFM remembers the last 3): copies go to the trash,
   moves and renames go back, trashed files come back, a new empty folder or file is removed. It asks first and never
   overwrites anything. A permanent delete (Shift+Delete) cannot be undone.
-- **Report a problem:** writes (or dictates) what happened and sends it to the developer with the log and, if you
-  want, a picture of the OpusFM window. You see exactly what goes; nothing leaves without the Send button. After a
-  crash OpusFM offers it by itself at the next start.
+
+### Reporting a problem
+
+When something does not work, OpusFM crashes or the window freezes, tell the developer straight from OpusFM.
+It takes a minute and needs no account, no setup and no mail program.
+
+**How to open it**
+
+- the **right mouse button on Settings** in the default button bar (its second half is **Error Report**), or the
+  function `report` on any button of your own,
+- Settings → About → **Report a problem…**,
+- by itself: when the last run of OpusFM ended by a crash or a freeze, the next start opens the dialog
+  ("OpusFM ended unexpectedly"). *Not now* closes it and nothing is sent.
+
+**What you fill in**
+
+1. **What happened**, and what you were doing just before. Write it, or click the **microphone** and say it
+   (shown when dictation works on your computer, the same as in the Claude tab). Any language is fine.
+2. **Your e-mail**, if you want to know when it is fixed. It is not needed; without it the report is anonymous.
+3. **A picture** (optional): *Attach a picture of the OpusFM window* takes a picture of the OpusFM window only,
+   nothing else of your screen. *Attach a picture…* adds a screenshot you made yourself (PNG or JPEG), useful after
+   a crash, when the window is gone.
+
+**What is sent.** Open *What will be sent* to see all of it: the version of OpusFM, its built-in parts, GTK, the
+kernel and the desktop, and the end of the log (`debug.log`, with the log of the previous run after a crash). The
+log can hold names of your files and folders; look at it before you send. **Nothing leaves without the Send
+button.**
+
+**After sending** OpusFM shows the number of your report, e.g. *"Thank you! Your report is #42"*. When the same bug
+was already reported by someone else, your report is joined to that one, so the developer sees how many people it
+hits. Without a connection the report is saved (`~/.local/share/opusfm/reports/pending/`) and goes by itself at the
+next start of OpusFM.
+
+**Who reads it.** Reports go to the OpusFM server (`api.opusfm.works`) and **nothing of them is made public**.
+They are read by Claude (Claude Opus), an AI model made by Anthropic: it sorts out duplicates, finds the cause in the
+code and writes the fix. Miroslav Klika, the author of OpusFM, decides what is fixed first and tests every fix
+thoroughly before it is released. When the bug is fixed and you left your e-mail, you get one mail: *"your report
+#42 is fixed in 0.8.x"* with how to update. The release notes name the fixed reports too ("Fixed #42 …").
+
+**Even small things count:** a button that does something odd, a slow folder, an idea. Everybody works differently,
+so your report finds what the developer never would.
+
+### When something goes wrong
+
 - **The log:** `~/.config/opusfm/debug.log` (this run) and `debug.1.log` (the run before).
 - **A frozen window:** when the window does not answer for 10 seconds (a USB stick or a server that hangs), a
   watchdog inside OpusFM writes into the log what OpusFM was waiting for, at once and onto the disk, so it survives

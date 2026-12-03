@@ -8,6 +8,17 @@ s tlačítky se dá celá nastavit. K tomu má vestavěný prohlížeč a editor
 přehrávač (mpv), Markdown viewer, náhledové okno, terminál, připojení k serverům (SFTP, FTP, SMB,
 WebDAV) a hromadné přejmenování.
 
+![Dva listery, řádek cesty, stavové řádky a banka barevných tlačítek](docs/screenshots/lists.webp)
+
+| | |
+|---|---|
+| ![Tentýž OpusFM v jiné paletě](docs/screenshots/palette-2.webp) | ![Tentýž OpusFM v další paletě](docs/screenshots/palette-3.webp) |
+| Totéž okno v jiné paletě | …a v další |
+| ![Editor textu s barevnou syntaxí](docs/screenshots/editor.webp) | ![Vestavěný přehrávač videa](docs/screenshots/player.webp) |
+| Editor: barevná syntaxe, hledání, záložky | Vestavěný přehrávač (libmpv) |
+| ![Živý náhled HTML stránky](docs/screenshots/html.webp) | ![Dialog kopírování](docs/screenshots/copy.webp) |
+| Živý náhled HTML: obnoví se při uložení | Kopírování: než začne, vidíš, co jde a kam |
+
 > Dokumentace odpovídá verzi 0.8.x. Verzi zjistíš příkazem `opusfm --version`. V programu ji otevře
 > funkce *Documentation* (klávesa F1); soubor se instaluje do `/usr/share/opusfm/README.md`.
 
@@ -902,7 +913,7 @@ se pamatují (společně pro všechny záložky), dokud se složka nezmění.
   Bez připojení hlášení počká a odejde při dalším spuštění. Formát: [docs/report-api.md](docs/report-api.md).
   Nic z hlášení není veřejné. Hlášení čte **Claude** (Claude Opus), AI model od společnosti Anthropic: třídí
   duplikáty, najde příčinu v kódu a napíše opravu. **Miroslav Klika**, autor OpusFM, rozhoduje, co se opraví
-  nejdřív, a každou opravu před vydáním důkladně vyzkouší.
+  nejdřív, a každou opravu před vydáním důkladně vyzkouší. Krok za krokem: [návod](docs/MANUAL.md#reporting-a-problem).
 - **Záznam:** `~/.config/opusfm/debug.log` (předchozí spuštění: `debug.1.log`) zaznamenává, co program dělá,
   se skutečným časem, varováními GTK a po pádu i s místem v kódu, kde se to stalo.
 - **GIF obrázky se neukazují:** gdk-pixbuf bez načítání GIF (`x11-libs/gdk-pixbuf[gif]`; USE flag `gif`

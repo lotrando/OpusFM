@@ -703,6 +703,11 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     gtk_box_append(GTK_BOX(list_row), up_strip_);
     gtk_box_append(GTK_BOX(list_row), sw);
     all_panels_.insert(this);
+    // At the quit the window (and the widgets of this panel) go before the panel itself: from then on nothing that
+    // answers later (the free space asked in the background …) may touch them.
+    g_signal_connect(root_, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer self) {
+        all_panels_.erase(static_cast<FilePanel *>(self));
+    }), this);
     apply_up_mode();
     gtk_box_append(GTK_BOX(root_), list_row);
     relayout();

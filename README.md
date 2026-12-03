@@ -8,12 +8,16 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 
 *Česká dokumentace: [README.cs.md](README.cs.md).*
 
-![Two listers, the path column and the button bar](docs/screenshots/lists.png)
+![Two listers, the path line, the status lines and the bank of coloured buttons](docs/screenshots/lists.webp)
 
 | | |
 |---|---|
-| ![Grid of thumbnails with a preview in the other lister](docs/screenshots/grid-preview.png) | ![The built-in player](docs/screenshots/player.png) |
-| Grid of thumbnails, the picture in the other lister | The built-in player (libmpv) |
+| ![The same OpusFM in another palette](docs/screenshots/palette-2.webp) | ![The same OpusFM in yet another palette](docs/screenshots/palette-3.webp) |
+| The same window in another palette | …and in another one |
+| ![The text editor with syntax colours](docs/screenshots/editor.webp) | ![The built-in video player](docs/screenshots/player.webp) |
+| The editor: syntax colours, find, tabs | The built-in player (libmpv) |
+| ![A live preview of an HTML page](docs/screenshots/html.webp) | ![The copy dialog](docs/screenshots/copy.webp) |
+| A live HTML preview: it refreshes as you save | Copying: you see what goes where before it starts |
 
 > The documentation matches version 0.8.x (`opusfm --version`). In the program it opens with the
 > *Documentation* function (F1); the file is installed to `/usr/share/opusfm/README.md`.
@@ -771,7 +775,7 @@ The sources are split by what they are (`meson.build` lists them the same way; e
   goes at the next start. The format: [docs/report-api.md](docs/report-api.md). Nothing of a report is made public.
   Reports are read by **Claude** (Claude Opus), an AI model made by Anthropic: it sorts out duplicates, finds the
   cause in the code and writes the fix. **Miroslav Klika**, the author of OpusFM, decides what is fixed first and
-  tests every fix thoroughly before it is released.
+  tests every fix thoroughly before it is released. Step by step: [the User Guide](docs/MANUAL.md#reporting-a-problem).
 - **The log:** `~/.config/opusfm/debug.log` (the run before: `debug.1.log`) records what the program does, with
   the time of day, the warnings of GTK and, after a crash, the place in the code where it happened.
 - **GIF pictures are not shown:** gdk-pixbuf without its gif loader (`x11-libs/gdk-pixbuf[gif]`; the USE flag
