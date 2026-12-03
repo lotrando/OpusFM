@@ -18,6 +18,12 @@ inline void ensure_css() {
         ".gen-card { border: 1px solid alpha(currentColor, 0.18); border-radius: 8px; padding: 10px 14px 12px 14px; }"
         ".gen-card-title { font-weight: bold; margin-bottom: 4px; }"
         ".gen-note { opacity: 0.6; font-size: 90%; }"
+        /* the short description under an option (tip() in main.cc) */
+        /* muted by the colour, not by opacity (an opacity layer cut off the top pixel of the letters) */
+        /* a whole pixel size: at 85 % the top strokes of E, F, T fell between two pixels and faded away */
+        ".opt-help { color: alpha(currentColor, 0.62); font-size: 11px; padding-top: 2px; margin-top: 0; margin-bottom: 6px; }"
+        /* under a check box: close to its text (the check box has its own space below) */
+        ".opt-help.under-check { margin-top: -10px; }"
         /* a Save / Apply button for a moment after a successful save */
         "button.saved-flash, button.saved-flash:hover { background: @success_color; color: white; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),

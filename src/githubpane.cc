@@ -78,6 +78,7 @@ struct Repo {
 struct View {
     FilePanel *panel = nullptr;
     GtkWidget *root = nullptr, *list = nullptr, *title = nullptr, *state = nullptr, *search = nullptr;
+    GtkWidget *head = nullptr, *body = nullptr, *status = nullptr;   // laid out like the lister's rows (arrange)
     std::vector<Repo> repos;                 // shown now
     std::vector<Repo> mine;                  // your repositories (kept while the search is shown)
     std::vector<Repo> loading;               // pages read so far
@@ -109,49 +110,103 @@ std::string str(JsonObject *o, const char *m) {
     return json_object_get_string_member_with_default(o, m, "");
 }
 
+// ---- laid out like a lister (as the Torrents tab): a sort bar like the column titles, one line per repository,
+// the values under their titles, the status line at the bottom
+
+struct Column { const char *title, *sort; int width; };
+const Column kColumns[] = {
+    {"Name", "name", 0},
+    {"Language", "language", 120},
+    {"Stars", "stars", 80},
+    {"Updated", "updated", 110},
+    {"Visibility", "visibility", 100},
+};
+constexpr int kCellStart = 9, kCellEnd = 8;        // like the header's buttons (see torrentpane)
+std::string g_sort = "updated";                    // the column; "-" before it = the other way round
+
+GtkWidget *cell(GtkWidget *row, int col, const std::string &text, const char *css) {
+    GtkWidget *l = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+    gtk_label_set_single_line_mode(GTK_LABEL(l), TRUE);
+    gtk_label_set_width_chars(GTK_LABEL(l), 1);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 1);
+    gtk_widget_set_margin_start(l, kCellStart);
+    gtk_widget_set_margin_end(l, kCellEnd);
+    gtk_widget_set_size_request(l, kColumns[col].width - kCellStart - kCellEnd, -1);
+    if (css) gtk_widget_add_css_class(l, css);
+    gtk_box_append(GTK_BOX(row), l);
+    return l;
+}
+
 GtkWidget *repo_row(const Repo &r, bool full) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_add_css_class(box, "gh-row");
-    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *name = gtk_label_new((full && !r.full_name.empty() ? r.full_name : r.name).c_str());
-    gtk_widget_add_css_class(name, "gh-name");
-    gtk_label_set_xalign(GTK_LABEL(name), 0.0f);
-    gtk_box_append(GTK_BOX(top), name);
-    if (r.priv) {
-        GtkWidget *b = gtk_label_new("private");
-        gtk_widget_add_css_class(b, "gh-badge");
-        gtk_box_append(GTK_BOX(top), b);
-    }
-    if (r.fork) {
-        GtkWidget *b = gtk_label_new("fork");
-        gtk_widget_add_css_class(b, "gh-badge");
-        gtk_box_append(GTK_BOX(top), b);
-    }
-    GtkWidget *fill = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_hexpand(fill, TRUE);
-    gtk_box_append(GTK_BOX(top), fill);
-    std::string info;
-    if (!r.language.empty()) info = r.language + "  ·  ";
-    info += "★ " + std::to_string(r.stars);
-    if (r.pushed.size() >= 10) info += "  ·  " + r.pushed.substr(0, 10);
-    GtkWidget *in = gtk_label_new(info.c_str());
-    gtk_widget_add_css_class(in, "dim-label");
-    gtk_box_append(GTK_BOX(top), in);
-    gtk_box_append(GTK_BOX(box), top);
-    {   // always a second line, so every row is as high (a space when there is no description)
-        GtkWidget *d = gtk_label_new(r.description.empty() ? "No description" : r.description.c_str());
-        gtk_label_set_xalign(GTK_LABEL(d), 0.0f);
-        gtk_label_set_ellipsize(GTK_LABEL(d), PANGO_ELLIPSIZE_END);
-        gtk_widget_add_css_class(d, "dim-label");
-        if (r.description.empty()) gtk_widget_add_css_class(d, "gh-nodesc");
-        gtk_box_append(GTK_BOX(box), d);
-    }
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(box, "gh-lrow");
+    // Name: "name – description"
+    GtkWidget *nm = gtk_label_new(nullptr);
+    gchar *n = g_markup_escape_text((full && !r.full_name.empty() ? r.full_name : r.name).c_str(), -1);
+    gchar *d = g_markup_escape_text(r.description.c_str(), -1);
+    std::string markup = std::string("<b>") + n + "</b>" +
+                         (r.description.empty() ? "" : std::string("  –  <span alpha=\"65%\">") + d + "</span>");
+    g_free(n);
+    g_free(d);
+    gtk_label_set_markup(GTK_LABEL(nm), markup.c_str());
+    gtk_label_set_xalign(GTK_LABEL(nm), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(nm), PANGO_ELLIPSIZE_END);
+    gtk_label_set_single_line_mode(GTK_LABEL(nm), TRUE);
+    gtk_label_set_width_chars(GTK_LABEL(nm), 1);
+    gtk_label_set_max_width_chars(GTK_LABEL(nm), 1);
+    gtk_widget_set_hexpand(nm, TRUE);
+    gtk_widget_set_margin_start(nm, kCellStart);
+    gtk_widget_set_margin_end(nm, kCellEnd);
+    gtk_box_append(GTK_BOX(box), nm);
+    cell(box, 1, r.language, "dim-label");
+    cell(box, 2, "★ " + std::to_string(r.stars), "dim-label");
+    cell(box, 3, r.pushed.size() >= 10 ? r.pushed.substr(0, 10) : r.pushed, "dim-label");
+    cell(box, 4, std::string(r.priv ? "private" : "public") + (r.fork ? " · fork" : ""), r.priv ? "gh-private" : "dim-label");
     GtkWidget *row = gtk_list_box_row_new();
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
     return row;
 }
 
+// The repositories in the order of the sort bar (the usual way: name A → Z, the others more / newer first).
+void sort_repos(std::vector<Repo> &rs) {
+    bool rev = !g_sort.empty() && g_sort[0] == '-';
+    std::string k = rev ? g_sort.substr(1) : g_sort;
+    auto by_name = [](const Repo &a, const Repo &b) { return g_utf8_collate(a.name.c_str(), b.name.c_str()); };
+    std::stable_sort(rs.begin(), rs.end(), [&](const Repo &a, const Repo &b) {
+        int c = 0;
+        if (k == "language") c = g_utf8_collate(a.language.c_str(), b.language.c_str());
+        else if (k == "stars") c = a.stars > b.stars ? -1 : a.stars < b.stars ? 1 : 0;
+        else if (k == "updated") c = a.pushed > b.pushed ? -1 : a.pushed < b.pushed ? 1 : 0;
+        else if (k == "visibility") c = (a.priv != b.priv) ? (a.priv ? -1 : 1) : (a.fork != b.fork ? (a.fork ? 1 : -1) : 0);
+        if (c == 0) c = by_name(a, b);
+        return rev ? c > 0 : c < 0;
+    });
+}
+
+// The status line: how many, private / forks; the selected one: its full name and description.
+void update_status(View *v) {
+    if (!v->status) return;
+    std::string s;
+    GtkListBoxRow *sel = gtk_list_box_get_selected_row(GTK_LIST_BOX(v->list));
+    int idx = sel ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(sel), "repo")) : -1;
+    if (idx >= 0 && static_cast<size_t>(idx) < v->repos.size()) {
+        const Repo &r = v->repos[static_cast<size_t>(idx)];
+        s = (r.full_name.empty() ? r.name : r.full_name) + (r.description.empty() ? "" : "  ·  " + r.description);
+    } else {
+        int priv = 0, forks = 0;
+        for (const Repo &r : v->repos) { priv += r.priv; forks += r.fork; }
+        s = std::to_string(v->repos.size()) + " repositories";
+        if (priv) s += "  ·  " + std::to_string(priv) + " private";
+        if (forks) s += "  ·  " + std::to_string(forks) + " forks";
+    }
+    s += "  ·  Enter clones into the other lister (or opens it)";
+    gtk_label_set_text(GTK_LABEL(v->status), s.c_str());
+}
+
 void fill(View *v) {
+    sort_repos(v->repos);
     while (GtkWidget *c = gtk_widget_get_first_child(v->list)) gtk_list_box_remove(GTK_LIST_BOX(v->list), c);
     for (size_t i = 0; i < v->repos.size(); ++i) {
         GtkWidget *row = repo_row(v->repos[i], v->global);
@@ -160,9 +215,69 @@ void fill(View *v) {
     }
     std::string who = g_token.empty() ? g_user : (g_user.empty() ? std::string("you") : g_user);
     if (v->global) gtk_label_set_text(GTK_LABEL(v->title), v->search_title.c_str());
-    else gtk_label_set_text(GTK_LABEL(v->title), ("GitHub: " + who + "  ·  " + std::to_string(v->repos.size()) + " repositories").c_str());
+    else gtk_label_set_text(GTK_LABEL(v->title), (who + "  ·  " + std::to_string(v->repos.size()) + " repositories").c_str());
     if (GtkListBoxRow *first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(v->list), 0))
         gtk_list_box_select_row(GTK_LIST_BOX(v->list), first);
+    update_status(v);
+}
+
+void on_sort(GtkSorter *sorter, GtkSorterChange, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    if (v->dead) return;
+    GtkColumnViewColumn *col = gtk_column_view_sorter_get_primary_sort_column(GTK_COLUMN_VIEW_SORTER(sorter));
+    auto *id = col ? static_cast<const char *>(g_object_get_data(G_OBJECT(col), "sort-id")) : nullptr;
+    if (!id) return;
+    bool asc = gtk_column_view_sorter_get_primary_sort_order(GTK_COLUMN_VIEW_SORTER(sorter)) == GTK_SORT_ASCENDING;
+    bool usual = (std::string(id) == "name" || std::string(id) == "language") == asc;
+    std::string order = usual ? id : std::string("-") + id;
+    if (order == g_sort) return;
+    g_sort = order;
+    fill(v);
+}
+
+void sort_setup(GtkSignalListItemFactory *, GObject *, gpointer) {}
+
+GtkWidget *sort_bar(View *v) {
+    GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
+    GtkWidget *cv = gtk_column_view_new(empty);
+    gtk_widget_set_focusable(cv, FALSE);
+    gtk_widget_set_vexpand(cv, FALSE);
+    bool rev = !g_sort.empty() && g_sort[0] == '-';
+    std::string key = rev ? g_sort.substr(1) : g_sort;
+    bool alpha = key == "name" || key == "language";
+    GtkColumnViewColumn *start = nullptr;
+    for (const Column &c : kColumns) {
+        GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+        g_signal_connect(f, "setup", G_CALLBACK(sort_setup), nullptr);
+        GtkColumnViewColumn *col = gtk_column_view_column_new(c.title, f);
+        g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(c.sort));
+        gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
+        if (c.width == 0) gtk_column_view_column_set_expand(col, TRUE);
+        else gtk_column_view_column_set_fixed_width(col, c.width);
+        gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
+        if (key == c.sort) start = col;
+        g_object_unref(col);
+    }
+    if (start) gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(cv), start,
+                                              (alpha != rev) ? GTK_SORT_ASCENDING : GTK_SORT_DESCENDING);
+    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(cv)), "changed", G_CALLBACK(on_sort), v);
+    return cv;
+}
+
+// The rows in the order of the lister's (the path line and the status line at the top or the bottom).
+void arrange(View *v) {
+    if (!v->head || !v->status || !v->body) return;
+    GtkWidget *prev = nullptr;
+    auto put = [&](GtkWidget *w) {
+        gtk_box_reorder_child_after(GTK_BOX(v->root), w, prev);
+        prev = w;
+    };
+    if (!FilePanel::path_at_bottom_) put(v->head);
+    if (!FilePanel::status_at_bottom_) put(v->status);
+    put(v->body);
+    if (FilePanel::status_at_bottom_) put(v->status);
+    if (FilePanel::path_at_bottom_) put(v->head);
+    gtk_widget_set_margin_bottom(v->status, gtk_widget_get_next_sibling(v->status) ? 0 : 6);
 }
 
 void load_page(View *v, int page);
@@ -862,11 +977,13 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
         css = true;
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp,
-            ".gh-head { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.15); }"
+            /* the head stands where the lister has its path line (as high: create), the sort bar under it */
+            ".gh-head { padding: 0 10px; }"
             ".gh-head .title { font-weight: 700; }"
-            ".gh-row { padding: 6px 10px; }"
-            ".gh-name { font-weight: 700; }"
-            ".gh-badge { font-size: 80%; padding: 0 6px; border-radius: 8px; border: 1px solid alpha(currentColor, 0.4); }"
+            /* one line: the top and bottom come from main (apply_ui_css); the cells have the header's sides */
+            ".gh-lrow { padding-left: 0; padding-right: 0; }"
+            "list.gh-list > row { padding: 0; min-height: 0; }"
+            "row:not(:selected) > .gh-lrow label.gh-private { color: #ffa348; }"
             ".gh-state { padding: 10px; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -874,13 +991,19 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     }
     auto *v = new View;
     v->panel = panel;
-    v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);   // the gap between the rows of the lister
 
-    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_widget_add_css_class(head, "gh-head");
-    v->title = gtk_label_new("GitHub");
-    gtk_widget_add_css_class(v->title, "title");
+    GtkWidget *name = gtk_label_new("GitHub");
+    gtk_widget_add_css_class(name, "title");
+    gtk_box_append(GTK_BOX(head), name);
+    v->title = gtk_label_new("");                        // who · how many (fill), or what was searched
+    gtk_widget_add_css_class(v->title, "dim-label");
     gtk_label_set_xalign(GTK_LABEL(v->title), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(v->title), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(v->title), 1);
+    gtk_widget_set_margin_start(v->title, 8);
     gtk_widget_set_hexpand(v->title, TRUE);
     gtk_box_append(GTK_BOX(head), v->title);
     v->btn_mine = gtk_toggle_button_new_with_label("Mine");
@@ -902,24 +1025,30 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_widget_set_size_request(v->search, 220, -1);
     g_signal_connect(v->search, "search-changed", G_CALLBACK(on_search), v);
     gtk_box_append(GTK_BOX(head), v->search);
-    GtkWidget *hint = gtk_label_new("Enter clones into the other lister (or opens it)");
-    gtk_label_set_width_chars(GTK_LABEL(hint), 10);
-    gtk_widget_add_css_class(hint, "dim-label");
-    gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
-    gtk_box_append(GTK_BOX(head), hint);
     gtk_box_append(GTK_BOX(head), head_button("opusfm-add-symbolic", "New repository on GitHub (then cloned)", G_CALLBACK(on_btn_new), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-download-symbolic", "Clone / open (Enter)", G_CALLBACK(on_btn_open), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-trash-symbolic", "Delete the repository on GitHub (Delete; asks for its name)", G_CALLBACK(on_btn_delete), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-refresh-symbolic", "Load the list again", G_CALLBACK(on_btn_reload), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-folder-symbolic", "Close: this tab shows a folder again", G_CALLBACK(on_btn_folder), v));
     gtk_box_append(GTK_BOX(v->root), head);
+    // as high as the path line of the lister, measured when shown (fonts may have changed meanwhile)
+    g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (v->panel) gtk_widget_set_size_request(w, -1, v->panel->path_row_height());
+        arrange(v);                                      // the layout settings may have changed meanwhile
+    }), v);
+    v->head = head;
+    v->body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);  // the sort bar and the list: one block, like the lister's
+    gtk_widget_set_vexpand(v->body, TRUE);
+    gtk_box_append(GTK_BOX(v->root), v->body);
+    gtk_box_append(GTK_BOX(v->body), sort_bar(v));
 
     v->state = gtk_label_new("");
     gtk_widget_add_css_class(v->state, "gh-state");
     gtk_label_set_wrap(GTK_LABEL(v->state), TRUE);
     gtk_label_set_xalign(GTK_LABEL(v->state), 0.0f);
     gtk_widget_set_visible(v->state, FALSE);
-    gtk_box_append(GTK_BOX(v->root), v->state);
+    gtk_box_append(GTK_BOX(v->body), v->state);
 
     v->progress = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(v->progress, "gh-state");
@@ -933,9 +1062,13 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_box_append(GTK_BOX(v->progress), v->bar);
     gtk_box_append(GTK_BOX(v->progress), cancel);
     gtk_widget_set_visible(v->progress, FALSE);
-    gtk_box_append(GTK_BOX(v->root), v->progress);
+    gtk_box_append(GTK_BOX(v->body), v->progress);
 
     v->list = gtk_list_box_new();
+    gtk_widget_add_css_class(v->list, "gh-list");
+    g_signal_connect(v->list, "row-selected", G_CALLBACK(+[](GtkListBox *, GtkListBoxRow *, gpointer p) {
+        update_status(static_cast<View *>(p));
+    }), v);
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(v->list), GTK_SELECTION_BROWSE);
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(v->list), FALSE);
     gtk_list_box_set_filter_func(GTK_LIST_BOX(v->list), filter_row, v, nullptr);
@@ -951,7 +1084,19 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     if (GtkWidget *vp = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(sw)); vp && GTK_IS_VIEWPORT(vp))
         gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(vp), FALSE);
     gtk_widget_set_vexpand(sw, TRUE);
-    gtk_box_append(GTK_BOX(v->root), sw);
+    gtk_box_append(GTK_BOX(v->body), sw);
+
+    // the status line: the same look and place as the lister's (Settings → the status line at the top / bottom)
+    v->status = gtk_label_new("");
+    gtk_widget_add_css_class(v->status, "pane-status");
+    gtk_label_set_xalign(GTK_LABEL(v->status), 0.5f);
+    gtk_widget_set_hexpand(v->status, TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(v->status), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_width_chars(GTK_LABEL(v->status), 1);
+    gtk_widget_set_margin_start(v->status, 6);
+    gtk_widget_set_margin_end(v->status, 6);
+    gtk_box_append(GTK_BOX(v->root), v->status);
+    arrange(v);
 
     g_object_set_data(G_OBJECT(v->root), "focus", v->list);
     g_object_set_data(G_OBJECT(v->root), "github-view", v);

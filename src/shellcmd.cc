@@ -1,5 +1,6 @@
 #include <sys/wait.h>
 #include "dlgframe.hh"
+#include "taskbar.hh"
 #include "termwin.hh"
 #include "stripes.hh"
 #include "shellcmd.hh"
@@ -290,11 +291,15 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
     gtk_label_set_xalign(GTK_LABEL(j->label), 0);
     gtk_widget_add_css_class(j->label, "dim-label");
     GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *hide = gtk_button_new_with_label("Hide (keeps running)");
     GtkWidget *btns = dlgframe::button_row();
-    gtk_box_append(GTK_BOX(btns), cancel);
+    // Minimise: into the strip of the main window, a click there brings it back; without the strip: Hide
+    GtkWidget *hide = taskbar::button(GTK_WINDOW(win), name, j->bar);
+    if (!hide) {
+        hide = gtk_button_new_with_label("Hide (keeps running)");
+        g_signal_connect_swapped(hide, "clicked", G_CALLBACK(gtk_window_destroy), win);
+    }
     gtk_box_append(GTK_BOX(btns), hide);
-    g_signal_connect_swapped(hide, "clicked", G_CALLBACK(gtk_window_destroy), win);
+    gtk_box_append(GTK_BOX(btns), cancel);
     gtk_box_append(GTK_BOX(box), bar_row);
     gtk_box_append(GTK_BOX(box), j->label);
     gtk_box_append(GTK_BOX(outer), box);
@@ -310,13 +315,13 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
         auto &jp = *static_cast<JobP *>(d);
         jp->win = jp->bar = jp->label = jp->pct = nullptr;
     }), new JobP(j), [](gpointer d, GClosure *) { delete static_cast<JobP *>(d); }, G_CONNECT_DEFAULT);
-    {   // Esc = Hide
+    {   // Esc = Minimise (Hide without the strip)
         GtkEventController *k = gtk_event_controller_key_new();
-        g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType, gpointer w) -> gboolean {
+        g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType, gpointer h) -> gboolean {
             if (kv != GDK_KEY_Escape) return FALSE;
-            gtk_window_destroy(GTK_WINDOW(w));
+            g_signal_emit_by_name(h, "clicked");
             return TRUE;
-        }), win);
+        }), hide);
         gtk_widget_add_controller(win, k);
     }
     // Shown a little later: the question dialog that started this is just closing, and a window presented

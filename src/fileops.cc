@@ -5,6 +5,7 @@
 #include "filepanel.hh"
 #include <utility>
 #include "dlgframe.hh"
+#include "taskbar.hh"
 
 #include <algorithm>
 #include <vector>
@@ -1102,6 +1103,18 @@ void Job::launch() {
     GtkWidget *brow = dlgframe::button_row();
     GtkWidget *cancel_btn = gtk_button_new_with_label("Cancel");
     g_signal_connect_swapped(cancel_btn, "clicked", G_CALLBACK(+[](Job *j) { j->cancel_clicked(); }), this);
+    {   // Minimise: into the strip of the main window ("Copying film.mkv", "Deleting 12 items")
+        std::string what = kind == Kind::Copy ? "Copying" : kind == Kind::Move ? "Moving"
+                         : kind == Kind::Trash ? "To trash" : "Deleting";
+        if (sources.size() == 1) {
+            gchar *bn = g_file_get_basename(sources[0]);
+            what += std::string(" ") + (bn ? bn : "");
+            g_free(bn);
+        } else {
+            what += " " + std::to_string(sources.size()) + " items";
+        }
+        if (GtkWidget *mb = taskbar::button(GTK_WINDOW(win), what, bar)) gtk_box_append(GTK_BOX(brow), mb);
+    }
     gtk_box_append(GTK_BOX(brow), cancel_btn);
     gtk_box_append(GTK_BOX(outer), box);
     gtk_box_append(GTK_BOX(outer), brow);
@@ -1191,6 +1204,7 @@ gboolean Job::tick(gpointer self) {
 }
 
 void Job::show_prompt() {
+    taskbar::restore(GTK_WINDOW(win));               // minimised: a question needs the window
     std::string title, msg;
     std::vector<std::string> choices;
     {

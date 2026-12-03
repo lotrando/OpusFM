@@ -14,3 +14,6 @@ compile_commands.json
 
 # notes for Claude (only on this computer)
 CLAUDE.md
+
+# palette pictures (their colours are in src/palette.cc)
+data/Palettes/

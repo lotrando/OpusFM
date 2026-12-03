@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#bebebe" fill-rule="evenodd" d="M1 3h6.5v10H1zM8.5 3H15v10H8.5zM10 4.5v7h3.5v-7z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#bebebe" d="M 6,3 C 4.3549904,3 3,4.3549904 3,6 v 12 c 0,1.64501 1.3549904,3 3,3 h 12 c 1.64501,0 3,-1.35499 3,-3 V 6 C 21,4.3549904 19.64501,3 18,3 Z m 0,2 h 12 c 0.564129,0 1,0.4358706 1,1 v 12 c 0,0.564129 -0.435871,1 -1,1 H 6 C 5.4358706,19 5,18.564129 5,18 V 6 C 5,5.4358706 5.4358706,5 6,5 Z"/><path fill="#bebebe" d="m 15,3 a 1,1 0 0 0 -1,1 v 16 a 1,1 0 0 0 1,1 1,1 0 0 0 1,-1 V 4 A 1,1 0 0 0 15,3 Z"/></svg>

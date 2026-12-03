@@ -76,9 +76,16 @@ struct Config {
     std::string player_title;                       // characters: width of the track title of the docked player (default 40)
     std::string player_docked;                      // "1": the audio player starts docked at the bottom
     std::string player_dock_pos;                    // the docked player: "" at the very bottom, "above" above the buttons
-    std::string tox_call_bar;                       // "0" = no call bar by the player during a Tox call (default shown)
+    std::string tox_call_bar;
+    std::string tox_received, tox_per_contact;      // the folder of received files ("" = the profile's), "1" = per contact                       // "0" = no call bar by the player during a Tox call (default shown)
+    std::string module_single;                      // "0" = a module may be open in more tabs (default: one tab each)
+    std::string module_path;                        // "replace" = a folder opened over a module replaces it (default: a new tab)
     std::string calc_font;                          // "digital" = the calculator's display in DSEG ("" = the system's)
     std::string show_keys;                          // "1" = a small sign shows each shortcut used (to learn them)
+    std::string settings_desc, settings_tips;       // Settings: "0" = no descriptions under the options / no help on hover
+    std::string settings_tab;                       // "1" = Settings open in a tab of the lister (default: a window)
+    std::string palette;                            // the palette of the whole look ("" = the user's own colours)
+    std::string buttons_3d;                         // "1" = the small buttons of the tabs and by the path raised (default flat)
     std::string force_dark;                         // "" = OpusFM is always dark (default), "0" = follows the system
     // the keys of the music player (GTK accelerator names, "<Shift>Escape"; "" = the default, "-" = off):
     // stop, previous, next, pause, dock / undock, track list

@@ -329,6 +329,8 @@ void ensure_css() {
 
 }  // namespace
 
+GBytes *window_picture(GtkWindow *win) { return window_png(win); }
+
 void setup(const std::string &version, const std::string &parts) {
     g_version = version;
     g_parts = parts;

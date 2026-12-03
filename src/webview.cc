@@ -2,6 +2,7 @@
 #include "dlgframe.hh"
 #include "winsize.hh"
 #include "filepanel.hh"
+#include "debuglog.hh"
 
 #include <algorithm>
 #include <cstring>
@@ -110,9 +111,14 @@ void follow_dark_mode() {
         g_object_set(st, "gtk-interface-color-scheme", 2, nullptr);
 }
 
-// The one session of OpusFM: kept on the disk, so logins stay after a restart.
+// The one session of OpusFM: kept on the disk, so logins stay after a restart. After WebKit has broken down
+// (g_broken: a web process crashed or hung, e.g. after a suspend) and no web view is open any more, the next view
+// gets a new session (the old one may hold a dead network process); logins stay, the cookies are on the disk.
+WebKitNetworkSession *g_session = nullptr;
+bool g_broken = false;
+
 WebKitNetworkSession *session() {
-    static WebKitNetworkSession *s = nullptr;
+    WebKitNetworkSession *&s = g_session;
     if (s) return s;
     follow_dark_mode();
     gchar *data = g_build_filename(g_get_user_data_dir(), "opusfm", "web", nullptr);
@@ -273,8 +279,98 @@ void start_adblock() {
     for (const std::string &u : urls) fetch_list(u);
 }
 
+// ---- WebKit's health: a crashed web process reloads its page; a hung one (after a suspend, after hours of
+// standing) is ended and reloaded; everything goes into debug.log.
+
+const char *reason_text(WebKitWebProcessTerminationReason r) {
+    switch (r) {
+    case WEBKIT_WEB_PROCESS_CRASHED: return "crashed";
+    case WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT: return "exceeded the memory limit";
+    case WEBKIT_WEB_PROCESS_TERMINATED_BY_API: return "ended by OpusFM (it did not respond)";
+    }
+    return "ended";
+}
+
+void on_terminated(WebKitWebView *wv, WebKitWebProcessTerminationReason why, gpointer) {
+    const gchar *uri = webkit_web_view_get_uri(wv);
+    dlog("webkit: the web process %s (%s)", reason_text(why), uri ? uri : "-");
+    g_broken = true;
+    // a page that keeps crashing is not reloaded for ever: 3 times in a minute, then a page with the reason
+    gint64 now = g_get_monotonic_time();
+    auto first = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(wv), "crash-t0"));
+    int count = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(wv), "crash-n"));
+    if (first == 0 || now / 1000000 - static_cast<gint64>(first) > 60) { first = static_cast<gsize>(now / 1000000); count = 0; }
+    ++count;
+    g_object_set_data(G_OBJECT(wv), "crash-t0", GSIZE_TO_POINTER(first));
+    g_object_set_data(G_OBJECT(wv), "crash-n", GINT_TO_POINTER(count));
+    if (count > 3) {
+        std::string page = std::string("<html><body style='font-family:sans-serif;background:#242424;color:#ddd;padding:40px'>"
+                                       "<h2>The page stopped working</h2><p>WebKit's process ") + reason_text(why) +
+                           " several times in a row.</p><p><a style='color:#78aeed' href='" + (uri ? uri : "about:blank") +
+                           "'>Reload</a></p></body></html>";
+        webkit_web_view_load_alternate_html(wv, page.c_str(), uri ? uri : "about:blank", nullptr);
+        return;
+    }
+    g_timeout_add_once(500, [](gpointer p) {           // WebKit starts a new web process for the reload
+        auto *v = static_cast<WebKitWebView *>(p);
+        if (gtk_widget_get_parent(GTK_WIDGET(v))) webkit_web_view_reload(v);
+        g_object_unref(v);
+    }, g_object_ref(wv));
+}
+
+// A web process that does not answer is ended: on_terminated then reloads its page.
+void check_views(const char *why) {
+    for (GtkWidget *w : g_ab.views) {
+        auto *wv = WEBKIT_WEB_VIEW(w);
+        if (webkit_web_view_get_is_web_process_responsive(wv)) continue;
+        const gchar *uri = webkit_web_view_get_uri(wv);
+        dlog("webkit: no answer from the web process (%s, %s): ended, the page reloads", why, uri ? uri : "-");
+        webkit_web_view_terminate_web_process(wv);
+    }
+}
+
+// After a suspend (logind's PrepareForSleep false = the computer woke up) and once a minute while views are open.
+void start_watch() {
+    static bool started = false;
+    if (started) return;
+    started = true;
+    if (GDBusConnection *sys = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr)) {
+        g_dbus_connection_signal_subscribe(sys, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+            "PrepareForSleep", "/org/freedesktop/login1", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+            [](GDBusConnection *, const gchar *, const gchar *, const gchar *, const gchar *, GVariant *params, gpointer) {
+                gboolean sleeping = FALSE;
+                g_variant_get(params, "(b)", &sleeping);
+                if (sleeping) return;
+                dlog("webkit: the computer woke up, checking %zu web view(s)", g_ab.views.size());
+                // the web processes need a moment to come back: then the ones that do not answer are ended
+                g_timeout_add_seconds_once(5, [](gpointer) { check_views("after a suspend"); }, nullptr);
+            }, nullptr, nullptr);
+        // the connection stays for the whole run (the subscription needs it)
+    }
+    g_timeout_add_seconds(60, [](gpointer) -> gboolean {
+        if (!g_ab.views.empty()) check_views("check of every minute");
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+}
+
 GtkWidget *make_view() {
+    if (g_broken && g_ab.views.empty() && g_session) {  // WebKit broke down and no view is left: a fresh session
+        dlog("webkit: a new network session (the old one broke down)");
+        g_object_unref(g_session);
+        g_session = nullptr;
+        g_broken = false;
+    }
+    start_watch();
     GtkWidget *wv = GTK_WIDGET(g_object_new(WEBKIT_TYPE_WEB_VIEW, "network-session", session(), nullptr));
+    g_signal_connect(wv, "web-process-terminated", G_CALLBACK(on_terminated), nullptr);
+    g_signal_connect(wv, "load-failed", G_CALLBACK(+[](WebKitWebView *, WebKitLoadEvent, gchar *uri, GError *e,
+                                                       gpointer) -> gboolean {
+        if (e && (g_error_matches(e, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
+                  g_error_matches(e, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)))
+            return FALSE;                               // a new click before the page was there, a download: normal
+        dlog("webkit: loading %s failed: %s", uri ? uri : "-", e ? e->message : "?");
+        return FALSE;                                   // WebKit shows its own error page
+    }), nullptr);
     if (!g_ab_started) start_adblock();
     g_ab.views.push_back(wv);
     apply_filters(wv);

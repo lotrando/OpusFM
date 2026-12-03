@@ -24,14 +24,16 @@ public:
     void new_tab(GFile *dir = nullptr);    // default: duplicate the current directory
     void close_tab();
     bool close_chat_tab(const std::string &pk);
-    bool has_chat_tab(const std::string &pk) const;  // a special tab with this pk is open here  // closes the special tab with this pk (e.g. "@preview"); false = none
+    bool has_chat_tab(const std::string &pk) const;
+    // Selects the first tab whose special tab (module) `match` accepts; false = none here.
+    bool select_chat_tab(const std::function<bool(const std::string &pk)> &match);  // a special tab with this pk is open here  // closes the special tab with this pk (e.g. "@preview"); false = none
     static inline bool tabs_expand_ = true;      // tabs share the width of the lister
     void apply_tabs_expand();                   // after a change of tabs_expand_
     void next_tab();
     void prev_tab();
 
     // ---- persistent state (see state.hh)
-    struct TabInfo { std::string path; bool hidden; };
+    struct TabInfo { std::string path; bool hidden; std::string cols; };   // cols: the tab's own columns ("" = Settings)
     std::vector<TabInfo> tab_infos() const;
     int current_index() const;
     // Makes this lister a copy of `other` (the same tabs, folders, hidden-file flags, selected tab).
@@ -48,7 +50,8 @@ public:
     void set_settings_callback(std::function<void()> cb) { on_settings_ = std::move(cb); }
 
     void set_active(bool active);
-    void grab_list_focus() { current().grab_list_focus(); }
+    void grab_list_focus() { if (notebook_) current().grab_list_focus(); }   // not after the window has gone (quitting)
+    bool alive() const { return notebook_ != nullptr; }   // false once the window has gone (quitting)
     bool list_has_focus() const;
     void set_focus_callback(std::function<void(Lister *)> cb) { on_focus_ = std::move(cb); }
 

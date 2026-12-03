@@ -1,0 +1,27 @@
+// taskbar – a strip in the main window for minimised progress windows (copy, move, delete, commands such as the
+// YouTube downloads). A minimised window is hidden and a small chip stands for it: its title, a little bar and the
+// percentage; a click on the chip shows the window again. The chips stand side by side like tabs. The strip is
+// where the docked player and a Tox call are (Settings → Player & YouTube), and only while it holds a chip.
+#pragma once
+
+#include <gtk/gtk.h>
+
+#include <string>
+
+namespace taskbar {
+
+// The strip of the main window (a horizontal box); without it nothing can be minimised.
+void set_host(GtkWidget *box);
+bool available();
+
+// Hides `win` and puts its chip into the strip. `bar` (may be null) is the window's progress bar: the chip follows
+// its fraction. The chip goes away when the window is shown again or destroyed.
+void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar);
+
+// Shows a minimised window again (e.g. it has a question); nothing when it is not minimised.
+void restore(GtkWindow *win);
+
+// A "Minimise" button for the button row of such a window (nullptr when there is no strip).
+GtkWidget *button(GtkWindow *win, const std::string &title, GtkWidget *bar);
+
+}  // namespace taskbar

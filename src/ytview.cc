@@ -2,6 +2,7 @@
 
 #include "mpvview.hh"
 
+#include <algorithm>
 #include <memory>
 #include <thread>
 
@@ -21,7 +22,9 @@ struct Dlg {
     GtkWidget *win = nullptr, *entry = nullptr, *go = nullptr, *list = nullptr, *status = nullptr;
     GtkWidget *lay_btn = nullptr;
     GtkWidget *pan = nullptr;             // paned: [player | search and list]; the player is above or beside the list
-    GtkWidget *player_box = nullptr;      // the built-in player above the search field (shown at the first Play)
+    GtkWidget *player_box = nullptr;      // the built-in player above / beside the list (black until the first Play)
+    GtkWidget *placeholder = nullptr;     // the hint in the black place of the player
+    int fit_w = 0, fit_h = 0;             // the size the divider was last fitted to (above: the video 16:9)
     Actions act;
     unsigned generation = 0;
     bool alive = true;
@@ -94,10 +97,13 @@ void search_thread(Dlg *d, unsigned generation, std::string query) {
             GtkWidget *t = gtk_label_new(it.title.c_str());
             gtk_label_set_xalign(GTK_LABEL(t), 0);
             gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(t), 1);   // a long title does not widen the column (it is cut)
             std::string sub = it.channel;
             if (!it.duration.empty()) sub += (sub.empty() ? "" : "   ·   ") + it.duration;
             GtkWidget *s = gtk_label_new(sub.c_str());
             gtk_label_set_xalign(GTK_LABEL(s), 0);
+            gtk_label_set_ellipsize(GTK_LABEL(s), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(s), 1);
             gtk_widget_add_css_class(s, "dim-label");
             gtk_box_append(GTK_BOX(box), t);
             gtk_box_append(GTK_BOX(box), s);
@@ -148,6 +154,25 @@ void apply_layout(Dlg *d) {
     if (d->lay_btn) gtk_button_set_label(GTK_BUTTON(d->lay_btn), side ? "Player: beside" : "Player: above");
     gtk_orientable_set_orientation(GTK_ORIENTABLE(d->pan), side ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
     gtk_widget_set_size_request(d->player_box, side ? 560 : -1, side ? -1 : 320);
+    // beside: the search and the list exactly as wide as the row of buttons, the video gets all the rest (also when
+    // the window grows); above: both grow
+    gtk_paned_set_resize_end_child(GTK_PANED(d->pan), !side);
+    g_object_set(d->pan, "position-set", FALSE, nullptr);   // a divider dragged before: placed anew
+    d->fit_w = d->fit_h = 0;                                // above: fitted again to the width (fit_video)
+}
+
+// Above: the video exactly as high as its width needs (16:9, no black bars), the search and the list get the rest
+// (at least 220 px). Fitted when the layout or the size of the window changes; a dragged divider stays until then.
+gboolean fit_video(GtkWidget *pan, GdkFrameClock *, gpointer p) {
+    auto *d = static_cast<Dlg *>(p);
+    if (d->act.side) return G_SOURCE_CONTINUE;
+    int w = gtk_widget_get_width(pan), h = gtk_widget_get_height(pan);
+    if (w <= 0 || h <= 0 || (w == d->fit_w && h == d->fit_h)) return G_SOURCE_CONTINUE;
+    d->fit_w = w;
+    d->fit_h = h;
+    int video = w * 9 / 16;
+    gtk_paned_set_position(GTK_PANED(pan), std::max(200, std::min(video, h - 220)));
+    return G_SOURCE_CONTINUE;
 }
 
 void on_layout(GtkButton *, gpointer data) {
@@ -163,6 +188,7 @@ void on_layout(GtkButton *, gpointer data) {
 void play_here(Dlg *d, const std::string &url) {
     if (mpvview::embedded() && d->player_box) {
         gtk_widget_set_visible(d->player_box, TRUE);
+        if (d->placeholder) gtk_widget_set_visible(d->placeholder, FALSE);
         mpvview::play_embedded(GTK_WINDOW(d->win), d->player_box, url);
     } else if (d->act.play) {
         d->act.play(url);
@@ -216,7 +242,14 @@ void open(GtkWindow *parent, Actions actions) {
         set(box, 12);
 
     d->player_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_visible(d->player_box, FALSE);
+    // the place of the video is there from the start: black, with a hint until the first video plays
+    gtk_widget_add_css_class(d->player_box, "yt-player");
+    d->placeholder = gtk_label_new("Double click a result to play it here");
+    gtk_widget_add_css_class(d->placeholder, "yt-placeholder");
+    gtk_widget_set_vexpand(d->placeholder, TRUE);
+    gtk_widget_set_hexpand(d->placeholder, TRUE);
+    gtk_box_append(GTK_BOX(d->player_box), d->placeholder);
+    gtk_widget_set_visible(d->player_box, mpvview::embedded());   // without the built-in player it plays in a window
     d->pan = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
     gtk_paned_set_start_child(GTK_PANED(d->pan), d->player_box);
     gtk_paned_set_end_child(GTK_PANED(d->pan), box);
@@ -225,10 +258,12 @@ void open(GtkWindow *parent, Actions actions) {
     gtk_paned_set_shrink_start_child(GTK_PANED(d->pan), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(d->pan), FALSE);
     apply_layout(d);
+    gtk_widget_add_tick_callback(d->pan, fit_video, d, nullptr);
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     d->entry = gtk_entry_new();
     gtk_widget_set_hexpand(d->entry, TRUE);
+    gtk_editable_set_max_width_chars(GTK_EDITABLE(d->entry), 10);   // the long hint does not widen the column
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->entry), "Search, or paste a video / playlist / channel address");
     g_signal_connect(d->entry, "activate", G_CALLBACK(on_search), d);
     d->go = gtk_button_new_with_label("Search");
@@ -250,6 +285,7 @@ void open(GtkWindow *parent, Actions actions) {
     d->status = gtk_label_new("Type what to look for and press Enter.");
     gtk_label_set_xalign(GTK_LABEL(d->status), 0);
     gtk_label_set_wrap(GTK_LABEL(d->status), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(d->status), 1);   // wraps at the width of the buttons, does not widen it
     gtk_box_append(GTK_BOX(box), d->status);
 
     GtkWidget *acts = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -258,7 +294,9 @@ void open(GtkWindow *parent, Actions actions) {
     if (!css_done) {
         css_done = true;
         GtkCssProvider *cp = gtk_css_provider_new();
-        gtk_css_provider_load_from_string(cp, "button.yt-dl { background: #f66151; color: #ffffff; }");
+        gtk_css_provider_load_from_string(cp, "button.yt-dl { background: #f66151; color: #ffffff; }"
+                                              ".yt-player { background: #000000; }"
+                                              ".yt-placeholder { color: alpha(#ffffff, 0.35); }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(cp);

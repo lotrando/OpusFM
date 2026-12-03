@@ -27,6 +27,14 @@ GtkWidget *call_bar();     // the strip of a call, for the main window (hidden w
 // shows the call anyway).
 void set_call_bar_shown(bool on);
 
+// Settings → Services → Tox: where the received files go ("" = in the Tox profile; `per_contact`: a folder of each
+// contact's name in it).
+void set_received(const std::string &dir, bool per_contact);
+// The own profile: false = Tox is not running. presence: 0 online, 1 away, 2 busy.
+bool profile(std::string *name, std::string *status, int *presence);
+std::string set_profile(const std::string &name, const std::string &status, int presence);   // "" = done
+std::string set_avatar(const std::string &path);                                             // "" = done
+
 // The content of a chat tab: the contacts (pk = "") or the conversation with the contact `pk`.
 GtkWidget *create(FilePanel *panel, const std::string &pk);
 

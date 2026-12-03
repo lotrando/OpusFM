@@ -57,7 +57,7 @@ public:
     // ◀ ▶ by the path, separately for the left (0) and the right (1) lister: 0 = left of the path, 1 = right of it,
     // 2 = ◀ left and ▶ right of it, 3 = hidden (Alt+Left / Alt+Right still work).
     static inline int nav_pos_[2] = {0, 0};
-    // the columns of a folder that opens (Settings → General → Columns): 1 fit to the texts (default),
+    // the columns of a folder that opens (Settings → Listers → Columns): 1 fit to the texts (default),
     // 2 the default widths (like Columns: reset), 0 as they are
     static inline int auto_fit_ = 1;
     static inline int row_px_ = 33;                // about the height of a row (PgUp / PgDn), by Settings → Row spacing           // each folder that opens fits its columns (like Fit Columns)
@@ -65,7 +65,7 @@ public:
     static int nav_pos_from(const std::string &s);   // "left" / "right" / "around" / "hidden" -> 0..3
     void place_nav();                              // puts ◀ ▶ where nav_pos_ of this lister says
     static void set_icons(bool dirs, bool files);
-    // The columns after Name, separately for the left (0) and the right (1) lister (Settings → General → Columns).
+    // The columns after Name, separately for the left (0) and the right (1) lister (Settings → Listers → Columns).
     // Order = order in the list: Size, Modified, Mode, Owner, Group, Comment, Extension, Type, Git.
     static constexpr int kColumns = 9;
     static constexpr int kGitColumn = 8;
@@ -79,16 +79,26 @@ public:
     static void set_row_thumbs(bool on);
     static inline bool grid_side_[2] = {false, false};   // the lister shows a grid of thumbnails instead of the list
     static void set_grid(int side, bool on);
-    static inline int grid_size_ = 1;             // the tiles: 0 = Small, 1 = Medium, 2 = Large (Settings)
-    static void set_grid_size(int size);
+    static inline int grid_size_ = 1;             // the nearest preset: 0 = Small, 1 = Medium, 2 = Large (Apps tab too)
+    static inline int grid_px_ = 160;             // the picture of a tile: 64 … 320 px, any size (Ctrl + wheel)
+    static constexpr int kGridPx[3] = {96, 160, 240};   // Small / Medium / Large
+    static void set_grid_size(int size);          // a preset
+    static void set_grid_px(int px);              // any size: the tiles resized at once, made again a moment later
+    static inline std::function<void(int px)> on_grid_size_;   // the size was changed in the lister: saved by main
+    void resize_tiles();                          // the tiles shown now, to grid_px_ (no new tiles)
     void make_grid_factory();                     // the factory of the grid (new tiles when the size changes)
     bool grid_mode() const { return grid_mode_; }
     int side() const { return side_; }
 
-    // Name without ".ext" where the Extension column is shown (Settings → General → Columns).
+    // Name without ".ext" where the Extension column is shown (Settings → Listers → Columns).
     static inline bool name_noext_ = false;
     static void set_name_noext(bool on);
-    bool hide_ext_in_name() const { return name_noext_ && show_col_[side_][6]; }
+    bool hide_ext_in_name() const { return name_noext_ && col_on(6); }
+    // The tab's own columns (a right click on the column titles): they win over Settings until "As in Settings".
+    bool col_on(int i) const { return own_cols_ ? my_col_[i] : show_col_[side_][i]; }
+    std::string own_columns() const;              // "" = as in Settings; else "name,size,…" (saved with the tab)
+    void set_own_columns(const std::string &keys);   // "" = back to Settings
+    void columns_menu(double x, double y);        // the list of columns with ticks (at x, y of the list)
     static const char *column_key(int i);         // "size", "mtime", … (buttons.conf)
     static const char *column_title(int i);       // "Size", "Modified", …
 
@@ -191,10 +201,15 @@ private:
     GtkWidget *root_        = nullptr;  // vertical box: path | status | list
     GtkWidget *path_entry_  = nullptr;
     GtkWidget *path_row_ = nullptr, *nav_back_ = nullptr, *nav_fwd_ = nullptr;   // ◀ ▶ + the path line
+    GtkWidget *grid_btn_ = nullptr;               // the size of the thumbnails, at the end of the path line (grid only)
+    void grid_size_menu();
     GtkWidget *nav_hist_ = nullptr;               // ▾ (recent folders) next to ◀ ▶; inside the path when they are hidden
     void update_nav();                            // ◀ ▶ usable or not, their tooltips
     GtkWidget *list_        = nullptr;  // GtkColumnView
     GtkColumnViewColumn *col_[kColumns] = {};    // Size … Type (owned by the column view)
+    bool own_cols_ = false;                       // this tab has its own columns (my_col_), not Settings'
+    bool my_col_[kColumns] = {};
+    void columns_changed(bool ext_before, bool git_before);   // after a change of the shown columns
     GtkColumnViewColumn *name_col_ = nullptr;
     GtkColumnViewColumn *canon(int i) const { return i == 0 ? name_col_ : (i <= kColumns ? col_[i - 1] : nullptr); }   // 0 = Name
     int side_ = 0;                                // 0 = in the left lister, 1 = in the right one

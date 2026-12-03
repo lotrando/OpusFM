@@ -235,6 +235,7 @@ void on_action(GtkButton *b, gpointer data) {
     case 2: if (d->act.copy) d->act.copy(paths); break;
     case 3: if (d->act.move) d->act.move(paths); break;
     case 4: if (d->act.trash) d->act.trash(paths); break;
+    case 5: if (d->act.edit) d->act.edit(paths); break;
     }
 }
 
@@ -256,7 +257,7 @@ void open(GtkWindow *parent, const std::string &dir, Actions actions) {
     d->win = gtk_window_new();
     dlgframe::header(GTK_WINDOW(d->win), "Find files");
     gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
-    gtk_window_set_default_size(GTK_WINDOW(d->win), 720, 520);
+    gtk_window_set_default_size(GTK_WINDOW(d->win), 780, 780);   // square: more results in sight
     g_object_set_data_full(G_OBJECT(d->win), "dlg", d, [](gpointer p) {
         auto *dd = static_cast<Dlg *>(p);
         if (dd->job) dd->job->cancel = true;
@@ -266,7 +267,7 @@ void open(GtkWindow *parent, const std::string &dir, Actions actions) {
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_set_margin_top(box, 14);
-    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_margin_bottom(box, 14);
     gtk_widget_set_margin_start(box, 14);
     gtk_widget_set_margin_end(box, 14);
     GtkWidget *grid = gtk_grid_new();
@@ -308,20 +309,31 @@ void open(GtkWindow *parent, const std::string &dir, Actions actions) {
     gtk_label_set_xalign(GTK_LABEL(d->status), 0);
     gtk_box_append(GTK_BOX(box), d->status);
 
-    // Actions on the selected results (Ctrl / Shift click selects more of them).
+    // Actions on the selected results (Ctrl / Shift click selects more of them) and Close: all in one row
     GtkWidget *acts = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    struct Act { const char *label; int id; };
-    for (Act a : {Act{"Show in lister", 0}, Act{"View", 1}, Act{"Copy to the other lister", 2},
-                  Act{"Move to the other lister", 3}, Act{"Delete (trash)", 4}}) {
+    struct Act { const char *label, *tip; int id; };
+    for (Act a : {Act{"Show in lister", "The first selected one in the active lister (also a double click)", 0},
+                  Act{"View", "In the viewer (F3), each in its window", 1},
+                  Act{"Edit", "In the editor (F4), each in its window", 5},
+                  Act{"Copy", "To the folder of the other lister", 2},
+                  Act{"Move", "To the folder of the other lister", 3},
+                  Act{"Trash", "Into the trash", 4}}) {
         GtkWidget *b = gtk_button_new_with_label(a.label);
+        gtk_widget_set_tooltip_text(b, a.tip);
         g_object_set_data(G_OBJECT(b), "act", GINT_TO_POINTER(a.id));
         g_signal_connect(b, "clicked", G_CALLBACK(on_action), d);
         gtk_box_append(GTK_BOX(acts), b);
     }
+    GtkWidget *gap = gtk_label_new("");
+    gtk_widget_set_hexpand(gap, TRUE);
+    gtk_box_append(GTK_BOX(acts), gap);
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_destroy), d->win);
+    gtk_box_append(GTK_BOX(acts), close);
     gtk_box_append(GTK_BOX(box), acts);
 
     for (GtkWidget *e : {d->mask, d->text, d->dir}) gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);   // Enter = Search
-    gtk_window_set_child(GTK_WINDOW(d->win), dlgframe::with_close_row(box, GTK_WINDOW(d->win)));
+    gtk_window_set_child(GTK_WINDOW(d->win), box);
     gtk_window_set_default_widget(GTK_WINDOW(d->win), d->go);
     {   // Esc closes the window
         GtkEventController *k = gtk_event_controller_key_new();

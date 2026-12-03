@@ -1066,8 +1066,17 @@ void parse(GKeyFile *kf, Config &out) {
     out.player_docked = get(kf, "ui", "player_docked");
     out.force_dark = get(kf, "ui", "force_dark");
     out.show_keys = get(kf, "ui", "show_keys");
+    out.settings_desc = get(kf, "ui", "settings_desc");
+    out.settings_tips = get(kf, "ui", "settings_tips");
+    out.settings_tab = get(kf, "ui", "settings_tab");
+    out.palette = get(kf, "ui", "palette");
+    out.buttons_3d = get(kf, "ui", "buttons_3d");
     out.calc_font = get(kf, "ui", "calc_font");
+    out.module_single = get(kf, "ui", "module_single");
+    out.module_path = get(kf, "ui", "module_path");
     out.tox_call_bar = get(kf, "tox", "call_bar");
+    out.tox_received = get(kf, "tox", "received");
+    out.tox_per_contact = get(kf, "tox", "per_contact");
     out.player_dock_pos = get(kf, "ui", "player_dock");
     for (int i = 0; i < 6; ++i) out.player_keys[i] = get(kf, "player_keys", kPlayerKeyNames[i]);
     out.player_title = get(kf, "ui", "player_title");
@@ -1188,8 +1197,17 @@ bool save(const Config &in, std::string *error) {
     if (!in.player_docked.empty()) g_key_file_set_string(kf, "ui", "player_docked", in.player_docked.c_str());
     if (!in.force_dark.empty()) g_key_file_set_string(kf, "ui", "force_dark", in.force_dark.c_str());
     if (!in.show_keys.empty()) g_key_file_set_string(kf, "ui", "show_keys", in.show_keys.c_str());
+    if (!in.settings_desc.empty()) g_key_file_set_string(kf, "ui", "settings_desc", in.settings_desc.c_str());
+    if (!in.settings_tips.empty()) g_key_file_set_string(kf, "ui", "settings_tips", in.settings_tips.c_str());
+    if (!in.settings_tab.empty()) g_key_file_set_string(kf, "ui", "settings_tab", in.settings_tab.c_str());
+    if (!in.palette.empty()) g_key_file_set_string(kf, "ui", "palette", in.palette.c_str());
+    if (!in.buttons_3d.empty()) g_key_file_set_string(kf, "ui", "buttons_3d", in.buttons_3d.c_str());
     if (!in.calc_font.empty()) g_key_file_set_string(kf, "ui", "calc_font", in.calc_font.c_str());
+    if (!in.module_single.empty()) g_key_file_set_string(kf, "ui", "module_single", in.module_single.c_str());
+    if (!in.module_path.empty()) g_key_file_set_string(kf, "ui", "module_path", in.module_path.c_str());
     if (!in.tox_call_bar.empty()) g_key_file_set_string(kf, "tox", "call_bar", in.tox_call_bar.c_str());
+    if (!in.tox_received.empty()) g_key_file_set_string(kf, "tox", "received", in.tox_received.c_str());
+    if (!in.tox_per_contact.empty()) g_key_file_set_string(kf, "tox", "per_contact", in.tox_per_contact.c_str());
     if (!in.player_dock_pos.empty()) g_key_file_set_string(kf, "ui", "player_dock", in.player_dock_pos.c_str());
     for (int i = 0; i < 6; ++i)
         if (!in.player_keys[i].empty())

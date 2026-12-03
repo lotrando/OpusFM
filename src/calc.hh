@@ -12,7 +12,7 @@ namespace calc {
 
 void open(GtkWindow *parent);
 
-// The display in the digital font DSEG (Settings → General → Window; media-fonts/dseg, USE flag dseg) or the system's.
+// The display in the digital font DSEG (Settings → Look → Fonts; media-fonts/dseg, USE flag dseg) or the system's.
 void set_digital(bool on);
 bool digital_font_installed();
 

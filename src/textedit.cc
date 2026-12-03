@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #ifdef HAVE_GTKSOURCEVIEW
 #include <gtksourceview/gtksource.h>
@@ -19,12 +20,35 @@ namespace {
 constexpr gsize kMaxEdit = 30u * 1024 * 1024;      // bigger files are only viewed (cut)
 constexpr gsize kHexBytes = 256u * 1024;           // how much of a binary file is shown as hex
 
+// A window of documents with a tab for each file: one for the editor (F4, Win::edit) and one for the viewer (F3).
+struct Win {
+    GtkWidget *win = nullptr, *nb = nullptr;
+    bool edit = false, closing = false;
+};
+Win *g_editor = nullptr, *g_viewer = nullptr;  // the editor's / the viewer's window while it is open
+
 struct Doc {
     GtkWidget *win = nullptr, *view = nullptr, *search = nullptr, *status = nullptr, *save_btn = nullptr;
+    GtkWidget *page = nullptr, *tab_label = nullptr;   // the page in the window's notebook, the name on its tab
+    Win *w = nullptr;
     GtkTextBuffer *buf = nullptr;
     std::string path, enc = "UTF-8", language, note;
-    bool edit = false, binary = false, confirmed = false;
+    bool edit = false, binary = false;
 };
+
+Doc *current_doc(Win *w) {
+    int i = gtk_notebook_get_current_page(GTK_NOTEBOOK(w->nb));
+    GtkWidget *p = i >= 0 ? gtk_notebook_get_nth_page(GTK_NOTEBOOK(w->nb), i) : nullptr;
+    return p ? static_cast<Doc *>(g_object_get_data(G_OBJECT(p), "doc")) : nullptr;
+}
+
+std::vector<Doc *> docs_of(Win *w) {
+    std::vector<Doc *> out;
+    for (int i = 0, n = gtk_notebook_get_n_pages(GTK_NOTEBOOK(w->nb)); i < n; ++i)
+        if (auto *d = static_cast<Doc *>(g_object_get_data(G_OBJECT(gtk_notebook_get_nth_page(GTK_NOTEBOOK(w->nb), i)), "doc")))
+            out.push_back(d);
+    return out;
+}
 
 [[maybe_unused]] bool dark_theme() {
     GtkSettings *s = gtk_settings_get_default();
@@ -66,8 +90,17 @@ std::string hex_dump(const char *data, gsize len) {
 void update_title(Doc *d) {
     gchar *base = g_path_get_basename(d->path.c_str());
     bool mod = gtk_text_buffer_get_modified(d->buf);
-    std::string t = std::string(mod ? "* " : "") + base + (d->edit ? " - OpusFM editor" : " - OpusFM viewer");
-    gtk_window_set_title(GTK_WINDOW(d->win), t.c_str());
+    if (d->tab_label) {
+        std::string t = std::string(mod ? "● " : "") + base;
+        gtk_label_set_text(GTK_LABEL(d->tab_label), t.c_str());
+        // as wide as the name (GTK would give a scrolling tab row only "…"), a long name cut at 30 characters
+        int n = static_cast<int>(g_utf8_strlen(t.c_str(), -1));
+        gtk_label_set_width_chars(GTK_LABEL(d->tab_label), n < 30 ? n : 30);
+    }
+    if (d->w && current_doc(d->w) == d) {           // the window shows the name of the tab in front
+        std::string t = std::string(mod ? "* " : "") + base + (d->w->edit ? " - OpusFM editor" : " - OpusFM viewer");
+        gtk_window_set_title(GTK_WINDOW(d->win), t.c_str());
+    }
     g_free(base);
 }
 
@@ -297,50 +330,181 @@ void on_wrap(GtkToggleButton *b, gpointer p) {
     }
 }
 
-void on_destroy(GtkWidget *, gpointer p) {
+void on_destroy(GtkWidget *page, gpointer p) {
     Doc *d = static_cast<Doc *>(p);
     g_signal_handlers_disconnect_by_data(d->buf, d);     // the buffer may still emit while it is torn down
+    g_object_set_data(G_OBJECT(page), "doc", nullptr);  // a waiting idle (switch-page) finds nothing
     delete d;
 }
 
-gboolean on_close(GtkWindow *, gpointer p) {
-    Doc *d = static_cast<Doc *>(p);
-    if (d->confirmed || !d->edit || !gtk_text_buffer_get_modified(d->buf)) return FALSE;
+// Takes the tab away (the last one: the window).
+void remove_doc(Doc *d) {
+    Win *w = d->w;
+    if (gtk_notebook_get_n_pages(GTK_NOTEBOOK(w->nb)) <= 1) {
+        w->closing = true;
+        gtk_window_destroy(GTK_WINDOW(w->win));
+        return;
+    }
+    gtk_notebook_remove_page(GTK_NOTEBOOK(w->nb), gtk_notebook_page_num(GTK_NOTEBOOK(w->nb), d->page));
+    if (Doc *c = current_doc(w)) gtk_widget_grab_focus(c->view);
+}
+
+// Close / Esc / Ctrl+W / ✕ on the tab: unsaved changes are asked about first.
+void close_doc(Doc *d) {
+    if (!d->edit || !gtk_text_buffer_get_modified(d->buf)) { remove_doc(d); return; }
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(d->w->nb), gtk_notebook_page_num(GTK_NOTEBOOK(d->w->nb), d->page));
     gchar *base = g_path_get_basename(d->path.c_str());
     std::string q = std::string("Save changes to ") + base + "?";
     g_free(base);
     fileops::ask(GTK_WINDOW(d->win), "Save changes", q, {"Cancel", "Discard", "Save"}, 0, 2, [d](int r) {
-        if (r == 1 || (r == 2 && save(d))) {
-            d->confirmed = true;
-            gtk_window_destroy(GTK_WINDOW(d->win));
+        if (r == 1 || (r == 2 && save(d))) remove_doc(d);
+    });
+}
+
+// The whole window (its ✕, the compositor): one question for all the unsaved files.
+gboolean on_close(GtkWindow *, gpointer p) {
+    Win *w = static_cast<Win *>(p);
+    if (w->closing) return FALSE;
+    std::vector<Doc *> mod;
+    for (Doc *d : docs_of(w))
+        if (d->edit && gtk_text_buffer_get_modified(d->buf)) mod.push_back(d);
+    if (mod.empty()) return FALSE;
+    std::string q;
+    if (mod.size() == 1) {
+        gchar *base = g_path_get_basename(mod[0]->path.c_str());
+        q = std::string("Save changes to ") + base + "?";
+        g_free(base);
+    } else {
+        q = "Save changes to " + std::to_string(mod.size()) + " files?\n";
+        for (Doc *d : mod) {
+            gchar *base = g_path_get_basename(d->path.c_str());
+            q += std::string("\n") + base;
+            g_free(base);
         }
+    }
+    fileops::ask(GTK_WINDOW(w->win), "Save changes", q, {"Cancel", "Discard", "Save"}, 0, 2, [w, mod](int r) {
+        if (r == 0) return;
+        if (r == 2)
+            for (Doc *d : mod)
+                if (!save(d)) {                          // a file could not be saved: its tab, the reason in its status
+                    gtk_notebook_set_current_page(GTK_NOTEBOOK(w->nb), gtk_notebook_page_num(GTK_NOTEBOOK(w->nb), d->page));
+                    return;
+                }
+        w->closing = true;
+        gtk_window_destroy(GTK_WINDOW(w->win));
     });
     return TRUE;                                    // stays open until answered
 }
 
 gboolean on_key(GtkEventControllerKey *, guint keyval, guint, GdkModifierType state, gpointer p) {
-    Doc *d = static_cast<Doc *>(p);
+    Win *w = static_cast<Win *>(p);
+    Doc *d = current_doc(w);
+    if (!d) return FALSE;
     bool ctrl = (state & GDK_CONTROL_MASK) != 0, shift = (state & GDK_SHIFT_MASK) != 0;
+    if (ctrl && (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab)) {   // the next / previous tab
+        int n = gtk_notebook_get_n_pages(GTK_NOTEBOOK(w->nb));
+        if (n > 1) {
+            int i = gtk_notebook_get_current_page(GTK_NOTEBOOK(w->nb));
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(w->nb), (i + (shift || keyval == GDK_KEY_ISO_Left_Tab ? n - 1 : 1)) % n);
+            if (Doc *c = current_doc(w)) gtk_widget_grab_focus(c->view);
+        }
+        return TRUE;
+    }
     if (ctrl && (keyval == GDK_KEY_s || keyval == GDK_KEY_S)) { save(d); return TRUE; }
     if (ctrl && (keyval == GDK_KEY_f || keyval == GDK_KEY_F)) {
         gtk_widget_grab_focus(d->search);
         return TRUE;
     }
-    if (ctrl && (keyval == GDK_KEY_w || keyval == GDK_KEY_W)) { gtk_window_close(GTK_WINDOW(d->win)); return TRUE; }
+    if (ctrl && (keyval == GDK_KEY_w || keyval == GDK_KEY_W)) { close_doc(d); return TRUE; }
     if (keyval == GDK_KEY_F3) {
         find(d, !shift, false);
         return TRUE;
     }
     if (keyval == GDK_KEY_Escape) {
-        GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(d->win));
+        GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(w->win));
         if (f && (f == d->search || gtk_widget_is_ancestor(f, d->search))) {
             gtk_widget_grab_focus(d->view);
             return TRUE;
         }
-        gtk_window_close(GTK_WINDOW(d->win));
+        close_doc(d);
         return TRUE;
     }
     return FALSE;
+}
+
+Win *new_window(GtkWindow *parent, bool edit) {
+    auto *w = new Win;
+    w->edit = edit;
+    w->win = gtk_window_new();
+    if (parent) gtk_window_set_transient_for(GTK_WINDOW(w->win), parent);
+    int ww = 0, wh = 0;
+    winsize::get(edit ? winsize::Editor : winsize::Viewer, 1000, 720, &ww, &wh);
+    gtk_window_set_default_size(GTK_WINDOW(w->win), ww, wh);
+    static bool css = false;
+    if (!css) {                                  // tabs easy to read and to hit
+        css = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            "notebook.doc-tabs > header > tabs > tab { padding: 4px 6px 4px 12px; min-height: 30px; }"
+            "notebook.doc-tabs > header > tabs > tab label { font-weight: 500; }"
+            "notebook.doc-tabs > header > tabs > tab:checked label { font-weight: 700; }"
+            "notebook.doc-tabs > header > tabs > tab button { min-width: 22px; min-height: 22px; padding: 0; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    w->nb = gtk_notebook_new();
+    gtk_widget_add_css_class(w->nb, "doc-tabs");
+    gtk_notebook_set_scrollable(GTK_NOTEBOOK(w->nb), TRUE);
+    gtk_notebook_set_show_border(GTK_NOTEBOOK(w->nb), FALSE);
+    gtk_window_set_child(GTK_WINDOW(w->win), w->nb);
+    // another tab in front: the window's title and the cursor go with it
+    g_signal_connect(w->nb, "switch-page", G_CALLBACK(+[](GtkNotebook *, GtkWidget *page, guint, gpointer) {
+        if (auto *d = static_cast<Doc *>(g_object_get_data(G_OBJECT(page), "doc")))
+            g_idle_add_once([](gpointer p) {
+                auto *pg = static_cast<GtkWidget *>(p);
+                if (auto *dd = static_cast<Doc *>(g_object_get_data(G_OBJECT(pg), "doc"))) update_title(dd);
+                g_object_unref(pg);
+            }, g_object_ref(d->page));
+    }), nullptr);
+    g_signal_connect(w->win, "close-request", G_CALLBACK(on_close), w);
+    g_signal_connect(w->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) {
+        auto *w = static_cast<Win *>(p);
+        if (g_editor == w) g_editor = nullptr;
+        if (g_viewer == w) g_viewer = nullptr;
+        // the pages (and their documents) go with the window (GTK may have taken the notebook away already: it is
+        // not touched here); while they go, nothing of them looks back at the Win (the buffers' signals are off)
+        delete w;
+    }), w);
+    GtkEventController *keys = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key), w);
+    gtk_widget_add_controller(w->win, keys);
+    return w;
+}
+
+// The tab of a document: its name (● = unsaved), ✕; the full path as the tooltip; a middle click closes it.
+GtkWidget *tab_of(Doc *d) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    d->tab_label = gtk_label_new("");
+    gtk_label_set_ellipsize(GTK_LABEL(d->tab_label), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_max_width_chars(GTK_LABEL(d->tab_label), 30);
+    gtk_box_append(GTK_BOX(box), d->tab_label);
+    GtkWidget *x = gtk_button_new_from_icon_name("opusfm-close-symbolic");
+    gtk_widget_add_css_class(x, "flat");
+    gtk_widget_add_css_class(x, "circular");
+    gtk_widget_set_focusable(x, FALSE);
+    gtk_widget_set_tooltip_text(x, "Close the tab (Ctrl+W)");
+    g_signal_connect_swapped(x, "clicked", G_CALLBACK(+[](gpointer p) { close_doc(static_cast<Doc *>(p)); }), d);
+    gtk_box_append(GTK_BOX(box), x);
+    gtk_widget_set_tooltip_text(box, d->path.c_str());
+    GtkGesture *mid = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(mid), GDK_BUTTON_MIDDLE);
+    g_signal_connect(mid, "released", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer p) {
+        close_doc(static_cast<Doc *>(p));
+    }), d);
+    gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(mid));
+    return box;
 }
 
 }  // namespace
@@ -358,6 +522,15 @@ bool highlighting_available() {
 }
 
 void open(GtkWindow *parent, const std::string &path, bool edit) {
+    Win *&slot = edit ? g_editor : g_viewer;
+    if (slot)                                            // already in a tab: that tab in front
+        for (Doc *o : docs_of(slot))
+            if (o->path == path) {
+                gtk_notebook_set_current_page(GTK_NOTEBOOK(slot->nb), gtk_notebook_page_num(GTK_NOTEBOOK(slot->nb), o->page));
+                gtk_window_present(GTK_WINDOW(slot->win));
+                gtk_widget_grab_focus(o->view);
+                return;
+            }
     Doc *d = new Doc;
     d->path = path;
     d->edit = edit;
@@ -399,14 +572,11 @@ void open(GtkWindow *parent, const std::string &path, bool edit) {
     gtk_text_view_set_editable(GTK_TEXT_VIEW(view), d->edit);
     gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(view), TRUE);
 
-    d->win = gtk_window_new();
-    if (parent) gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
-    {
-        int ww = 0;
-        int wh = 0;
-        winsize::get(d->edit ? winsize::Editor : winsize::Viewer, 1000, 720, &ww, &wh);
-        gtk_window_set_default_size(GTK_WINDOW(d->win), ww, wh);
-    }
+    // a tab in the one window of the editor / the viewer (opened now if there is none)
+    if (!slot) slot = new_window(parent, edit);
+    Win *w = slot;
+    d->w = w;
+    d->win = w->win;
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -439,8 +609,8 @@ void open(GtkWindow *parent, const std::string &path, bool edit) {
     gtk_box_append(GTK_BOX(bar), wrap);
     // Close in the bar, next to Wrap (not in a row of its own at the bottom): more room for the text
     GtkWidget *close = gtk_button_new_with_label("Close");
-    gtk_widget_set_tooltip_text(close, "Esc");
-    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_close), d->win);
+    gtk_widget_set_tooltip_text(close, "Close this tab (Esc, Ctrl+W)");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(+[](gpointer p) { close_doc(static_cast<Doc *>(p)); }), d);
     gtk_box_append(GTK_BOX(bar), close);
 
     GtkWidget *scroll = gtk_scrolled_window_new();
@@ -457,20 +627,19 @@ void open(GtkWindow *parent, const std::string &path, bool edit) {
     gtk_box_append(GTK_BOX(vbox), bar);
     gtk_box_append(GTK_BOX(vbox), scroll);
     gtk_box_append(GTK_BOX(vbox), d->status);
-    gtk_window_set_child(GTK_WINDOW(d->win), vbox);
+    d->page = vbox;
+    g_object_set_data(G_OBJECT(vbox), "doc", d);
+    int idx = gtk_notebook_append_page(GTK_NOTEBOOK(w->nb), vbox, tab_of(d));
+    gtk_notebook_set_tab_reorderable(GTK_NOTEBOOK(w->nb), vbox, TRUE);
 
     g_signal_connect(d->buf, "modified-changed", G_CALLBACK(on_modified), d);
     g_signal_connect(d->buf, "notify::cursor-position", G_CALLBACK(on_cursor), d);
-    g_signal_connect(d->win, "close-request", G_CALLBACK(on_close), d);
-    g_signal_connect(d->win, "destroy", G_CALLBACK(on_destroy), d);
-    GtkEventController *keys = gtk_event_controller_key_new();
-    gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key), d);
-    gtk_widget_add_controller(d->win, keys);
+    g_signal_connect(vbox, "destroy", G_CALLBACK(on_destroy), d);
 
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(w->nb), idx);
     update_title(d);
     update_status(d);
-    gtk_window_present(GTK_WINDOW(d->win));
+    gtk_window_present(GTK_WINDOW(w->win));
     gtk_widget_grab_focus(view);
 }
 

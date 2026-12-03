@@ -13,7 +13,7 @@ namespace findfiles {
 // What the buttons under the results do (full paths of the selected results).
 struct Actions {
     std::function<void(const std::string &path)> reveal;                    // show in the lister (double click, Enter)
-    std::function<void(const std::vector<std::string> &)> copy, move, trash, view;
+    std::function<void(const std::vector<std::string> &)> copy, move, trash, view, edit;
 };
 
 // `dir`: where the search starts.

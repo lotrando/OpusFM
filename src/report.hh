@@ -20,4 +20,8 @@ void open(GtkWindow *parent, bool after_crash);
 // the reports saved earlier (no network then): sent quietly now
 void send_pending();
 
+// a picture of the OpusFM window as PNG (GTK draws its own widgets: no permission, nothing else of the screen);
+// nullptr when the window is not shown. Used by the notes too.
+GBytes *window_picture(GtkWindow *win);
+
 }  // namespace report

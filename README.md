@@ -113,15 +113,19 @@ Settings → About shows their versions and which programs are missing.
 A folder given on the command line wins over the saved tabs of that lister.
 
 OpusFM is **dark** also on a light desktop (XFCE, KDE …): GTK's Adwaita theme in its dark variant. Settings →
-General → Window → *Dark mode always* off: the desktop's own theme.
+General → Behaviour → *Always dark* off: the desktop's own theme.
 
 ## Listers and keys
 
 **Ctrl+?** (or Ctrl+F1, the function `shortcuts`) opens a window with every key of OpusFM: the listers, the
 window and tabs, the music player (its keys as set), the tabs, the other windows and the shortcuts of your own
 buttons. The tooltips of the buttons name their keys too. F1 opens this documentation. To learn the keys:
-Settings → General → Window → *Show the keys pressed*: a small sign at the bottom of the window names each
+Settings → General → Behaviour → *Show the keys pressed*: a small sign at the bottom of the window names each
 shortcut used for a moment ("Ctrl+T  New tab"), as in screencasts.
+
+**Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
+(Claude: one for each folder). A folder opened over a module (a path button, a disk …) opens in a new tab, the
+module stays. Both can be changed in Settings → General → Modules.
 
 | Key / action | What it does |
 |---|---|
@@ -139,7 +143,8 @@ shortcut used for a moment ("Ctrl+T  New tab"), as in screencasts.
 | ▾ next to ◀ ▶ (at the end of the path field when they are hidden), or the key under Esc (left of 1) | the recent folders of this tab (newest first, up to 200; 10 seen, the rest scrolls): a click goes there, a click elsewhere closes it |
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
-| opening a folder | Settings → General → Columns → *A folder that opens*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
+| right click on a column header | the columns of **this tab**: every column with a tick; *As in Settings* goes back to Settings → Listers → Columns. A tab keeps its own columns until it is closed, also after a restart; a later change in Settings leaves it as it is |
+| opening a folder | Settings → Listers → Columns → *A folder that opens*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
@@ -178,16 +183,21 @@ be set like a button's (Settings → Colours → Bottom bar).
 | Delete | move to the trash (asks); `empty_trash` empties it |
 
 Operations run in the background with a progress window and Cancel; several copies wait in a queue.
+**Minimise** puts the window into a strip of the main window (where the docked player is): a small chip with the name,
+a little bar and the percentage; several chips stand side by side like tabs, a click on one brings its window back.
+A question (overwrite?) brings the window back by itself; when the job ends its chip goes away.
 On a conflict you are asked (Overwrite / Skip / Overwrite all / Skip all / Cancel). Folders are copied
 recursively, symlinks stay symlinks, attributes are kept. Afterwards the listers read their folders again and
 the cursor stays where it was. A right click on an operation's button does the opposite direction.
 
 ## Thumbnails and Git status
 
-**Thumbnails** (Settings → Look → Columns):
+**Thumbnails** (Settings → Listers → Thumbnails):
 - *Mini thumbnails of pictures in the list*: a 16 px thumbnail instead of the icon,
 - **`view_grid`** (button *Grid / List*) switches the active lister to a **grid of thumbnails** and back
-  (remembered per lister). Size: *Small / Medium / Large*. Selection, cursor, Enter, F5 … work as in the list.
+  (remembered per lister). Size: *Small / Medium / Large*, right in the lister: the picture button at the end of the
+  path line (shown in the grid) or **Ctrl + mouse wheel** over the grid, smoothly in steps of 16 px from 64 to 320 px (also Settings → Listers →
+  Thumbnails). Selection, cursor, Enter, F5 … work as in the list.
 
 Thumbnails are made in the background and stored in the shared cache `~/.cache/thumbnails` (used by Nautilus,
 Dolphin, Thunar …), so they are instant the next time. Phone photos are turned by their EXIF data. Inside
@@ -248,7 +258,11 @@ user, start folder and **password**.
 
 ### Text viewer and editor
 
-*View* (read only, F3) and *Edit* (F4) open a file in its own window. With GtkSourceView 5 the syntax is
+*View* (read only, F3) and *Edit* (F4) open files in **tabs**: one window of the viewer and one of the editor, a
+tab for each file (a file already open: its tab comes to the front). The tab shows the name (● = unsaved changes)
+and ✕, the full path on hover; a middle click closes it, tabs can be dragged. Ctrl+Tab / Ctrl+Shift+Tab (or
+Ctrl+PgUp / PgDn) switch them, Esc / Ctrl+W / Close close the tab (the last one: the window). Closing the window
+with unsaved files asks once for all of them. With GtkSourceView 5 the syntax is
 highlighted (language from the extension, the content type and the `#!` line), with the One Dark theme or
 your terminal's colours (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
 Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file. **Find**
@@ -268,11 +282,11 @@ the picture to the trash (asks).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
 - **Dock / Undock:** the audio player folds into a strip at the bottom of the main window (cover, title,
   controls, playlist) and the music plays on. Multimedia keys and MPRIS work. Where it docks, together with the
-  bar of a Tox call (always both in one place): Settings → Player → *Docked player and Tox call*: at the very
+  bar of a Tox call (always both in one place): Settings → Player & YouTube → *Docked player and Tox call*: at the very
   bottom (one strip with the bottom bar) or above the buttons. **Ctrl+Esc** in the main window
   stops and closes the music player (also the function `player_stop` on a button).
 - **The player from the keyboard** (while music plays, in the main window and in the player's window). The keys
-  can be changed in **Settings → Player → Keys** (click into a field and press the key; Backspace = the default,
+  can be changed in **Settings → Player & YouTube → Keys** (click into a field and press the key; Backspace = the default,
   Delete = off). Without music the keys do what they did before (Ctrl+P: the Preview window). The multimedia
   keys of the keyboard go through the system (MPRIS) and work always; in text fields (the path, search) the keys
   stay the text's.
@@ -301,6 +315,11 @@ folder or the folders right under it (CSS, scripts, pictures). Esc closes the wi
 the page, Ctrl + / Ctrl − / Ctrl 0 zoom. Double-click on an `.html` still opens your browser, unless
 its file type says `@html`.
 
+**WebKit keeps itself alive:** a page whose web process crashed is loaded again by itself (after three crashes in
+a minute a page with the reason and Reload is shown). After a suspend and once a minute OpusFM checks that every
+web view answers; one that hangs is ended and its page loaded again. When WebKit broke down and no web window is
+left, the next one starts a fresh WebKit session (logins stay). All of it is written into `debug.log`.
+
 **Web pages in a tab:** the function *Web page in a new tab* (`web`) opens a small browser as a tab of the
 lister, with an address line, Back, Forward and Reload. Its argument is the address to open (e.g.
 `https://klikadesigns.cz`); empty, you type it in the tab. Words without a dot search with DuckDuckGo.
@@ -320,9 +339,11 @@ Settings → Preview); the key again, or closing the tab, ends it.
 
 ### Others
 
-**Find files** (Ctrl+F), **Permissions and owner** (Alt+Enter), **Version** (package / `$VER:` / library /
+**Find files** (Ctrl+F; the results can be shown, viewed, edited, copied, moved or trashed), **Permissions and owner** (Alt+Enter), **Version** (package / `$VER:` / library /
 `--version`), **Comment** (a file note like on the Amiga, stored as an extended attribute), **Directory sizes**,
-**YouTube viewer** (search, play, download audio / video with `yt-dlp`, no account needed).
+**YouTube viewer** (search, play, download audio / video with `yt-dlp`, no account needed). The black place of the
+player is there from the start; beside the list, the search column is as wide as its buttons and the video gets the rest; above the list, the video
+is exactly as high as its width needs (16:9, no black bars) and the search and the list get the rest.
 
 **Calculator** (the function `calculator`): the normal keys and, with *Scientific*, sin / cos / tan and their
 inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. The result shows while you type; Enter or `=`
@@ -330,6 +351,17 @@ takes it, Esc clears (and closes when empty), the copy button puts the result in
 works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
 display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
 font DSEG, `media-fonts/dseg` from GURU; the USE flag `dseg` installs it).
+
+### Notes
+
+**Notes** (function `notes`, Ctrl+Alt+N) is your notebook, in a window like the error report. On the left the notes
+with a search (title and text), sorting (last changed, created, title) and the pinned ones at the top; on the right
+the note: a title (empty = its first line), the text (write it, or click the microphone in its corner and say it),
+the dates. Everything is **saved by itself** a moment after you stop typing. Tools: **📌 Pin**, **🔒 Secret** (the
+text goes encrypted into the system keyring, the file keeps only the title and the dates), **Date** (Ctrl+D),
+**OpusFM** (a picture of the OpusFM window into the note), **Picture…** (from a file); pictures stand under the text,
+a click opens them, ✕ removes them. Copy, save as a text file, delete. Ctrl+N a new note, Ctrl+F search, Esc closes.
+A new note left empty is not kept. The notes are in `~/.config/opusfm/notes/`.
 
 ### Magnet links
 
@@ -430,7 +462,10 @@ The **Git column** shows the state of the files and the **status line** the bran
 A passphrase of your SSH key is asked in a window (`opusfm-askpass`) when ssh-agent does not hold the key;
 a server seen for the first time is accepted (`StrictHostKeyChecking=accept-new`).
 
-**GitHub tab** (`github`): your repositories with description, language, stars and the date of the last push.
+**GitHub tab** (`github`): laid out like a lister. One line per repository (**name – description**) with columns
+Language, Stars, Updated and Visibility; click a column title to sort (again = the other way round). The head is as
+high as the path line, the status line shows the counts or the selected repository; both stand where the lister has
+them (Settings).
 Typing filters; **Enter clones the repository into the other lister's folder** (SSH with your key, or HTTPS) with
 a progress bar and Cancel, and opens it; already cloned = just opened. **Mine / All of GitHub** searches the whole
 GitHub (`file manager language:c++ stars:>100`). **+** creates a new repository (name, description, private / public; with a README) and clones it; **F2** changes
@@ -489,6 +524,9 @@ key), **Clear history…**, **Remove contact…** (also Delete; with or without 
   message (whisper.cpp, as in the Claude tab; only when it is installed); the smiley next to it opens the **emoji**
   (recent ones, search, all groups).
 - **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
+- **Settings → Services → Tox:** your **profile** (name, status message, state Online / Away / Busy, an avatar;
+  Tox must run) and where the **received files** go: empty = in the Tox profile, or a folder of yours, optionally
+  with **a folder for each contact** (named after it); the files keep their (cleaned) names, never overwriting one.
 - **Pictures** show as previews; **links** can be clicked, optional link previews (off by default: the page
   would see your IP address).
 - **Calls** (voice, over PipeWire), with a call bar that stays while you work. The strip under the head of the
@@ -512,7 +550,7 @@ Below the listers is a grid of buttons (rows × columns), with several **banks**
 **path column**: HOME, DOWNLOADS …, mounted disks on top, optional system folders (`/boot`, `/etc` …).
 The folder buttons can show the **folders' own names** as they are on the disk (`Documents`, `Downloads`, the
 home folder's name) in place of their labels: the **middle mouse button** (a press of the wheel) anywhere on the
-column switches between the two; also Settings → General → Window, or the function `path_names` on a button.
+column switches between the two; also Settings → Tabs & Window → Path column, or the function `path_names` on a button.
 On the **first start** (no `buttons.conf` yet) the path buttons take the user's own folders from
 `~/.config/user-dirs.dirs`: on a Czech system *Dokumenty*, *Stažené* … with the labels DOKUMENTY, STAŽENÉ …;
 from then on the configuration is yours and nothing is read again. A button whose folder does not exist (set
@@ -561,7 +599,7 @@ Names are quoted automatically, so spaces and accents are fine.
 | `{Rs{question}{default}}` | **asks** for a text before running (inserted as typed: put it in single quotes) |
 
 **Prefixes:** `progress:` runs in the background with a small progress window (`yt-dlp`, `rsync
---info=progress2`, `ffmpeg` …); `terminalwait:` (or `terminal:`) runs in a terminal window.
+--info=progress2`, `ffmpeg` …; **Minimise** or Esc puts it into the strip of the main window, like a copy); `terminalwait:` (or `terminal:`) runs in a terminal window.
 
     Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
     Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
@@ -629,7 +667,8 @@ desktop settings.
 
 ## Configuration files and variables
 
-Everything is in `~/.config/opusfm/` (`$XDG_CONFIG_HOME` is respected):
+Everything is in `~/.config/opusfm/` (`$XDG_CONFIG_HOME` is respected). **Every option of every file**, with its
+values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as `/usr/share/opusfm/CONFIG.md`).
 
 | File | Contents | Variable |
 |---|---|---|
@@ -639,15 +678,28 @@ Everything is in `~/.config/opusfm/` (`$XDG_CONFIG_HOME` is respected):
 | `connections.conf` | saved servers (in the keyring when possible) | |
 | `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |
 
-**Button height** of the bar (Settings → General → Button bar: −6 … +10 px, 0 = the theme's; `button_height=` in
+**Button height** of the bar (Settings → Tabs & Window → Button bar: −6 … +10 px, 0 = the theme's; `button_height=` in
 `[ui]`): lower buttons leave more room for the listers.
 
-**Row spacing** of the listers (Settings → General → Lists: Normal, Compact, Very compact, Roomy; `row_spacing=`
+**Row spacing** of the listers (Settings → Listers → Lists: Normal, Compact, Very compact, Roomy; `row_spacing=`
 in `[ui]`): closer rows show more files at once, roomier ones are easier to click.
 
-**Settings** has the pages General, Look, Player, Buttons, File types, Disks and media, Services and About:
-fonts (lists, buttons, tabs, status line, code), colours, columns per lister and their order, start folders,
-window sizes of the viewer / editor / picture viewer / Markdown, and the accounts of the services.
+**Settings** has the pages General (behaviour, modules, bottom bar), Listers (lists, start folders, columns,
+thumbnails), Look (fonts, colours), Tabs & Window (tabs, *3D buttons* of the tabs and the path or flat, button bar, path column, window sizes), Player & YouTube,
+Buttons, File types, Disks and media, Services and About. Each option has a short name and a small muted line under it
+saying what it does; the same help shows when the mouse rests on it. Both can be switched off in General → Behaviour
+(*Descriptions under options*, *Help on hover*). **Settings in a tab** (General → Behaviour) opens them in a tab of
+the lister instead of a window: the pages are listed on the left, the cards stand below each other, and a change is
+seen at once in the other lister. File types are right in the tab; Buttons need the width of the button bar: there
+they are a button that opens them in a window of their own. The Settings tab is one only and is not kept for the next start.
+
+**Palettes** (Settings → Look → Palette): the whole look in the five colours of one of 21 built-in palettes. Your colours are mapped onto it: grouped by their hue (the oranges together, the greens …), each
+group gets one colour of the palette, a little lighter or darker inside the group, so what differed still differs.
+It colours the buttons of every bank, the path column, disks and system folders, the file type colours, the
+selection, the cursor, the frame of the active lister, the bottom bar and GTK's own accent (check boxes, switches,
+tabs, suggested buttons; only their colours: sizes and flat buttons stay as they are). The text of a coloured button is made black or white, whichever reads better. The colours
+are written into the setup, so each can still be changed by hand; your own colours are kept aside
+(`palette-original.conf`), another palette is always made from them, and **My colours** puts them back exactly.
 
 Other variables: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archives), `OPUSFM_DOC` (the documentation file).
 

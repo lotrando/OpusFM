@@ -11,6 +11,10 @@ bool available() { return false; }
 void setup(std::function<void(FilePanel *, const std::string &)>, std::function<void()>) {}
 GtkWidget *call_bar() { return nullptr; }
 void set_call_bar_shown(bool) {}
+void set_received(const std::string &, bool) {}
+bool profile(std::string *, std::string *, int *) { return false; }
+std::string set_profile(const std::string &, const std::string &, int) { return "This OpusFM was built without Tox."; }
+std::string set_avatar(const std::string &) { return "This OpusFM was built without Tox."; }
 GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
 void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 }  // namespace toxpane
@@ -500,7 +504,26 @@ void on_typing(uint32_t id, bool typing);
 void on_call_changed();
 void refresh_headers(uint32_t id);
 
+// Where the received files go (Settings → Services → Tox)
+std::string g_recv_dir;                            // "" = the Tox profile's attachments
+bool g_recv_per_contact = false;
+
+std::string received_dir_for(const std::string &pk) {
+    Svc &s = S();
+    if (!s.core || (g_recv_dir.empty() && !g_recv_per_contact)) return "";   // the old way: attachments/<number>
+    std::string base = g_recv_dir.empty() ? s.core->attachments_dir() : g_recv_dir;
+    if (base.rfind("~/", 0) == 0) base = std::string(g_get_home_dir()) + base.substr(1);
+    if (!g_recv_per_contact) return base;
+    tc::Friend f;
+    std::string name = friend_by_pk(pk, &f) ? name_of(f) : pk.substr(0, 12);
+    for (char &c : name)                                    // a folder name: no slashes, no control characters
+        if (c == '/' || c == '\\' || static_cast<unsigned char>(c) < 0x20) c = '_';
+    if (name.empty() || name[0] == '.') name = "_" + name;
+    return base + "/" + name;
+}
+
 void wire() {
+    S().core->received_dir = received_dir_for;
     tc::Callbacks &cb = S().core->cb;
     cb.self_connection = [](bool) { refresh_contacts(); };
     cb.friend_changed = [](uint32_t id) { refresh_contacts(); refresh_headers(id); };
@@ -2037,6 +2060,39 @@ bool available() { return true; }
 void setup(std::function<void(FilePanel *, const std::string &)> reveal, std::function<void()> raise) {
     S().reveal = std::move(reveal);
     S().raise = std::move(raise);
+}
+
+void set_received(const std::string &dir, bool per_contact) {
+    g_recv_dir = dir;
+    g_recv_per_contact = per_contact;
+}
+
+bool profile(std::string *name, std::string *status, int *presence) {
+    Svc &s = S();
+    if (!s.core) return false;
+    *name = s.core->name();
+    *status = s.core->status_message();
+    *presence = static_cast<int>(s.core->presence());
+    return true;
+}
+
+std::string set_profile(const std::string &name, const std::string &status, int presence) {
+    Svc &s = S();
+    if (!s.core) return "Tox is not running: open the Tox tab first.";
+    s.core->set_name(name);
+    s.core->set_status_message(status);
+    s.core->set_presence(presence == 1 ? tc::Presence::Away : presence == 2 ? tc::Presence::Busy : tc::Presence::Online);
+    s.core->save();
+    refresh_contacts();                               // the head of the contacts shows it
+    return "";
+}
+
+std::string set_avatar(const std::string &path) {
+    Svc &s = S();
+    if (!s.core) return "Tox is not running: open the Tox tab first.";
+    std::string err = s.core->set_self_avatar(path);
+    if (err.empty()) { s.core->save(); refresh_contacts(); }
+    return err;
 }
 
 void set_call_bar_shown(bool on) {

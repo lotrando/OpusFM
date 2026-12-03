@@ -831,6 +831,23 @@ void Core::on_file_recv(uint32_t fn, uint32_t file, uint32_t kind, uint64_t size
     x->t.size = size;
     // uloženo pod vlastním jménem (nikdy pod jménem od protistrany) – žádné procházení adresáři
     x->t.path = attachments_dir() + "/" + std::to_string(x->t.uid) + (image ? "." + ext : safe_ext(display));
+    // vlastní složka (OpusFM): čitelné jméno souboru, očištěné (bez lomítek, bez tečky na začátku), nikdy nepřepíše
+    // existující soubor (" (2)" před příponou)
+    if (received_dir) {
+        const std::string dir = received_dir(f.pk_hex);
+        std::error_code ec;
+        if (!dir.empty() && (std::filesystem::create_directories(dir, ec), std::filesystem::is_directory(dir, ec))) {
+            std::string name = display;
+            if (name.empty() || name[0] == '.') name = "_" + name;
+            const size_t dot = name.find_last_of('.');
+            const std::string stem = dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+            const std::string tail = dot == std::string::npos || dot == 0 ? "" : name.substr(dot);
+            std::string p = dir + "/" + name;
+            for (int n = 2; std::filesystem::exists(p, ec) && n < 1000; ++n)
+                p = dir + "/" + stem + " (" + std::to_string(n) + ")" + tail;
+            x->t.path = p;
+        }
+    }
     x->fp = std::fopen(x->t.path.c_str(), "wb");
     if (!x->fp) return cancel();
     ::fchmod(::fileno(x->fp), 0600);

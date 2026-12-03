@@ -132,6 +132,8 @@ public:
     void cancel_transfer(uint64_t uid);
     /// Složka, kam se ukládají přijaté soubory a obrázky.
     std::string attachments_dir() const { return data_dir_ + "/attachments"; }
+    /// Kam uložit přijatý soubor od kontaktu (OpusFM: Settings → Services → Tox); "" = attachments/ pod číslem.
+    std::function<std::string(const std::string& pk_hex)> received_dir;
     /// Cesta k avataru kontaktu, nebo "" když ho nemá.
     std::string avatar_path(const std::string& pk_hex) const;
     std::string self_avatar_path() const;

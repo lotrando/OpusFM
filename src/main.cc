@@ -17,6 +17,9 @@
 #include "dircompare.hh"
 #include "diffview.hh"
 #include "tray.hh"
+#include "taskbar.hh"
+#include "notes.hh"
+#include "palette.hh"
 #include <sys/xattr.h>
 #include <cerrno>
 #include "mpris.hh"
@@ -103,6 +106,9 @@ FilePanel &other_panel()  { return g_state.lister[1 - g_state.active]->current()
 // The preview in a lister is a tab of the other lister (pk "@preview"); it follows the cursor of the lister
 // whose current tab is not the preview.
 constexpr const char *kPreviewPk = "@preview";
+constexpr const char *kSettingsPk = "@settings";   // Settings in a tab of the lister (settings_tab)
+void show_settings_page(const char *page);
+GtkWidget *settings_tab(FilePanel *p);
 
 void mark_active(Lister *which) {
     for (int i = 0; i < 2; ++i) {
@@ -115,6 +121,16 @@ void mark_active(Lister *which) {
 void goto_path(FilePanel &p, const char *path) {
     if (!path) path = g_get_home_dir();
     GFile *f = g_file_new_for_path(path);
+    // a module (Tox, Torrents, Claude …) is never replaced by a folder: the folder opens in a new tab beside it
+    // (Settings → General → Window: "replace" keeps the old way)
+    if (p.is_chat() && g_state.buttons.module_path != "replace") {
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && &g_state.lister[i]->current() == &p) {
+                g_state.lister[i]->new_tab(f);
+                g_object_unref(f);
+                return;
+            }
+    }
     p.set_directory(f);
     g_object_unref(f);
 }
@@ -218,6 +234,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
 // and of the files on both sides the newer one; when only the size differs (the same time), both.
 void update_status_bar();
 void toggle_path_names();                // path buttons: folder names <-> labels
+void open_module(const std::string &pk, const std::function<bool(const std::string &)> &same);   // one tab each
 void show_key_sign(const std::string &keys, const std::string &what);   // Settings: show the keys pressed
 
 void compare_dirs() {
@@ -645,11 +662,19 @@ ostate::Data collect_state() {
     for (int i = 0; i < 2; ++i) {
         ostate::Side &s = d.side[i];
         s = ostate::Side{};
+        int k = 0, cur = g_state.lister[i]->current_index();
         for (const auto &t : g_state.lister[i]->tab_infos()) {
+            if (t.path == std::string("tox://") + kSettingsPk) {   // the Settings tab is not kept for the next start
+                if (k < cur) --cur;
+                ++k;
+                continue;
+            }
+            ++k;
             s.tabs.push_back(t.path);
             s.hidden.push_back(t.hidden ? 1 : 0);
+            s.tab_columns.push_back(t.cols);
         }
-        s.current = g_state.lister[i]->current_index();
+        s.current = std::clamp(cur, 0, std::max(0, static_cast<int>(s.tabs.size()) - 1));
         s.columns = g_state.lister[i]->column_widths();
     }
     return d;
@@ -687,14 +712,15 @@ void apply_dark_mode(bool dark) {
 
 // Where the docked player and the bar of a Tox call stand (Settings → Player), always both in one place: above the
 // buttons (under the listers: call, player) or at the very bottom (under the bottom bar, one strip with it).
-struct DockPlace { GtkWidget *vbox = nullptr, *above_after = nullptr, *strip = nullptr, *host = nullptr, *call = nullptr; };
+struct DockPlace { GtkWidget *vbox = nullptr, *above_after = nullptr, *strip = nullptr, *host = nullptr, *call = nullptr,
+                   *tasks = nullptr; };
 DockPlace g_dock_place;
 
 void place_dock(bool above) {
     DockPlace &d = g_dock_place;
     if (!d.host || !d.vbox || !d.strip) return;
     GtkWidget *prev = d.above_after;
-    for (GtkWidget *w : {d.call, d.host}) {             // the call first, the player under it
+    for (GtkWidget *w : {d.tasks, d.call, d.host}) {    // minimised windows, the call, the player under them
         if (!w) continue;
         g_object_ref(w);
         if (GtkWidget *parent = gtk_widget_get_parent(w)) gtk_box_remove(GTK_BOX(parent), w);
@@ -770,6 +796,8 @@ gboolean paned_event(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer) {
 
 GtkWidget *build_buttons_page();
 GtkWidget *build_filetypes_page();
+// Close of the Buttons / File types page: their own window (Settings in a tab), else the Settings window.
+void close_settings_page();
 void make_owned();
 int path_rows();
 void update_status_bar();
@@ -1278,7 +1306,7 @@ GtkWidget *torrent_progress_row() {
     GtkWidget *dd = gtk_drop_down_new_from_strings(items);
     const std::string &m = g_state.buttons.torrent_compact;
     gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), m == "1" ? 1 : m == "none" ? 2 : 0);
-    gtk_widget_set_tooltip_text(dd, "One line per torrent is as high as a row of the lister (General → Row spacing)");
+    gtk_widget_set_tooltip_text(dd, "One line per torrent is as high as a row of the lister (Listers → Row spacing)");
     g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
         guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
         g_state.buttons.torrent_compact = sel < 3 ? kTorrentProgressIds[sel] : "";
@@ -1431,6 +1459,8 @@ GtkWidget *hwdec_row() {
     return row;
 }
 
+GtkWidget *tip(GtkWidget *w, const char *help);   // the help of an option (below)
+
 GtkWidget *tabs_rows() {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto label = [](const char *t) {
@@ -1472,6 +1502,10 @@ GtkWidget *tabs_rows() {
         gtk_box_append(GTK_BOX(r), sp);
         gtk_box_append(GTK_BOX(box), r);
     }
+    gtk_box_append(GTK_BOX(box), tip(check("3D buttons", g_state.buttons.buttons_3d == "1", [](bool on) {
+        g_state.buttons.buttons_3d = on ? "1" : "";
+        std::string err; bcfg::save(g_state.buttons, &err); apply_ui_css();
+    }), "The small buttons of the tabs (✕, +) and by the path (◀ ▶ ▾) raised like buttons; off: flat"));
     gtk_box_append(GTK_BOX(box), check("Tabs fill the whole width", g_state.buttons.tab_expand != "0", [](bool on) {
         g_state.buttons.tab_expand = on ? "1" : "0";
         std::string err; bcfg::save(g_state.buttons, &err); apply_ui_css();
@@ -1490,15 +1524,22 @@ struct GenCard {
     int field_w = 0;                                   // the width of every field (> 0 with `fields`)
 };
 
+void gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int row, int indent);
+
 void gen_add(GenCard &c, GtkWidget *w) {
     bool is_row = GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_HORIZONTAL &&
                   gtk_widget_get_first_child(w) && GTK_IS_LABEL(gtk_widget_get_first_child(w));
     if (!is_row) {
         // a note of the shared cards wraps at the width of the table (it does not stretch the card)
-        if (c.labels && GTK_IS_LABEL(w) && gtk_label_get_wrap(GTK_LABEL(w))) gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
+        if (c.labels && GTK_IS_LABEL(w) && gtk_label_get_wrap(GTK_LABEL(w))) {   // 30: see gen_help_line
+            gtk_label_set_width_chars(GTK_LABEL(w), 30);
+            gtk_label_set_max_width_chars(GTK_LABEL(w), 30);
+        }
         gtk_grid_attach(GTK_GRID(c.grid), w, 0, c.row++, 3, 1);
+        if (GTK_IS_CHECK_BUTTON(w)) gen_help_line(c.grid, w, 0, 3, c.row++, 28);   // under the text of the check box
         return;
     }
+    gen_help_line(c.grid, w, 1, 2, c.row + 1, 0);       // under the control (the row itself is c.row)
     g_object_ref_sink(w);                               // the row box itself is not used: its parts go into the table
     std::vector<GtkWidget *> parts;
     for (GtkWidget *ch = gtk_widget_get_first_child(w); ch; ch = gtk_widget_get_next_sibling(ch)) parts.push_back(ch);
@@ -1523,9 +1564,10 @@ void gen_add(GenCard &c, GtkWidget *w) {
         gtk_widget_set_valign(ch, GTK_ALIGN_CENTER);
         gtk_grid_attach(GTK_GRID(c.grid), ch, static_cast<int>(i), c.row, 1, 1);
     }
+    bool helped = g_object_get_data(G_OBJECT(w), "opt-help") && !g_object_get_data(G_OBJECT(w), "opt-help-noline");
     for (GtkWidget *ch : parts) g_object_unref(ch);
     g_object_unref(w);
-    ++c.row;
+    c.row += helped ? 2 : 1;
 }
 
 // A row without a label of its own: in the column of the fields (a check box, a state, buttons), so it stands
@@ -1542,10 +1584,90 @@ void gen_add_field(GenCard &c, GtkWidget *w) {
         if (c.field_w > 0) {                           // a long text wraps at the fields' width
             gtk_widget_set_size_request(w, c.field_w, -1);
             gtk_label_set_wrap(GTK_LABEL(w), TRUE);
-            gtk_label_set_max_width_chars(GTK_LABEL(w), 1);
+            gtk_label_set_width_chars(GTK_LABEL(w), 30);   // see gen_help_line
+            gtk_label_set_max_width_chars(GTK_LABEL(w), 30);
         }
     }
     gtk_grid_attach(GTK_GRID(c.grid), w, 1, c.row++, 2, 1);
+    if (g_object_get_data(G_OBJECT(w), "opt-help")) {
+        if (c.labels) {
+            GtkWidget *empty = gtk_label_new("");
+            gtk_size_group_add_widget(c.labels, empty);
+            gtk_grid_attach(GTK_GRID(c.grid), empty, 0, c.row, 1, 1);
+        }
+        gen_help_line(c.grid, w, 1, 2, c.row++, GTK_IS_CHECK_BUTTON(w) ? 28 : 0);
+    }
+}
+
+// The help of an option (Settings): the option has a short name; its help is a small muted line under it
+// (gen_add / gen_add_field put it there) and a tooltip on the name and its control (a control's own tooltip
+// stays). Both can be switched off: Settings → General → Behaviour (settings_desc, settings_tips).
+bool settings_tips_on() { return g_state.buttons.settings_tips != "0"; }
+
+GtkWidget *g_settings_tab = nullptr;   // Settings in a tab of the lister (Settings in a tab), while it is open
+GtkWidget *g_page_win = nullptr;       // then: the window of the Buttons / File types page
+// The open Settings: the window, or the tab.
+GtkWidget *settings_root() { return g_state.settings ? g_state.settings : g_settings_tab; }
+bool settings_desc_on() { return g_state.buttons.settings_desc != "0"; }
+
+void mark_tip(GtkWidget *w, const char *help) {
+    g_object_set_data_full(G_OBJECT(w), "opt-help-tip", g_strdup(help), g_free);
+    if (settings_tips_on()) gtk_widget_set_tooltip_text(w, help);
+}
+
+// The same help on several rows in a row: only a tooltip here, the line goes under the last of them.
+GtkWidget *tooltip_only(GtkWidget *w) {
+    g_object_set_data(G_OBJECT(w), "opt-help-noline", GINT_TO_POINTER(1));
+    return w;
+}
+
+GtkWidget *tip(GtkWidget *w, const char *help) {
+    g_object_set_data_full(G_OBJECT(w), "opt-help", g_strdup(help), g_free);
+    if (GTK_IS_BOX(w)) {
+        for (GtkWidget *ch = gtk_widget_get_first_child(w); ch; ch = gtk_widget_get_next_sibling(ch))
+            if (ch == gtk_widget_get_first_child(w) || !gtk_widget_get_tooltip_text(ch)) mark_tip(ch, help);
+    } else {
+        mark_tip(w, help);
+    }
+    return w;
+}
+
+// The muted line under an option with help (tip), in the given columns of the card's table.
+void gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int row, int indent) {
+    auto *help = static_cast<const char *>(g_object_get_data(G_OBJECT(option), "opt-help"));
+    if (!help || g_object_get_data(G_OBJECT(option), "opt-help-noline")) return;
+    GtkWidget *l = gtk_label_new(help);
+    gtk_widget_add_css_class(l, "opt-help");
+    if (GTK_IS_CHECK_BUTTON(option)) gtk_widget_add_css_class(l, "under-check");
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    // wraps at the width of the table and does not widen it; never narrower than 40 characters (GTK measured the
+    // smallest height at the width of one character: absurdly tall, and it warned about it)
+    gtk_label_set_width_chars(GTK_LABEL(l), 40);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 40);
+    gtk_widget_set_hexpand(l, FALSE);
+    gtk_widget_set_margin_start(l, indent);
+    gtk_widget_set_visible(l, settings_desc_on());
+    // an empty fourth column takes the free width of the card: the line runs into it (it does not wrap at the
+    // width of a narrow control), the controls keep their width
+    if (!g_object_get_data(G_OBJECT(grid), "help-filler")) {
+        GtkWidget *filler = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_hexpand(filler, TRUE);
+        gtk_grid_attach(GTK_GRID(grid), filler, 3, 0, 1, 1);
+        g_object_set_data(G_OBJECT(grid), "help-filler", filler);
+    }
+    gtk_grid_attach(GTK_GRID(grid), l, col, row, 4 - col, 1);
+    (void)span;
+}
+
+// Settings → Behaviour switched the help: the open Settings window follows at once.
+void apply_settings_help(GtkWidget *w) {
+    for (GtkWidget *ch = gtk_widget_get_first_child(w); ch; ch = gtk_widget_get_next_sibling(ch)) {
+        if (gtk_widget_has_css_class(ch, "opt-help")) gtk_widget_set_visible(ch, settings_desc_on());
+        if (auto *t = static_cast<const char *>(g_object_get_data(G_OBJECT(ch), "opt-help-tip")))
+            gtk_widget_set_tooltip_text(ch, settings_tips_on() ? t : nullptr);
+        apply_settings_help(ch);
+    }
 }
 
 GtkWidget *general_checks(std::initializer_list<GtkWidget *> items) {
@@ -2029,18 +2151,16 @@ GtkWidget *build_services_page() {
     gen_add(t, row);
 
     gen_add(t, torrent_progress_row());
-    gen_add_field(t, check("Enter on a torrent opens its folder (off: shows it selected in the download folder)",
-                     g_state.buttons.torrent_open != "0", [](bool on) {
+    gen_add_field(t, tip(check("Enter opens the folder", g_state.buttons.torrent_open != "0", [](bool on) {
         g_state.buttons.torrent_open = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
-    }));
-    gen_add_field(t, check("Open magnet links and .torrent files with OpusFM (clicked in Firefox, Tox … they go to Transmission)",
-                     magnet_is_ours(), [](bool on) {
+    }), "Enter on a torrent opens its folder; off: shows it selected in the download folder"));
+    gen_add_field(t, tip(check("Open magnet links", magnet_is_ours(), [](bool on) {
         std::string err;
         if (!set_magnet_handler(on, &err) && g_tui.status)
             gtk_label_set_text(GTK_LABEL(g_tui.status), ("Cannot change ~/.config/mimeapps.list: " + err).c_str());
-    }));
+    }), "Magnet links and .torrent files clicked in Firefox, Tox … go through OpusFM to Transmission"));
     g_tui.status = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(g_tui.status), 0.0f);
     gen_add_field(t, g_tui.status);
@@ -2056,21 +2176,20 @@ GtkWidget *build_services_page() {
 
     GenCard wb = shared(gen_card(P[0], "Web pages (WebKitGTK)"));
     static GtkWidget *ab_state = nullptr;
-    gen_add_field(wb, check("Block ads and trackers (content blocker lists, like GNOME Web)", g_state.buttons.web_adblock != "0",
+    gen_add_field(wb, tip(check("Block ads and trackers", g_state.buttons.web_adblock != "0",
                       [](bool on) {
         g_state.buttons.web_adblock = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_ui_css();                              // passes the setting on (webview::set_adblock)
         if (ab_state) gtk_label_set_text(GTK_LABEL(ab_state), webview::adblock_state().c_str());
-    }));
-    gen_add_field(wb, check("Force dark pages (also pages without a dark mode; colours inverted, pictures kept)",
-                      g_state.buttons.web_force_dark == "1", [](bool on) {
+    }), "Content blocker lists, like GNOME Web"));
+    gen_add_field(wb, tip(check("Force dark pages", g_state.buttons.web_force_dark == "1", [](bool on) {
         g_state.buttons.web_force_dark = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_ui_css();
-    }));
+    }), "Also pages without a dark mode: colours inverted, pictures kept"));
     GtkWidget *flist = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(flist), "empty = EasyList; more addresses separated by spaces");
     {
@@ -2106,20 +2225,128 @@ GtkWidget *build_services_page() {
     gen_add(wb, wn);
 
     GenCard tx = shared(gen_card(P[0], "Tox"));
-    gen_add_field(tx, check("Show the call bar during a call (where the docked player is: Settings → Player)",
-                            g_state.buttons.tox_call_bar != "0", [](bool on) {
+    {   // the own profile (Tox must run: the Tox tab starts it)
+        static GtkWidget *pname, *pstatus, *ppres, *pmsg;
+        pname = gtk_entry_new();
+        pstatus = gtk_entry_new();
+        const char *pres[] = {"Online", "Away", "Busy", nullptr};
+        ppres = gtk_drop_down_new_from_strings(pres);
+        std::string n, st;
+        int pr = 0;
+        bool running = toxpane::profile(&n, &st, &pr);
+        gtk_editable_set_text(GTK_EDITABLE(pname), n.c_str());
+        gtk_editable_set_text(GTK_EDITABLE(pstatus), st.c_str());
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(ppres), static_cast<guint>(pr));
+        gen_add(tx, entry_row("Your name", pname));
+        gen_add(tx, entry_row("Status message", pstatus));
+        gen_add(tx, entry_row("State", ppres));
+        GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(prow), gtk_label_new(""));
+        GtkWidget *pbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *psave = gtk_button_new_with_label("Save profile");
+        GtkWidget *pav = gtk_button_new_with_label("Avatar…");
+        gtk_widget_set_tooltip_text(pav, "A picture of you for your contacts (PNG, JPEG …)");
+        gtk_box_append(GTK_BOX(pbtns), psave);
+        gtk_box_append(GTK_BOX(pbtns), pav);
+        gtk_box_append(GTK_BOX(prow), pbtns);
+        gen_add(tx, prow);
+        pmsg = gtk_label_new(running ? "" : "Tox is not running: open the Tox tab, then the profile can be changed here.");
+        gtk_label_set_xalign(GTK_LABEL(pmsg), 0.0f);
+        gen_add_field(tx, pmsg);
+        for (GtkWidget *w : {pname, pstatus, ppres, psave, pav}) gtk_widget_set_sensitive(w, running);
+        g_signal_connect(psave, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
+            std::string err = toxpane::set_profile(gtk_editable_get_text(GTK_EDITABLE(pname)),
+                                                   gtk_editable_get_text(GTK_EDITABLE(pstatus)),
+                                                   static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(ppres))));
+            gtk_label_set_text(GTK_LABEL(pmsg), err.c_str());
+            if (err.empty()) settingsui::flash_saved(GTK_WIDGET(b));
+        }), nullptr);
+        g_signal_connect(pav, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
+            GtkFileDialog *fd = gtk_file_dialog_new();
+            gtk_file_dialog_set_title(fd, "Your Tox avatar");
+            GtkFileFilter *ff = gtk_file_filter_new();
+            gtk_file_filter_set_name(ff, "Pictures");
+            gtk_file_filter_add_pixbuf_formats(ff);
+            GListStore *fl = g_list_store_new(GTK_TYPE_FILE_FILTER);
+            g_list_store_append(fl, ff);
+            gtk_file_dialog_set_filters(fd, G_LIST_MODEL(fl));
+            g_object_unref(fl);
+            g_object_unref(ff);
+            gtk_file_dialog_open(fd, GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b))), nullptr,
+                                 [](GObject *src, GAsyncResult *res, gpointer) {
+                GFile *f = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(src), res, nullptr);
+                if (!f) return;
+                char *p = g_file_get_path(f);
+                std::string err = p ? toxpane::set_avatar(p) : "Not a local file.";
+                g_free(p);
+                g_object_unref(f);
+                gtk_label_set_text(GTK_LABEL(pmsg), err.empty() ? "The avatar is set." : err.c_str());
+            }, nullptr);
+            g_object_unref(fd);
+        }), nullptr);
+    }
+    {   // where the received files go
+        static GtkWidget *rdir;
+        rdir = gtk_entry_new();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(rdir), "empty = in the Tox profile");
+        gtk_editable_set_text(GTK_EDITABLE(rdir), g_state.buttons.tox_received.c_str());
+        gen_add(tx, entry_row("Received files", rdir));
+        GtkWidget *rrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(rrow), gtk_label_new(""));
+        GtkWidget *rbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *rsave = gtk_button_new_with_label("Save");
+        GtkWidget *rpick = gtk_button_new_with_label("Choose…");
+        gtk_box_append(GTK_BOX(rbtns), rsave);
+        gtk_box_append(GTK_BOX(rbtns), rpick);
+        gtk_box_append(GTK_BOX(rrow), rbtns);
+        gen_add(tx, rrow);
+        auto save_dir = +[](GtkWidget *flash) {
+            g_state.buttons.tox_received = gtk_editable_get_text(GTK_EDITABLE(rdir));
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            toxpane::set_received(g_state.buttons.tox_received, g_state.buttons.tox_per_contact == "1");
+            if (flash) settingsui::flash_saved(flash);
+        };
+        static void (*save_fn)(GtkWidget *) = save_dir;
+        g_signal_connect(rsave, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) { save_fn(GTK_WIDGET(b)); }), nullptr);
+        g_signal_connect(rpick, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
+            GtkFileDialog *fd = gtk_file_dialog_new();
+            gtk_file_dialog_set_title(fd, "The folder of received Tox files");
+            gtk_file_dialog_select_folder(fd, GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b))), nullptr,
+                                          [](GObject *src, GAsyncResult *res, gpointer) {
+                GFile *f = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(src), res, nullptr);
+                if (!f) return;
+                if (char *p = g_file_get_path(f)) {
+                    gtk_editable_set_text(GTK_EDITABLE(rdir), p);
+                    g_free(p);
+                    save_fn(nullptr);
+                }
+                g_object_unref(f);
+            }, nullptr);
+            g_object_unref(fd);
+        }), nullptr);
+        gen_add_field(tx, tip(check("A folder for each contact", g_state.buttons.tox_per_contact == "1",
+                                    [](bool on) {
+            g_state.buttons.tox_per_contact = on ? "1" : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            toxpane::set_received(g_state.buttons.tox_received, on);
+        }), "Received files go into a subfolder named after the contact"));
+    }
+    gen_add_field(tx, tip(check("Call bar during a call", g_state.buttons.tox_call_bar != "0", [](bool on) {
         g_state.buttons.tox_call_bar = on ? "" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         toxpane::set_call_bar_shown(on);
-    }));
-    GtkWidget *txn = gtk_label_new(toxpane::available()
-        ? "Without it the call is answered, muted and hung up on the strip of the contact's conversation."
-        : "This OpusFM was built without Tox (USE flag \"tox\").");
-    gtk_label_set_xalign(GTK_LABEL(txn), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(txn), TRUE);
-    gtk_widget_add_css_class(txn, "gen-note");
-    gen_add(tx, txn);
+    }), "A bar where the docked player is (Settings → Player & YouTube); without it the call is answered, muted "
+        "and hung up on the strip of the contact's conversation"));
+    if (!toxpane::available()) {
+        GtkWidget *txn = gtk_label_new("This OpusFM was built without Tox (USE flag \"tox\").");
+        gtk_label_set_xalign(GTK_LABEL(txn), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(txn), TRUE);
+        gtk_widget_add_css_class(txn, "gen-note");
+        gen_add(tx, txn);
+    }
 
     GenCard gh = shared(gen_card(P[1], "GitHub"));
     g_ghui.user = gtk_entry_new();
@@ -2130,12 +2357,12 @@ GtkWidget *build_services_page() {
     g_object_set(g_ghui.token, "placeholder-text", "empty = keep the saved one", nullptr);
     gen_add(gh, entry_row("User", g_ghui.user));
     gen_add(gh, entry_row("Token", g_ghui.token));
-    gen_add_field(gh, check("Clone with SSH (your key; off: HTTPS)", g_state.buttons.github_https != "1", [](bool on) {
+    gen_add_field(gh, tip(check("Clone with SSH", g_state.buttons.github_https != "1", [](bool on) {
         g_state.buttons.github_https = on ? "0" : "1";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         github_account(false);
-    }));
+    }), "Cloning uses your SSH key; off: HTTPS (with the token)"));
     GtkWidget *grow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(grow), gtk_label_new(""));
     GtkWidget *gbtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -2310,10 +2537,23 @@ GtkWidget *build_services_page() {
 }
 
 // A page of the settings: `n` columns of cards side by side (the whole page scrolls if the window is small).
+bool g_settings_narrow = false;     // Settings built for a tab of the lister: the cards in one column
+
 GtkWidget *card_page(int n, GtkWidget **cols) {
     GtkWidget *page = page_box();
     gtk_orientable_set_orientation(GTK_ORIENTABLE(page), GTK_ORIENTATION_HORIZONTAL);
     gtk_box_set_spacing(GTK_BOX(page), 12);
+    if (g_settings_narrow) {                       // one column: the cards of every "column" below each other
+        GtkWidget *one = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        gtk_widget_set_valign(one, GTK_ALIGN_START);
+        gtk_widget_set_hexpand(one, TRUE);
+        gtk_box_append(GTK_BOX(page), one);
+        for (int i = 0; i < n; ++i) cols[i] = one;
+        GtkWidget *sw = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), page);
+        return sw;
+    }
     for (int i = 0; i < n; ++i) {
         cols[i] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
         gtk_widget_set_valign(cols[i], GTK_ALIGN_START);
@@ -2326,24 +2566,273 @@ GtkWidget *card_page(int n, GtkWidget **cols) {
     return sw;
 }
 
-// Three pages of the settings built together (they share the helpers):
-//   General: Lists, Start folders | Tabs, Bottom bar | Window
-//   Look:    Columns, Thumbnails | Fonts and code colours | Colours
-//   Player:  Player
-GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
-    settingsui::ensure_css();
-    GtkWidget *G[3];
-    GtkWidget *K[3];
-    GtkWidget *P[2];                                 // Player | Keys of the music player, side by side
-    GtkWidget *general_sw = card_page(3, G);
-    *look_page = card_page(3, K);
-    *player_page = card_page(2, P);
-    for (GtkWidget *col : P) {
-        gtk_widget_set_hexpand(col, FALSE);
-        gtk_widget_set_size_request(col, 520, -1);
+// ---- palettes of the whole look (Settings → Look → Palette, palette.hh)
+//
+// Applying a palette writes the mapped colours into the setup (buttons.conf, filetypes.conf), so each can still be
+// changed by hand. The user's own colours are kept aside first (palette-original.conf); another palette is always
+// mapped from them (not from the palette before), and "My colours" puts them back.
+
+std::string palette_snapshot_path() {
+    gchar *p = g_build_filename(g_get_user_config_dir(), "opusfm", "palette-original.conf", nullptr);
+    std::string s = p;
+    g_free(p);
+    return s;
+}
+
+const char *const kSideKeys[2][2] = {{"fg", "bg"}, {"right_fg", "right_bg"}};
+
+void snapshot_side(GKeyFile *kf, const std::string &g, const bcfg::Override &o) {
+    for (int s = 0; s < 2; ++s) {
+        if (o.side[s].has_fg) g_key_file_set_string(kf, g.c_str(), kSideKeys[s][0], o.side[s].fg.c_str());
+        if (o.side[s].has_bg) g_key_file_set_string(kf, g.c_str(), kSideKeys[s][1], o.side[s].bg.c_str());
     }
-    gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
-    GtkWidget *L = G[0], *R = G[2], *row_columns = K[0], *row_looks = K[1];
+    g_key_file_set_boolean(kf, g.c_str(), "slot", TRUE);    // the slot was there (also without colours)
+}
+
+void restore_side(GKeyFile *kf, const std::string &g, bcfg::Override &o) {
+    for (int s = 0; s < 2; ++s) {
+        auto get = [&](const char *k, bool &has, std::string &v) {
+            gchar *x = g_key_file_get_string(kf, g.c_str(), k, nullptr);
+            has = x != nullptr;
+            v = x ? x : "";
+            g_free(x);
+        };
+        get(kSideKeys[s][0], o.side[s].has_fg, o.side[s].fg);
+        get(kSideKeys[s][1], o.side[s].has_bg, o.side[s].bg);
+    }
+}
+
+const char *const kUiColourKeys[] = {"selected", "selected_text", "cursor", "active", "status_bg", "status_fg", "caret"};
+std::string *ui_colour_field(int i) {
+    bcfg::Config &c = g_state.buttons;
+    std::string *f[] = {&c.ui_selected, &c.ui_selected_text, &c.ui_cursor, &c.ui_active, &c.ui_status_bg,
+                        &c.ui_status_fg, &c.ui_caret};
+    return f[i];
+}
+
+void write_palette_snapshot() {
+    GKeyFile *kf = g_key_file_new();
+    bcfg::Config &c = g_state.buttons;
+    for (const auto &[k, o] : c.slots) snapshot_side(kf, "b" + std::to_string(k.first) + "." + std::to_string(k.second), o);
+    for (const auto &[k, o] : c.hidden)
+        snapshot_side(kf, "h" + std::to_string(std::get<0>(k)) + "." + std::to_string(std::get<1>(k)) + "." +
+                          std::to_string(std::get<2>(k)), o);
+    for (int i = 0; i < 7; ++i) g_key_file_set_string(kf, "ui", kUiColourKeys[i], ui_colour_field(i)->c_str());
+    g_key_file_set_string(kf, "media", "fg", c.media_fg.c_str());
+    g_key_file_set_string(kf, "media", "bg", c.media_bg.c_str());
+    g_key_file_set_string(kf, "sysdirs", "fg", c.sysdir_fg.c_str());
+    g_key_file_set_string(kf, "sysdirs", "bg", c.sysdir_bg.c_str());
+    for (size_t i = 0; i < g_state.rules.size(); ++i) {
+        std::string g = "rule" + std::to_string(i);
+        g_key_file_set_string(kf, g.c_str(), "name", g_state.rules[i].name.c_str());
+        g_key_file_set_string(kf, g.c_str(), "fg", g_state.rules[i].fg.c_str());
+        g_key_file_set_string(kf, g.c_str(), "bg", g_state.rules[i].bg.c_str());
+    }
+    g_key_file_save_to_file(kf, palette_snapshot_path().c_str(), nullptr);
+    g_key_file_free(kf);
+}
+
+// The user's own colours back into the setup (in memory). Buttons and rules added since then keep theirs.
+bool read_palette_snapshot() {
+    GKeyFile *kf = g_key_file_new();
+    if (!g_key_file_load_from_file(kf, palette_snapshot_path().c_str(), G_KEY_FILE_NONE, nullptr)) {
+        g_key_file_free(kf);
+        return false;
+    }
+    bcfg::Config &c = g_state.buttons;
+    for (auto &[k, o] : c.slots) {
+        std::string g = "b" + std::to_string(k.first) + "." + std::to_string(k.second);
+        if (g_key_file_has_group(kf, g.c_str())) restore_side(kf, g, o);
+    }
+    for (auto &[k, o] : c.hidden) {
+        std::string g = "h" + std::to_string(std::get<0>(k)) + "." + std::to_string(std::get<1>(k)) + "." +
+                        std::to_string(std::get<2>(k));
+        if (g_key_file_has_group(kf, g.c_str())) restore_side(kf, g, o);
+    }
+    auto str = [&](const char *g, const char *k, std::string &out) {
+        if (gchar *x = g_key_file_get_string(kf, g, k, nullptr)) { out = x; g_free(x); }
+    };
+    for (int i = 0; i < 7; ++i) str("ui", kUiColourKeys[i], *ui_colour_field(i));
+    str("media", "fg", c.media_fg);
+    str("media", "bg", c.media_bg);
+    str("sysdirs", "fg", c.sysdir_fg);
+    str("sysdirs", "bg", c.sysdir_bg);
+    for (size_t i = 0; i < g_state.rules.size(); ++i) {
+        std::string g = "rule" + std::to_string(i), name;
+        str(g.c_str(), "name", name);
+        if (name != g_state.rules[i].name) continue;      // the rules were changed meanwhile: that one stays
+        str(g.c_str(), "fg", g_state.rules[i].fg);
+        str(g.c_str(), "bg", g_state.rules[i].bg);
+    }
+    g_key_file_free(kf);
+    return true;
+}
+
+// GTK's accent in the palette's (check boxes, switches, tabs, suggested buttons …); none = GTK's blue.
+void apply_palette_theme() {
+    static GtkCssProvider *cp = nullptr;
+    const palette::Palette *p = palette::find(g_state.buttons.palette);
+    std::string css = p ? palette::theme_css(palette::Mapper(*p).accent) : "";
+    if (!cp) {
+        cp = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION - 2);   // below OpusFM's own
+    }
+    gtk_css_provider_load_from_string(cp, css.c_str());
+}
+
+// name "" = the user's own colours again.
+void apply_palette(const std::string &name) {
+    const palette::Palette *p = palette::find(name);
+    bool have_snapshot = g_file_test(palette_snapshot_path().c_str(), G_FILE_TEST_EXISTS);
+    if (!p) {                                            // My colours
+        if (have_snapshot) {
+            read_palette_snapshot();
+            g_remove(palette_snapshot_path().c_str());
+        }
+        g_state.buttons.palette.clear();
+    } else {
+        if (!have_snapshot) write_palette_snapshot();    // the user's own colours, once
+        else read_palette_snapshot();                    // always mapped from them
+        palette::Mapper m(*p);
+        bcfg::Config &c = g_state.buttons;
+        auto learn = [&](const bcfg::Override &o) {
+            for (const auto &sd : o.side) {
+                if (sd.has_bg) m.add_bg(sd.bg);
+                if (sd.has_fg) m.add_fg(sd.fg);
+            }
+        };
+        for (const auto &[k, o] : c.slots) learn(o);
+        for (const auto &[k, o] : c.hidden) learn(o);
+        m.add_bg(c.media_bg);
+        m.add_fg(c.media_fg);
+        m.add_bg(c.sysdir_bg);
+        m.add_fg(c.sysdir_fg);
+        for (const auto &r : g_state.rules) {
+            m.add_fg(r.fg);
+            m.add_bg(r.bg);
+        }
+        m.build();
+        auto recolour = [&](bcfg::Override &o) {
+            for (auto &sd : o.side) {
+                std::string nbg = sd.has_bg && !sd.bg.empty() ? m.map_bg(sd.bg) : "";
+                if (sd.has_bg && !sd.bg.empty()) sd.bg = nbg;
+                if (sd.has_fg && !sd.fg.empty()) sd.fg = m.map_fg(sd.fg, nbg);
+                else if (!nbg.empty()) {                 // the theme's text on a new background: readable
+                    sd.has_fg = true;
+                    sd.fg = m.map_fg("rgb(255,255,255)", nbg);
+                }
+            }
+        };
+        for (auto &[k, o] : c.slots) recolour(o);
+        for (auto &[k, o] : c.hidden) recolour(o);
+        std::string mbg = c.media_bg.empty() ? "" : m.map_bg(c.media_bg);
+        if (!mbg.empty()) c.media_bg = mbg;
+        if (!c.media_fg.empty() || !mbg.empty()) c.media_fg = m.map_fg(c.media_fg.empty() ? "rgb(255,255,255)" : c.media_fg, mbg);
+        std::string sbg = c.sysdir_bg.empty() ? "" : m.map_bg(c.sysdir_bg);
+        if (!sbg.empty()) c.sysdir_bg = sbg;
+        if (!c.sysdir_fg.empty() || !sbg.empty()) c.sysdir_fg = m.map_fg(c.sysdir_fg.empty() ? "rgb(255,255,255)" : c.sysdir_fg, sbg);
+        for (auto &r : g_state.rules) {
+            std::string rbg = r.bg.empty() ? "" : m.map_bg(r.bg);
+            if (!rbg.empty()) r.bg = rbg;
+            if (!r.fg.empty()) r.fg = m.map_fg(r.fg, rbg);
+        }
+        c.ui_selected = palette::with_alpha_of(m.accent, c.ui_selected, 0.35);
+        c.ui_cursor = palette::with_alpha_of(m.accent, c.ui_cursor, 0.35);
+        c.ui_active = m.accent_light;
+        c.ui_selected_text = m.highlight;
+        c.ui_status_bg = m.darkest;
+        c.ui_status_fg = m.map_fg("rgb(255,255,255)", m.darkest);
+        c.ui_caret = m.accent_light;
+        c.palette = name;
+    }
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+    ftypes::save(g_state.rules, &err);
+    FilePanel::apply_file_rules(g_state.rules);
+    for (auto &l : g_state.lister)
+        if (l) l->reload_all();
+    rebuild_bar();
+    apply_ui_css();
+    apply_palette_theme();
+}
+
+// Settings → Look → Palette: the list, the five colours of the chosen one, applied at once.
+GtkWidget *palette_row(GtkWidget **swatches_out) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(row), gtk_label_new("Palette"));
+    static std::vector<std::string> names;
+    names = {"My colours (no palette)"};
+    for (const auto &p : palette::all()) names.push_back(p.name);
+    std::vector<const char *> items;
+    for (const auto &n : names) items.push_back(n.c_str());
+    items.push_back(nullptr);
+    GtkWidget *dd = gtk_drop_down_new_from_strings(items.data());
+    guint sel = 0;
+    for (guint i = 0; i < palette::all().size(); ++i)
+        if (g_state.buttons.palette == palette::all()[i].name) sel = i + 1;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), sel);
+    gtk_drop_down_set_enable_search(GTK_DROP_DOWN(dd), TRUE);
+    gtk_box_append(GTK_BOX(row), dd);
+    // the five colours of the palette, beside the list
+    GtkWidget *sw = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+    gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
+    for (int i = 0; i < 5; ++i) {
+        GtkWidget *a = gtk_drawing_area_new();
+        gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(a), 22);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(a), 22);
+        g_object_set_data(G_OBJECT(a), "i", GINT_TO_POINTER(i));
+        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(a), [](GtkDrawingArea *da, cairo_t *cr, int w, int h, gpointer) {
+            const palette::Palette *p = palette::find(g_state.buttons.palette);
+            if (!p) return;
+            GdkRGBA c;
+            if (!gdk_rgba_parse(&c, p->c[GPOINTER_TO_INT(g_object_get_data(G_OBJECT(da), "i"))])) return;
+            double r = 4;
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, w - r, r, r, -G_PI / 2, 0);
+            cairo_arc(cr, w - r, h - r, r, 0, G_PI / 2);
+            cairo_arc(cr, r, h - r, r, G_PI / 2, G_PI);
+            cairo_arc(cr, r, r, r, G_PI, 3 * G_PI / 2);
+            cairo_close_path(cr);
+            gdk_cairo_set_source_rgba(cr, &c);
+            cairo_fill(cr);
+        }, nullptr, nullptr);
+        gtk_box_append(GTK_BOX(sw), a);
+    }
+    *swatches_out = sw;
+    g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer swb) {
+        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        apply_palette(i == 0 || i > palette::all().size() ? std::string() : std::string(palette::all()[i - 1].name));
+        for (GtkWidget *a = gtk_widget_get_first_child(GTK_WIDGET(swb)); a; a = gtk_widget_get_next_sibling(a))
+            gtk_widget_queue_draw(a);
+    }), sw);
+    return row;
+}
+
+// Five pages of the settings built together (they share the helpers):
+//   General:          Behaviour, Modules | Bottom bar
+//   Listers:          Lists, Start folders | Columns, Thumbnails
+//   Look:             Fonts and code colours | Colours
+//   Tabs & Window:    Tabs, Button bar | Path column, Window sizes
+//   Player & YouTube: Player, YouTube | Keys of the music player
+GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, GtkWidget **window_page,
+                               GtkWidget **player_page) {
+    settingsui::ensure_css();
+    GtkWidget *G[2], *Ls[2], *K[2], *W[2];
+    GtkWidget *P[2];                                 // Player | Keys of the music player, side by side
+    GtkWidget *general_sw = card_page(2, G);
+    *listers_page = card_page(2, Ls);
+    *look_page = card_page(2, K);
+    *window_page = card_page(2, W);
+    *player_page = card_page(2, P);
+    if (!g_settings_narrow) {
+        for (GtkWidget *col : P) {
+            gtk_widget_set_hexpand(col, FALSE);
+            gtk_widget_set_size_request(col, 520, -1);
+        }
+        gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
+    }
+    GtkWidget *L = Ls[0], *row_columns = Ls[1], *row_looks = K[0];
     auto card = [](GtkWidget *col, const char *title) {
         GtkWidget *c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
         gtk_widget_add_css_class(c, "gen-card");
@@ -2361,13 +2850,14 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
 
     // ---- left column ----
     GenCard lists = card(L, "Lists");
-    gen_add(lists, up_mode_row());
-    gen_add(lists, up_width_row());
-    gen_add(lists, path_pos_row());
-    gen_add(lists, nav_pos_row(0));
-    gen_add(lists, nav_pos_row(1));
-    gen_add(lists, status_pos_row());
-    gen_add(lists, row_spacing_row());
+    gen_add(lists, tip(up_mode_row(), "The \"..\" button that opens the parent folder: in every row, as one strip "
+                                      "along the list, or none (Backspace still goes up)"));
+    gen_add(lists, tip(up_width_row(), "The width of the \"..\" button"));
+    gen_add(lists, tip(path_pos_row(), "The line with the path of the folder: below or above the list"));
+    gen_add(lists, tooltip_only(tip(nav_pos_row(0), "Back / forward through the folders of the tab (Alt+Left / Alt+Right work also when hidden)")));
+    gen_add(lists, tip(nav_pos_row(1), "Back / forward through the folders of the tab (Alt+Left / Alt+Right work also when hidden)"));
+    gen_add(lists, tip(status_pos_row(), "The line with the counts and sizes of the files: below or above the list"));
+    gen_add(lists, tip(row_spacing_row(), "Closer rows show more files at once; roomier rows are easier to click"));
     gen_add(lists, general_checks({
         check("Icons of folders", g_state.buttons.icons_dirs != "0", [](bool on) {
             g_state.buttons.icons_dirs = on ? "1" : "0";
@@ -2383,23 +2873,19 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
         })}));
 
     GenCard starts = card(L, "Start folders");
-    gen_add(starts, start_dir_row(0));
-    gen_add(starts, start_dir_row(1));
-    GtkWidget *snote = gtk_label_new("The first tab of the lister opens here; the other tabs are saved and restored as before. "
-                                     "Empty = the last saved folder.");
-    gtk_label_set_xalign(GTK_LABEL(snote), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(snote), TRUE);
-    gtk_widget_add_css_class(snote, "gen-note");
-    gen_add(starts, snote);
+    const char *start_help = "The first tab of the lister opens here; the other tabs are saved and restored as before. "
+                             "Empty = the last saved folder.";
+    gen_add(starts, tooltip_only(tip(start_dir_row(0), start_help)));
+    gen_add(starts, tip(start_dir_row(1), start_help));
 
     GenCard columns = card(row_columns, "Columns");
     gen_add(columns, columns_table());
-    gen_add(columns, check("Name without the extension where the Extension column is on", g_state.buttons.name_noext == "1", [](bool on) {
+    gen_add(columns, tip(check("Name without extension", g_state.buttons.name_noext == "1", [](bool on) {
         g_state.buttons.name_noext = on ? "1" : "0";
         FilePanel::set_name_noext(on);
         std::string err;
         bcfg::save(g_state.buttons, &err);
-    }));
+    }), "The Name column without the extension where the Extension column is shown"));
     {   // what the columns do when a folder / a new tab opens
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_append(GTK_BOX(row), gtk_label_new("A folder that opens"));
@@ -2417,22 +2903,23 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        gen_add(columns, row);
+        gen_add(columns, tip(row, "What the column widths do when a folder or a new tab opens"));
     }
     GenCard thumbs = card(row_columns, "Thumbnails");
-    gen_add(thumbs, check("Mini thumbnails of pictures in the list (icon size, in place of their icons)", g_state.buttons.thumbs_rows == "1", [](bool on) {
+    gen_add(thumbs, tip(check("Thumbnails in the list", g_state.buttons.thumbs_rows == "1", [](bool on) {
         g_state.buttons.thumbs_rows = on ? "1" : "0";
         FilePanel::set_row_thumbs(on);
         std::string err;
         bcfg::save(g_state.buttons, &err);
-    }));
+    }), "Small thumbnails of pictures (icon size) in place of their icons"));
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_append(GTK_BOX(row), gtk_label_new("Size of the grid"));
         static const char *const sizes[] = {"Small", "Medium", "Large", nullptr};
         GtkWidget *dd = gtk_drop_down_new_from_strings(sizes);
         const std::string &gs = g_state.buttons.grid_size;
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), gs == "small" ? 0 : gs == "large" ? 2 : 1);
+        (void)gs;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), static_cast<guint>(FilePanel::grid_size_));   // the nearest
         g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
             guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
             g_state.buttons.grid_size = i == 0 ? "small" : i == 2 ? "large" : "medium";
@@ -2441,19 +2928,23 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        gen_add(thumbs, row);
-    }
-    {
-        GtkWidget *tn = gtk_label_new("The grid itself is switched per lister by the button Grid / List (view_grid); "
-                                      "each lister remembers it.");
-        gtk_label_set_xalign(GTK_LABEL(tn), 0.0f);
-        gtk_label_set_wrap(GTK_LABEL(tn), TRUE);
-        gtk_widget_add_css_class(tn, "gen-note");
-        gen_add(thumbs, tn);
+        gen_add(thumbs, tip(row, "The size of the thumbnails in the grid. The grid itself is switched per lister by "
+                                 "the button Grid / List (view_grid); each lister remembers it."));
     }
 
+    {   // the palette of the whole look
+        GenCard pal = card(row_looks, "Palette");
+        GtkWidget *swatches = nullptr;
+        GtkWidget *prow = palette_row(&swatches);
+        gen_add(pal, tip(prow, "The whole look in the five colours of a palette: the buttons, the path column, the file "
+                               "colours, the selection, the frame, the bottom bar and GTK's accent. Each colour can still "
+                               "be changed by hand afterwards; My colours brings back yours (another palette is always "
+                               "made from them, changes by hand meanwhile are not kept)"));
+        gen_add_field(pal, swatches);
+    }
     GenCard fonts = card(row_looks, "Fonts and code colours");
-    gen_add(fonts, ui_font_row("File lists and paths", &g_state.buttons.font_list));
+    gen_add(fonts, tip(ui_font_row("File lists and paths", &g_state.buttons.font_list),
+                       "The lists of files and the tabs Torrents, GitHub, Tox and Claude; best seen after a restart"));
     gen_add(fonts, ui_font_row("Buttons", &g_state.buttons.font_buttons));
     gen_add(fonts, ui_font_row("Tabs", &g_state.buttons.font_tabs));
     gen_add(fonts, ui_font_row("Bottom bar", &g_state.buttons.font_status));
@@ -2480,34 +2971,60 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
         gtk_box_append(GTK_BOX(row), dd);
         gen_add(fonts, row);
     }
-    GtkWidget *fnote = gtk_label_new("A new font of the lists is best seen after a restart.");
-    gtk_label_set_xalign(GTK_LABEL(fnote), 0.0f);
-    gtk_widget_add_css_class(fnote, "gen-note");
-    gen_add(fonts, fnote);
 
-    // ---- right column ----
-    GenCard window = card(R, "Window");
+    // ---- General ----
+    GenCard window = card(G[0], "Behaviour");
     GtkWidget *tray_cover_row = nullptr;
-    gen_add(window, check("Show the keys pressed: a small sign names each shortcut used (to learn them)",
-                          g_state.buttons.show_keys == "1", [](bool on) {
-        g_state.buttons.show_keys = on ? "1" : "";
-        std::string err;
-        bcfg::save(g_state.buttons, &err);
-    }));
-    gen_add(window, check("Dark mode always (also on a light desktop: XFCE, KDE …; off: the desktop's theme)",
-                          g_state.buttons.force_dark != "0", [](bool on) {
+    gen_add(window, tip(check("Always dark", g_state.buttons.force_dark != "0", [](bool on) {
         g_state.buttons.force_dark = on ? "" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_dark_mode(on || geteuid() == 0);           // as root OpusFM stays dark
-    }));
-    gen_add(window, check("Remember window, tabs and columns on exit", g_state.saved.remember,
-                                          [](bool on) { g_state.saved.remember = on; }));
-    gen_add(window, check("Closing the window hides it to the tray (Quit ends OpusFM)", g_state.buttons.close_to_tray == "1", [](bool on) {
+    }), "Dark also on a light desktop (XFCE, KDE …); off: the desktop's theme"));
+    gen_add(window, tip(check("Remember window and tabs", g_state.saved.remember,
+                              [](bool on) { g_state.saved.remember = on; }),
+                        "The window, the tabs and the column widths are kept when OpusFM ends"));
+    gen_add(window, tip(check("Close to the tray", g_state.buttons.close_to_tray == "1", [](bool on) {
         g_state.buttons.close_to_tray = on ? "1" : "";
         std::string err;
         bcfg::save(g_state.buttons, &err);
-    }));
+    }), "The close button of the window hides OpusFM into the tray; Quit ends it"));
+    gen_add(window, tip(check("Show the keys pressed", g_state.buttons.show_keys == "1", [](bool on) {
+        g_state.buttons.show_keys = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "A small sign names each shortcut you use (to learn them)"));
+    gen_add(window, tip(check("Descriptions under options", settings_desc_on(), [](bool on) {
+        g_state.buttons.settings_desc = on ? "" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        if (GtkWidget *r = settings_root()) apply_settings_help(r);
+    }), "A short line like this one under each option of the Settings"));
+    gen_add(window, tip(check("Help on hover", settings_tips_on(), [](bool on) {
+        g_state.buttons.settings_tips = on ? "" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        if (GtkWidget *r = settings_root()) apply_settings_help(r);
+    }), "The same help as a tooltip when the mouse rests on an option of the Settings"));
+    gen_add(window, tip(check("Settings in a tab", g_state.buttons.settings_tab == "1", [](bool on) {
+        g_state.buttons.settings_tab = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "Settings open next time in a tab of the lister (changes are seen at once in the other lister); "
+        "Buttons then open in a window of their own, as wide as the button bar"));
+
+    GenCard modules = card(G[0], "Modules");
+    gen_add(modules, tip(check("One tab per module", g_state.buttons.module_single != "0", [](bool on) {
+        g_state.buttons.module_single = on ? "" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "Tox, Torrents, GitHub, Apps (Claude: one for each folder) in one tab only: opening a module again shows its tab"));
+    gen_add(modules, tip(check("Folders open beside a module", g_state.buttons.module_path != "replace", [](bool on) {
+        g_state.buttons.module_path = on ? "" : "replace";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "A folder opened over a module (a path button, a disk …) opens in a new tab and the module stays; "
+        "off: the folder replaces the module"));
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_append(GTK_BOX(row), gtk_label_new("Album cover in the tray"));
@@ -2523,7 +3040,7 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        tray_cover_row = row;                              // goes to the Player page (below)
+        tray_cover_row = tip(row, "The cover of the playing song as the tray icon");   // goes to the Player page (below)
     }
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -2537,47 +3054,45 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        gen_add(window, row);
+        gen_add(lists, tip(row, "Where the preview (Alt+P) shows the file under the cursor"));
     }
-    gen_add(window, path_side_row());
-    gen_add(window, path_width_row());
-    gen_add(window, check("Path buttons with lister icons (open in the left / right lister)", g_state.buttons.path_arrows != "0", [](bool on) {
+
+    // ---- Tabs & Window ----
+    GenCard pathc = card(W[1], "Path column");
+    gen_add(pathc, tip(path_side_row(), "The column of folder and disk buttons: left or right of the button bar"));
+    gen_add(pathc, tip(path_width_row(), "The width of the path column"));
+    gen_add(pathc, tip(check("Lister icons on the buttons", g_state.buttons.path_arrows != "0", [](bool on) {
         g_state.buttons.path_arrows = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         rebuild_bar();
-    }));
-    gen_add(window, check("Icons of the devices in the path column (USB stick, CD / DVD, disk, FTP, SFTP, SMB)",
-                          g_state.buttons.path_icon_dev == "1", [](bool on) {
+    }), "Each folder button has two small parts: open in the left or in the right lister"));
+    gen_add(pathc, tip(check("Device icons", g_state.buttons.path_icon_dev == "1", [](bool on) {
         g_state.buttons.path_icon_dev = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         rebuild_bar();
-    }));
-    gen_add(window, check("Folder names on the path buttons, as they are on the disk (Documents in place of DOCUMENTS)",
-                          g_state.buttons.path_names == "1", [](bool on) {
-        g_state.buttons.path_names = on ? "1" : "";
-        std::string err;
-        bcfg::save(g_state.buttons, &err);
-        rebuild_bar();
-    }));
-    gen_add(window, check("Folder icons on the directory buttons of the path column", g_state.buttons.path_icon_dir == "1",
-                          [](bool on) {
+    }), "Icons of the devices: USB stick, CD / DVD, disk, FTP, SFTP, SMB"));
+    gen_add(pathc, tip(check("Folder icons", g_state.buttons.path_icon_dir == "1", [](bool on) {
         g_state.buttons.path_icon_dir = on ? "1" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         rebuild_bar();
-    }));
-    {
-        GtkWidget *tn = gtk_label_new("Window sizes in px (0 × 0 = default):");
-        gtk_label_set_xalign(GTK_LABEL(tn), 0.0f);
-        gtk_widget_set_margin_top(tn, 6);
-        gen_add(window, tn);
-    }
-    gen_add(window, size_row("Editor (F4)", &bcfg::Config::size_editor, winsize::Editor));
-    gen_add(window, size_row("Text viewer (F3)", &bcfg::Config::size_viewer, winsize::Viewer));
-    gen_add(window, size_row("Image viewer", &bcfg::Config::size_image, winsize::Image));
-    gen_add(window, size_row("Markdown", &bcfg::Config::size_markdown, winsize::Markdown));
+    }), "Folder icons on the folder buttons"));
+    gen_add(pathc, tip(check("Folder names as on the disk", g_state.buttons.path_names == "1", [](bool on) {
+        g_state.buttons.path_names = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }), "The folder buttons show the folder's own name (Documents in place of DOCUMENTS); "
+        "a middle click on the column switches it too"));
+
+    GenCard sizes = card(W[1], "Window sizes");
+    const char *size_help = "The size of the window in px when it opens (0 × 0 = default)";
+    gen_add(sizes, tooltip_only(tip(size_row("Editor (F4)", &bcfg::Config::size_editor, winsize::Editor), size_help)));
+    gen_add(sizes, tooltip_only(tip(size_row("Text viewer (F3)", &bcfg::Config::size_viewer, winsize::Viewer), size_help)));
+    gen_add(sizes, tooltip_only(tip(size_row("Image viewer", &bcfg::Config::size_image, winsize::Image), size_help)));
+    gen_add(sizes, tip(size_row("Markdown", &bcfg::Config::size_markdown, winsize::Markdown), size_help));
 
     GenCard bottom = card(G[1], "Bottom bar");
     gen_add(bottom, general_checks({
@@ -2592,15 +3107,25 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
         check("Kernel version", g_state.saved.show_kernel,
               [](bool on) { g_state.saved.show_kernel = on; update_status_bar(); })}));
 
-    GenCard bbar = card(G[1], "Button bar");
+    GenCard tabs = card(W[0], "Tabs");
+    GtkWidget *trows = tabs_rows();
+    g_object_ref_sink(trows);
+    std::vector<GtkWidget *> tparts;
+    for (GtkWidget *ch = gtk_widget_get_first_child(trows); ch; ch = gtk_widget_get_next_sibling(ch)) tparts.push_back(ch);
+    for (GtkWidget *ch : tparts) { g_object_ref(ch); gtk_box_remove(GTK_BOX(trows), ch); }
+    for (GtkWidget *ch : tparts) { gen_add(tabs, ch); g_object_unref(ch); }
+    g_object_unref(trows);
+
+    GenCard bbar = card(W[0], "Button bar");
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *lbl = gtk_label_new("Button height (px, 0 = as now)");
+        GtkWidget *lbl = gtk_label_new("Button height (px)");
         gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
         gtk_widget_set_hexpand(lbl, TRUE);
         GtkWidget *sp = gtk_spin_button_new_with_range(-6, 10, 1);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), g_state.buttons.button_height.empty() ? 0 : std::atoi(g_state.buttons.button_height.c_str()));
         gtk_widget_set_tooltip_text(sp, "Lower buttons leave more room for the listers; higher ones are easier to hit");
+
         g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
             int v = gtk_spin_button_get_value_as_int(s);
             g_state.buttons.button_height = v ? std::to_string(v) : "";
@@ -2610,23 +3135,14 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
         }), nullptr);
         gtk_box_append(GTK_BOX(row), lbl);
         gtk_box_append(GTK_BOX(row), sp);
-        gen_add(bbar, row);
+        gen_add(bbar, tip(row, "Pixels added to the height of the buttons (0 = the theme's)"));
     }
 
-    GenCard tabs = card(G[1], "Tabs");
-    GtkWidget *trows = tabs_rows();
-    g_object_ref_sink(trows);
-    std::vector<GtkWidget *> tparts;
-    for (GtkWidget *ch = gtk_widget_get_first_child(trows); ch; ch = gtk_widget_get_next_sibling(ch)) tparts.push_back(ch);
-    for (GtkWidget *ch : tparts) { g_object_ref(ch); gtk_box_remove(GTK_BOX(trows), ch); }
-    for (GtkWidget *ch : tparts) { gen_add(tabs, ch); g_object_unref(ch); }
-    g_object_unref(trows);
-
     GenCard pc = card(P[0], "Player");
-    gen_add(pc, hwdec_row());
+    gen_add(pc, tip(hwdec_row(), "Videos decoded by the graphics card (faster, cooler) or by the processor (when the GPU makes trouble)"));
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        gtk_box_append(GTK_BOX(row), gtk_label_new("Docked player: title width (characters)"));
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Title width (characters)"));
         GtkWidget *sp = gtk_spin_button_new_with_range(10, 120, 1);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), g_state.buttons.player_title.empty() ? 40 : std::atoi(g_state.buttons.player_title.c_str()));
         g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
@@ -2637,7 +3153,7 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), sp);
-        gen_add(pc, row);
+        gen_add(pc, tip(row, "How much of the song title the docked player shows"));
     }
     {
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -2653,24 +3169,51 @@ GtkWidget *build_general_pages(GtkWidget **look_page, GtkWidget **player_page) {
             place_dock(above);                           // at once, also while it plays
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        gen_add(pc, row);
+        gen_add(pc, tip(row, "Where the docked player and the bar of a Tox call stand (always both in one place)"));
     }
     if (tray_cover_row) gen_add(pc, tray_cover_row);
     GenCard pc_player = pc;
+    {   // YouTube: the layout of the viewer and the format of the audio downloads
+        GenCard yc = card(P[0], "YouTube");
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Layout"));
+        const char *items[] = {"Player above the list", "Player beside the list", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.yt_layout == "side" ? 1 : 0);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            g_state.buttons.yt_layout = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1 ? "side" : "top";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(yc, tip(row, "How the YouTube viewer opens next time (its own button switches it too)"));
+        static const char *const fmts[] = {"opus", "mp3", "m4a", "flac", "wav", "aac", "vorbis", nullptr};
+        GtkWidget *row2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row2), gtk_label_new("Audio format"));
+        GtkWidget *fd = gtk_drop_down_new_from_strings(fmts);
+        guint fsel = 0;
+        for (guint i = 0; fmts[i]; ++i)
+            if (g_state.buttons.yt_audio == fmts[i]) fsel = i;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(fd), fsel);
+        g_signal_connect(fd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.yt_audio = i == 0 || i >= 7 ? "" : fmts[i];
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row2), fd);
+        gen_add(yc, tip(row2, "The format of the audio downloads (yt-dlp --audio-format); the next YouTube window "
+                              "names its button after it"));
+    }
     {   // the keys of the music player
         GenCard kc = card(P[1], "Keys of the music player");
-        for (int i = 0; i < 6; ++i) gen_add(kc, player_key_row(i));
-        GtkWidget *kn = gtk_label_new("Click into a field and press the key; Backspace = the default, Delete = off. "
-                                      "They work while OpusFM has the focus and music plays (in the main window and in "
-                                      "the player); without music the keys are what they were (Ctrl+P: the Preview "
-                                      "window). The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and "
-                                      "work always. In text fields (the path, search) the keys stay the text's.");
-        gtk_label_set_xalign(GTK_LABEL(kn), 0.0f);
-        gtk_label_set_wrap(GTK_LABEL(kn), TRUE);
-        gtk_widget_add_css_class(kn, "gen-note");
-        gen_add(kc, kn);
+        const char *keys_help = "The keys work while OpusFM has the focus and music plays (in the main window and in "
+                                "the player); without music the keys are what they were (Ctrl+P: the Preview window). "
+                                "The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and work always. "
+                                "In text fields (the path, search) the keys stay the text's.";
+        for (int i = 0; i < 6; ++i) gen_add(kc, tip(player_key_row(i), keys_help));
     }
-    pc = card(K[2], "Colours");
+    pc = card(K[1], "Colours");
     gen_add(pc, ui_colour_row("Selected files", &g_state.buttons.ui_selected, "rgba(53,132,228,0.35)"));
     gen_add(pc, ui_colour_row("Selected text", &g_state.buttons.ui_selected_text, "#f6d32d"));
     gen_add(pc, ui_colour_row("Active panel frame", &g_state.buttons.ui_active, "#3584e4"));
@@ -3357,17 +3900,60 @@ GtkWidget *build_about_page() {
     return sw;
 }
 
-void show_settings() {
-    if (g_state.settings) { gtk_window_present(GTK_WINDOW(g_state.settings)); return; }
+// The pages of the Settings in a stack. tab: for a tab of the lister: Buttons is only a button that
+// opens them in a window of their own (they need the width of the button bar).
+GtkWidget *settings_launcher(const char *title, const char *text, const char *page) {
+    GtkWidget *box = page_box();
+    GtkWidget *card = settingsui::card(title);
+    GtkWidget *l = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    gtk_widget_add_css_class(l, "gen-note");
+    gtk_box_append(GTK_BOX(card), l);
+    GtkWidget *b = gtk_button_new_with_label((std::string("Open ") + title).c_str());
+    gtk_widget_add_css_class(b, "suggested-action");
+    gtk_widget_set_halign(b, GTK_ALIGN_START);
+    gtk_widget_set_margin_top(b, 6);
+    g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *, gpointer pg) {
+        show_settings_page(static_cast<const char *>(pg));
+    }), const_cast<char *>(page));
+    gtk_box_append(GTK_BOX(card), b);
+    gtk_box_append(GTK_BOX(box), card);
+    return box;
+}
 
-    GtkWidget *w = gtk_window_new();
-    g_state.settings = w;
-    dlgframe::header(GTK_WINDOW(w), "OpusFM settings");
-    gtk_widget_add_css_class(w, "settings-win");
-    gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(g_state.win));
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
-    // Almost as wide as the OpusFM window is now (80 px less) and as tall as it fits: the height of the OpusFM window
-    // (the free part of the screen next to the bar), never more than 95 % of the monitor.
+GtkWidget *build_settings_stack(bool tab) {
+    GtkWidget *stack = gtk_stack_new();
+    gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
+    gtk_widget_set_hexpand(stack, TRUE);
+    gtk_widget_set_vexpand(stack, TRUE);
+    g_settings_narrow = tab;
+    GtkWidget *listers_page = nullptr, *look_page = nullptr, *window_page = nullptr, *player_page = nullptr;
+    GtkWidget *general_page = build_general_pages(&listers_page, &look_page, &window_page, &player_page);
+    gtk_stack_add_titled(GTK_STACK(stack), general_page, "general", "General");
+    gtk_stack_add_titled(GTK_STACK(stack), listers_page, "listers", "Listers");
+    gtk_stack_add_titled(GTK_STACK(stack), look_page, "look", "Look");
+    gtk_stack_add_titled(GTK_STACK(stack), window_page, "window", "Tabs & Window");
+    gtk_stack_add_titled(GTK_STACK(stack), player_page, "player", "Player & YouTube");
+    if (tab) {
+        gtk_stack_add_titled(GTK_STACK(stack), settings_launcher("Buttons", "The buttons of the bar, their functions, "
+            "colours and keys. The editor needs the width of the button bar: it opens in a window of its own.", "buttons"),
+            "buttons", "Buttons");
+        gtk_stack_add_titled(GTK_STACK(stack), build_filetypes_page(), "types", "File types");   // fits a lister
+    } else {
+        gtk_stack_add_titled(GTK_STACK(stack), build_buttons_page(), "buttons", "Buttons");
+        gtk_stack_add_titled(GTK_STACK(stack), build_filetypes_page(), "types", "File types");
+    }
+    gtk_stack_add_titled(GTK_STACK(stack), build_disks_page(), "disks", "Disks and media");
+    gtk_stack_add_titled(GTK_STACK(stack), build_services_page(), "services", "Services");
+    gtk_stack_add_titled(GTK_STACK(stack), build_about_page(), "about", "About");
+    g_settings_narrow = false;
+    return stack;
+}
+
+// The size of a Settings window: almost as wide as the OpusFM window (80 px less, the button bar fits) and as tall
+// as it fits, never more than 95 % of the monitor.
+void settings_window_size(int *sw_out, int *sh_out) {
     int mw = gtk_widget_get_width(GTK_WIDGET(g_state.win)), mh = gtk_widget_get_height(GTK_WIDGET(g_state.win));
     int sw = mw > 400 ? mw - 80 : 1993, sh = mh > 300 ? mh - 20 : 1151;
     if (GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(g_state.win))) {
@@ -3379,22 +3965,138 @@ void show_settings() {
             if (geo.height > 0 && sh > geo.height * 95 / 100) sh = geo.height * 95 / 100;
         }
     }
+    *sw_out = sw;
+    *sh_out = sh;
+}
+
+// Settings in a tab: the Buttons or the File types page in a window of its own, as wide as the button bar.
+void show_settings_page(const char *page) {
+    if (g_page_win) {
+        if (g_strcmp0(static_cast<const char *>(g_object_get_data(G_OBJECT(g_page_win), "page")), page) == 0) {
+            gtk_window_present(GTK_WINDOW(g_page_win));
+            return;
+        }
+        gtk_window_destroy(GTK_WINDOW(g_page_win));      // the other page: one of them at a time
+    }
+    bool buttons = std::strcmp(page, "buttons") == 0;
+    GtkWidget *w = gtk_window_new();
+    g_page_win = w;
+    g_object_add_weak_pointer(G_OBJECT(w), reinterpret_cast<gpointer *>(&g_page_win));
+    g_object_set_data(G_OBJECT(w), "page", const_cast<char *>(buttons ? "buttons" : "types"));
+    dlgframe::header(GTK_WINDOW(w), buttons ? "Buttons" : "File types");
+    gtk_widget_add_css_class(w, "settings-win");
+    gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(g_state.win));
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
+    int sw = 0, sh = 0;
+    settings_window_size(&sw, &sh);
+    gtk_window_set_default_size(GTK_WINDOW(w), sw, sh);
+    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
+                     gtk_widget_set_margin_start, gtk_widget_set_margin_end})
+        set(content, 10);
+    GtkWidget *pg = buttons ? build_buttons_page() : build_filetypes_page();
+    gtk_widget_set_vexpand(pg, TRUE);
+    gtk_box_append(GTK_BOX(content), pg);
+    gtk_window_set_child(GTK_WINDOW(w), content);
+    g_signal_connect(w, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
+        g_idle_add_once([](gpointer) { if (g_state.lister[0]) refocus(); }, nullptr);
+    }), nullptr);
+    gtk_window_present(GTK_WINDOW(w));
+}
+
+void close_settings_page() {
+    if (g_page_win) gtk_window_close(GTK_WINDOW(g_page_win));
+    else if (g_state.settings) gtk_window_close(GTK_WINDOW(g_state.settings));
+    else if (g_settings_tab)                             // File types in the Settings tab: the tab shows a folder again
+        if (auto *p = static_cast<FilePanel *>(g_object_get_data(G_OBJECT(g_settings_tab), "panel"))) p->close_chat();
+}
+
+// Settings in a tab of the lister (the module "@settings"): the list of the pages on the left, the page beside it.
+GtkWidget *settings_tab(FilePanel *p) {
+    if (g_state.settings) gtk_window_destroy(GTK_WINDOW(g_state.settings));   // never both (they share their state)
+    static bool css = false;
+    if (!css) {
+        css = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".settings-head { padding: 0 10px; }"
+            ".settings-head .title { font-weight: 700; }"
+            ".settings-side { border-right: 1px solid alpha(currentColor, 0.15); }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_add_css_class(head, "settings-head");
+    GtkWidget *title = gtk_label_new("Settings");
+    gtk_widget_add_css_class(title, "title");
+    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+    gtk_widget_set_hexpand(title, TRUE);
+    gtk_box_append(GTK_BOX(head), title);
+    GtkWidget *close = gtk_button_new_from_icon_name("opusfm-folder-symbolic");
+    gtk_widget_add_css_class(close, "flat");
+    gtk_widget_set_focusable(close, FALSE);
+    gtk_widget_set_tooltip_text(close, "Close: this tab shows a folder again");
+    g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkButton *, gpointer pp) {
+        static_cast<FilePanel *>(pp)->close_chat();
+    }), p);
+    gtk_box_append(GTK_BOX(head), close);
+    // as high as the path line of the lister (like the other module tabs)
+    g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer pp) {
+        gtk_widget_set_size_request(w, -1, static_cast<FilePanel *>(pp)->path_row_height());
+    }), p);
+    gtk_box_append(GTK_BOX(root), head);
+
+    GtkWidget *stack = build_settings_stack(true);
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_vexpand(body, TRUE);
+    GtkWidget *side = gtk_stack_sidebar_new();
+    gtk_stack_sidebar_set_stack(GTK_STACK_SIDEBAR(side), GTK_STACK(stack));
+    gtk_widget_add_css_class(side, "settings-side");
+    gtk_widget_set_size_request(side, 170, -1);
+    gtk_box_append(GTK_BOX(body), side);
+    gtk_box_append(GTK_BOX(body), stack);
+    gtk_box_append(GTK_BOX(root), body);
+
+    g_settings_tab = root;
+    g_object_set_data(G_OBJECT(root), "stack", stack);
+    g_object_set_data(G_OBJECT(root), "panel", p);
+    g_object_set_data(G_OBJECT(root), "focus", side);
+    // closed (a folder again, the tab closed, OpusFM ends): saved like the window (the remember switch, the bottom bar)
+    g_signal_connect(root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
+        g_settings_tab = nullptr;
+        if (g_page_win) gtk_window_destroy(GTK_WINDOW(g_page_win));
+        // not while OpusFM ends (it saves itself; the listers are going): only when the tab alone was closed
+        g_idle_add_once([](gpointer) {
+            if (g_state.lister[0] && g_state.lister[1] && g_state.lister[0]->alive() && g_state.lister[1]->alive())
+                save_state();
+        }, nullptr);
+    }), nullptr);
+    p->set_chat_title("Settings");
+    return root;
+}
+
+void show_settings() {
+    // Settings in a tab (or that tab is open already): the tab, one at a time
+    if (g_settings_tab || g_state.buttons.settings_tab == "1") {
+        open_module(kSettingsPk, [](const std::string &pk) { return pk == kSettingsPk; });
+        return;
+    }
+    if (g_state.settings) { gtk_window_present(GTK_WINDOW(g_state.settings)); return; }
+
+    GtkWidget *w = gtk_window_new();
+    g_state.settings = w;
+    dlgframe::header(GTK_WINDOW(w), "OpusFM settings");
+    gtk_widget_add_css_class(w, "settings-win");
+    gtk_window_set_transient_for(GTK_WINDOW(w), GTK_WINDOW(g_state.win));
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
+    // Almost as wide as the OpusFM window is now (80 px less) and as tall as it fits (settings_window_size)
+    int sw = 0, sh = 0;
+    settings_window_size(&sw, &sh);
     gtk_window_set_default_size(GTK_WINDOW(w), sw, sh);
 
-    GtkWidget *stack = gtk_stack_new();
-    gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
-    gtk_widget_set_hexpand(stack, TRUE);
-    gtk_widget_set_vexpand(stack, TRUE);
-    GtkWidget *look_page = nullptr;
-    GtkWidget *player_page = nullptr;
-    gtk_stack_add_titled(GTK_STACK(stack), build_general_pages(&look_page, &player_page), "general", "General");
-    gtk_stack_add_titled(GTK_STACK(stack), look_page, "look", "Look");
-    gtk_stack_add_titled(GTK_STACK(stack), player_page, "player", "Player");
-    gtk_stack_add_titled(GTK_STACK(stack), build_buttons_page(), "buttons", "Buttons");
-    gtk_stack_add_titled(GTK_STACK(stack), build_filetypes_page(), "types", "File types");
-    gtk_stack_add_titled(GTK_STACK(stack), build_disks_page(), "disks", "Disks and media");
-    gtk_stack_add_titled(GTK_STACK(stack), build_services_page(), "services", "Services");
-    gtk_stack_add_titled(GTK_STACK(stack), build_about_page(), "about", "About");
+    GtkWidget *stack = build_settings_stack(false);
     g_object_set_data(G_OBJECT(w), "stack", stack);             // tray menu → About opens this page
 
     // The pages as tabs along the top (General, Buttons, File types, Disks and media, About).
@@ -3521,6 +4223,12 @@ void apply_ui_css() {
     }
     std::string seltext = c.ui_selected_text.empty() ? "#f6d32d" : c.ui_selected_text;
     std::string css =
+        // Settings → Tabs → 3D buttons: the small buttons of the tabs and by the path raised (default flat)
+        std::string(c.buttons_3d == "1"
+            ? "button.tab-close, button.path-nav { background-color: alpha(currentColor, 0.09); "
+              "border: 1px solid alpha(currentColor, 0.22); box-shadow: 0 1px 1px rgba(0,0,0,0.3); border-radius: 4px; }\n"
+              "button.tab-close:hover, button.path-nav:hover { background-color: alpha(currentColor, 0.16); }\n"
+            : "") +
         ".pane row:selected label { color: " + seltext + "; }\n"   /* selected rows: one text colour over the file types */
         ".pane.active { border-color: " + act + "; }\n"
         ".pane row:selected { background-color: " + sel + "; }\n"
@@ -3533,10 +4241,7 @@ void apply_ui_css() {
     if (std::string f = font_css(c.font_list); !f.empty())
         css += ".pane columnview, .pane columnview label, .pane columnview header label, .pane entry { " + f + " }\n"
                // the GitHub tab: the font of the lists too (the names stay bold)
-               ".gh-head label, .gh-head entry, .gh-row label, .gh-state, .gh-state label { " + f + " }\n"
-               ".gh-row label.gh-name { font-weight: 700; }\n"
-               ".gh-row label.gh-badge { font-size: smaller; }\n"
-               ".gh-row label.gh-nodesc { font-style: italic; }\n"
+               ".gh-head label, .gh-head entry, .gh-lrow label, .gh-state, .gh-state label { " + f + " }\n"
                // the Torrents, Apps and Tox tabs too (the titles stay bold, the round initials keep their size)
                ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
                ".tox-head label, .tox-row label:not(.tox-initial), .tox-lrow label:not(.tox-initial), .tox-bubble label, .tox-input, "
@@ -3551,7 +4256,7 @@ void apply_ui_css() {
                    "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
         // the one-line list of the Torrents tab: the same spacing as the cells (8 px = the theme's cells at Normal)
         int tpad = pad >= 0 ? pad : 8;
-        css += "list > row > .torrent-row.compact, list > row > .tox-lrow { padding-top: " + std::to_string(tpad) +
+        css += "list > row > .torrent-row.compact, list > row > .tox-lrow, list > row > .gh-lrow { padding-top: " + std::to_string(tpad) +
                "px; padding-bottom: " + std::to_string(tpad) + "px; }\n";
     }
     // the height of the buttons of the bar (Settings → General → Button bar): ± px against the theme's button
@@ -3676,7 +4381,17 @@ void apply_ui_css() {
     FilePanel::set_row_thumbs(c.thumbs_rows == "1");
     FilePanel::set_grid(0, c.grid_left == "1");
     FilePanel::set_grid(1, c.grid_right == "1");
-    FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
+    // "small" / "medium" / "large", or the size in px (Ctrl + wheel in the grid)
+    if (c.grid_size == "small" || c.grid_size == "large" || c.grid_size == "medium" || c.grid_size.empty())
+        FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
+    else
+        FilePanel::set_grid_px(std::atoi(c.grid_size.c_str()));
+    FilePanel::on_grid_size_ = [](int px) {              // changed in the lister (its button, Ctrl + wheel): kept
+        g_state.buttons.grid_size = px == FilePanel::kGridPx[0] ? "small" : px == FilePanel::kGridPx[1] ? "medium"
+                                  : px == FilePanel::kGridPx[2] ? "large" : std::to_string(px);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    };
     FilePanel::set_icons(c.icons_dirs != "0", c.icons_files != "0");
     FilePanel::auto_fit_ = c.fit_auto == "0" ? 0 : c.fit_auto == "reset" ? 2 : 1;
 }
@@ -3951,6 +4666,7 @@ const Cmd kCommands[] = {
     {"settings",       "Settings window",                   nullptr},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
+    {"notes",          "Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched)", nullptr},
     {"terminal",       "Terminal in the current folder",    nullptr},
     {"terminal_root",  "Terminal as root in the current folder (sudo)", nullptr},
     {"cmdline",        "Command line (run a command in the current folder)", nullptr},
@@ -3988,7 +4704,7 @@ int cmd_group(const std::string &id) {
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
-            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "as_root"},
+            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "notes", "as_root"},
             {"settings", "documentation", "shortcuts", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
@@ -4505,6 +5221,11 @@ void open_find() {
         for (const auto &p : paths)
             if (n < 8 && !g_file_test(p.c_str(), G_FILE_TEST_IS_DIR)) { textedit::open(active_panel().window(), p, false); ++n; }
     };
+    a.edit = [](const std::vector<std::string> &paths) {      // up to 8 at once, each in its window
+        int n = 0;
+        for (const auto &p : paths)
+            if (n < 8 && !g_file_test(p.c_str(), G_FILE_TEST_IS_DIR)) { textedit::open(active_panel().window(), p, true); ++n; }
+    };
     findfiles::open(active_panel().window(), dir, std::move(a));
 }
 
@@ -4760,8 +5481,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         diffview::open(A.window(), x, y);
     };
     if (id == "apps")      return [] {
-        g_state.lister[g_state.active]->new_tab();
-        active_panel().open_chat(appspane::kPrefix);
+        open_module(appspane::kPrefix, [](const std::string &pk) { return pk.rfind(appspane::kPrefix, 0) == 0; });
     };
     if (id == "github")    return [] {
         if (!githubpane::available()) {
@@ -4769,8 +5489,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                                   "This OpusFM was built without GitHub (USE flag \"github\", meson option -Dgithub=enabled).");
             return;
         }
-        g_state.lister[g_state.active]->new_tab();
-        active_panel().open_chat(githubpane::kPrefix);
+        open_module(githubpane::kPrefix, [](const std::string &pk) { return pk.rfind(githubpane::kPrefix, 0) == 0; });
     };
     if (id == "git_publish") return [] { git_publish(); };
     if (id == "git_pull" || id == "git_push" || id == "git_commit" || id == "git_log" || id == "git_diff" ||
@@ -4820,6 +5539,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         });
     };
     if (id == "report")    return [] { report::open(GTK_WINDOW(g_state.win), false); };
+    if (id == "notes")     return [] { notes::open(GTK_WINDOW(g_state.win)); };
     if (id == "calculator") return [] { calc::open(GTK_WINDOW(g_state.win)); };
     if (id == "claude")    return [] {
         if (!claudepane::available()) {
@@ -4831,8 +5551,8 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         std::string dir = g_get_home_dir();
         if (!p.is_chat() && p.current_dir())
             if (char *d = g_file_get_path(p.current_dir())) { dir = d; g_free(d); }
-        g_state.lister[g_state.active]->new_tab();
-        active_panel().open_chat(claudepane::pk_for(dir));
+        std::string ck = claudepane::pk_for(dir);       // one Claude tab for each folder
+        open_module(ck, [ck](const std::string &pk) { return pk == ck; });
     };
     if (id == "torrents")  return [] {
         if (!torrentpane::available()) {
@@ -4840,8 +5560,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                                   "This OpusFM was built without torrents (USE flag \"torrent\", meson option -Dtorrent=enabled).");
             return;
         }
-        g_state.lister[g_state.active]->new_tab();
-        active_panel().open_chat(torrentpane::kPrefix);
+        open_module(torrentpane::kPrefix, [](const std::string &pk) { return pk.rfind(torrentpane::kPrefix, 0) == 0; });
     };
     if (id == "tox")       return [] {
         if (!toxpane::available()) {
@@ -4849,8 +5568,8 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                                   "This OpusFM was built without Tox (USE flag \"tox\", meson option -Dtox=enabled).");
             return;
         }
-        g_state.lister[g_state.active]->new_tab();
-        active_panel().open_chat("");
+        // Tox: its contacts or a conversation (no "@" key) count as the one Tox tab
+        open_module("", [](const std::string &pk) { return pk.empty() || pk[0] != '@'; });
     };
     if (id == "version")   return [] {                     // the selected files, or the one under the cursor
         std::vector<std::string> paths;
@@ -4992,12 +5711,30 @@ const ButtonSpec *base_spec(int bank, int slot) {
     return nullptr;
 }
 
+// A module (a special tab) into a new tab of the active lister, or (Settings, the default) its tab shown when it is
+// open already, in either lister. `same`: the tab of the same module.
+void open_module(const std::string &pk, const std::function<bool(const std::string &)> &same) {
+    // Settings: always one tab only (its pages share their state), whatever the setting says
+    if (g_state.buttons.module_single != "0" || pk == kSettingsPk) {
+        for (int k = 0; k < 2; ++k) {
+            int i = k == 0 ? g_state.active : 1 - g_state.active;   // the active lister first
+            if (g_state.lister[i] && g_state.lister[i]->select_chat_tab(same)) {
+                mark_active(g_state.lister[i].get());
+                g_state.lister[i]->grab_list_focus();
+                return;
+            }
+        }
+    }
+    g_state.lister[g_state.active]->new_tab();
+    active_panel().open_chat(pk);
+}
+
 // The keys OpusFM gives some functions itself (rebuild_shortcuts / main): shown in the tooltips of the buttons.
 const char *builtin_key_of(const std::string &id) {
     static const std::pair<const char *, const char *> keys[] = {
         {"copy", "F5"}, {"move", "F6"}, {"rename", "F2"}, {"mkdir", "F7"}, {"delete", "F8"}, {"trash", "Delete"},
         {"undo", "Ctrl+Z"}, {"settings", "Ctrl+,"}, {"documentation", "F1"}, {"shortcuts", "Ctrl+? / Ctrl+F1"},
-        {"lister_copy", "Ctrl+Shift+D"}, {"batch_rename", "Shift+F6"}, {"find", "Ctrl+F"}, {"youtube", "Ctrl+Alt+Y"},
+        {"lister_copy", "Ctrl+Shift+D"}, {"batch_rename", "Shift+F6"}, {"find", "Ctrl+F"}, {"youtube", "Ctrl+Alt+Y"}, {"notes", "Ctrl+Alt+N"},
         {"perms", "Alt+Enter"}, {"preview", "Alt+P"}, {"terminal", "Ctrl+Shift+T"}, {"connections", "Ctrl+Shift+K"},
         {"cmdline", "Ctrl+Shift+C"}, {"tab_new", "Ctrl+T"}, {"tab_close", "Ctrl+W"}, {"tab_next", "Ctrl+PgDn"},
         {"tab_prev", "Ctrl+PgUp"}, {"hidden", "Ctrl+H"}, {"enter_path", "Ctrl+L"}, {"up", "Alt+Up"},
@@ -5714,7 +6451,7 @@ GtkWidget *build_buttons_page() {
         rebuild_bar();
         return ok;
     };
-    h.close = [] { if (g_state.settings) gtk_window_close(GTK_WINDOW(g_state.settings)); };
+    h.close = [] { close_settings_page(); };
     return buttoned::build(h);
 }
 
@@ -5728,7 +6465,7 @@ GtkWidget *build_filetypes_page() {
             if (l) l->reload_all();
         return ok;
     };
-    h.close = [] { if (g_state.settings) gtk_window_close(GTK_WINDOW(g_state.settings)); };
+    h.close = [] { close_settings_page(); };
     return ftedit::build(h);
 }
 
@@ -5794,7 +6531,7 @@ const char *builtin_key_title(const std::string &accel) {
         {"F8", "Delete"}, {"<Shift>Delete", "Delete"}, {"Delete", "Move to the trash"}, {"<Control>comma", "Settings"},
         {"F1", "Documentation"}, {"<Control>question", "Keyboard shortcuts"}, {"<Control>F1", "Keyboard shortcuts"},
         {"<Control><Shift>d", "Copy the lister"}, {"<Shift>F6", "Batch rename"}, {"<Control>f", "Find files"},
-        {"<Control><Alt>y", "YouTube"}, {"<Alt>Return", "Permissions"}, {"<Control>p", "Preview"},
+        {"<Control><Alt>y", "YouTube"}, {"<Control><Alt>n", "Notes"}, {"<Alt>Return", "Permissions"}, {"<Control>p", "Preview"},
         {"<Alt>p", "Preview"}, {"<Control><Shift>t", "Terminal"}, {"<Control><Shift>k", "Connections"},
         {"<Control><Shift>c", "Command line"}, {"<Control>t", "New tab"}, {"<Control>w", "Close tab"},
         {"<Control>Page_Down", "Next tab"}, {"<Control>Page_Up", "Previous tab"},
@@ -5953,8 +6690,8 @@ std::vector<tray::MenuEntry> tray_menu() {
     m.push_back({"About", [] {
         show_main_window();
         show_settings();
-        if (g_state.settings)
-            if (auto *st = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(g_state.settings), "stack")))
+        if (GtkWidget *r = settings_root())
+            if (auto *st = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(r), "stack")))
                 gtk_stack_set_visible_child_name(GTK_STACK(st), "about");
     }, {}, false, true});
     sep();
@@ -6051,6 +6788,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         calc::set_digital(early.calc_font == "digital");
         toxpane::set_call_bar_shown(early.tox_call_bar != "0");
+        toxpane::set_received(early.tox_received, early.tox_per_contact == "1");
         start_dir[0] = expand_home(early.start_left);
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
@@ -6083,6 +6821,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     // Special tabs in place of a folder (before the panels: a saved one opens at once): applications, Tox chat.
     FilePanel::chat_factory_ = [](FilePanel *p, const std::string &pk) -> GtkWidget * {
         if (appspane::is_apps(pk)) return appspane::create(p, pk);
+        if (pk == kSettingsPk) return g_state.win ? settings_tab(p) : nullptr;   // not before the window is there
         if (claudepane::is_claude(pk)) return claudepane::create(p, pk);
         if (githubpane::is_github(pk)) {
             github_account(false);
@@ -6190,7 +6929,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
         g_state.lister[i]->set_settings_callback(show_settings);
         if (use_saved) {
             std::vector<Lister::TabInfo> tabs;
-            for (size_t k = 0; k < side.tabs.size(); ++k) tabs.push_back({side.tabs[k], side.hidden[k] != 0});
+            for (size_t k = 0; k < side.tabs.size(); ++k)
+                tabs.push_back({side.tabs[k], side.hidden[k] != 0, k < side.tab_columns.size() ? side.tab_columns[k] : ""});
             if (own_start) tabs[0].path = start_dir[i];
             g_state.lister[i]->restore_tabs(tabs, side.current);
             if (!side.columns.empty()) g_state.lister[i]->apply_column_widths(side.columns);
@@ -6233,6 +6973,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     g_state.base_path = default_path_buttons(g_state.bar_rows);
     bcfg::load(g_state.buttons);          // the user's own file (buttons.conf; written at the start if there was none)
     apply_ui_css();
+    apply_palette_theme();                // GTK's accent in the colour of the palette (Settings → Look → Palette)
     g_state.bar = std::make_unique<ButtonBar>(bar_rows(), bar_cols());
     g_state.path_bar = std::make_unique<ButtonBar>(path_rows(), 1);
     g_state.bar->set_after_action(refocus);
@@ -6343,6 +7084,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
     g_dock_place.vbox = top_block;
     g_dock_place.above_after = paned_box;
     g_dock_place.call = toxpane::call_bar();             // a Tox call (hidden without one): placed by place_dock
+    g_dock_place.tasks = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);   // minimised copy / command windows (taskbar)
+    taskbar::set_host(g_dock_place.tasks);
     GtkWidget *dock_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the docked audio player
     gtk_widget_set_visible(dock_host, FALSE);
     mpvview::set_dock_host(dock_host);
@@ -6399,6 +7142,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     default_key("<Shift>F6", [] { open_batch_rename(); });
     default_key("<Control>f", [] { open_find(); });
     default_key("<Control><Alt>y", [] { open_youtube(); });
+    default_key("<Control><Alt>n", [] { notes::open(GTK_WINDOW(g_state.win)); });
     default_key("<Alt>Return", [] { open_perms(); });
     default_key("<Control>p", [] { toggle_preview(); });   // while music plays Ctrl+P is the player's track list
     default_key("<Alt>p", [] { toggle_preview(); });       // the Preview window always, music or not

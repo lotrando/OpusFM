@@ -90,6 +90,7 @@ Lister::Lister(const std::string &start_path, FilePanel::Edge edge) : edge_(edge
     // The "+" is not a tab: a flat button at the right end of the tab bar (the notebook's action widget).
     GtkWidget *plus = gtk_button_new_from_icon_name("list-add-symbolic");
     gtk_widget_add_css_class(plus, "flat");
+    gtk_widget_add_css_class(plus, "tab-close");
     gtk_widget_set_tooltip_text(plus, "New tab: the marked folder, or the one you clicked (else the current one)\nCtrl+T: copy of the current tab");
     gtk_widget_set_focusable(plus, FALSE);
     gtk_widget_set_focus_on_click(plus, FALSE);
@@ -141,6 +142,7 @@ FilePanel *Lister::add_panel(const std::string &path) {
     gtk_widget_set_hexpand(box, TRUE);
     GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
     gtk_button_set_has_frame(GTK_BUTTON(close), FALSE);
+    gtk_widget_add_css_class(close, "tab-close");                // Settings → Tabs: flat (default) or 3D
     gtk_widget_set_focusable(close, FALSE);
     gtk_widget_set_focus_on_click(close, FALSE);
     gtk_widget_set_tooltip_text(close, "Close tab (Ctrl+W)");
@@ -217,6 +219,15 @@ bool Lister::has_chat_tab(const std::string &pk) const {
     return false;
 }
 
+bool Lister::select_chat_tab(const std::function<bool(const std::string &pk)> &match) {
+    for (size_t i = 0; i < tabs_.size(); ++i)
+        if (tabs_[i].panel && tabs_[i].panel->is_chat() && match(tabs_[i].panel->chat_pk())) {
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), static_cast<int>(i));
+            return true;
+        }
+    return false;
+}
+
 bool Lister::close_chat_tab(const std::string &pk) {
     for (const Tab &t : tabs_)
         if (t.panel && t.panel->is_chat() && t.panel->chat_pk() == pk) {
@@ -264,7 +275,7 @@ bool Lister::list_has_focus() const {
 
 std::vector<Lister::TabInfo> Lister::tab_infos() const {
     std::vector<TabInfo> out;
-    for (const auto &t : tabs_) out.push_back({t.panel->display_path(), t.panel->show_hidden()});
+    for (const auto &t : tabs_) out.push_back({t.panel->display_path(), t.panel->show_hidden(), t.panel->own_columns()});
     return out;
 }
 
@@ -276,10 +287,12 @@ int Lister::current_index() const {
 void Lister::restore_tabs(const std::vector<TabInfo> &tabs, int current) {
     if (tabs.empty()) return;
     tabs_[0].panel->set_show_hidden(tabs[0].hidden);
+    tabs_[0].panel->set_own_columns(tabs[0].cols);
     tabs_[0].panel->open_display_path(tabs[0].path);
     for (size_t i = 1; i < tabs.size(); ++i) {
         FilePanel *p = add_panel(tabs[i].path);
         p->set_show_hidden(tabs[i].hidden);
+        p->set_own_columns(tabs[i].cols);
     }
     if (current < 0 || current >= static_cast<int>(tabs_.size())) current = 0;
     gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), current);

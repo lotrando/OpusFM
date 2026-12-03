@@ -8,6 +8,7 @@
 //     [left] / [right]
 //               tabs     = path;path;...      (display paths, archives as /x.tar.gz#/dir)
 //               hidden   = 0;1;...            (show hidden files, one value per tab)
+//               tab_columns = -;name,size,mtime;...  (the tab's own columns, "-" = as in Settings; one per tab)
 //               current  = index of the selected tab
 //               columns  = w;w;…              (Name, Size, Modified, Mode, Owner, Group, Comment, Ext, Type; 0 = default)
 #pragma once
@@ -20,6 +21,7 @@ namespace ostate {
 struct Side {
     std::vector<std::string> tabs;
     std::vector<int> hidden;      // same length as tabs after load()
+    std::vector<std::string> tab_columns;   // the tabs' own columns ("name,size,…"; "" = as in Settings), as tabs
     int current = 0;
     std::vector<int> columns;     // 0 or 4…9 values (Name, Size, Modified, Mode, Owner, Group, Comment, Ext, Type)
 };

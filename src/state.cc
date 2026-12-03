@@ -86,6 +86,9 @@ bool load(Data &out) {
         s.tabs = get_strings(kf, kSides[i], "tabs");
         s.hidden = get_ints(kf, kSides[i], "hidden");
         s.hidden.resize(s.tabs.size(), 0);
+        s.tab_columns = get_strings(kf, kSides[i], "tab_columns");
+        for (auto &c : s.tab_columns) if (c == "-") c.clear();
+        s.tab_columns.resize(s.tabs.size());
         s.current = get_int(kf, kSides[i], "current", 0);
         if (s.current < 0 || s.current >= static_cast<int>(s.tabs.size())) s.current = 0;
         s.columns = get_ints(kf, kSides[i], "columns");
@@ -120,6 +123,16 @@ bool save(const Data &in, std::string *error) {
         for (const auto &p : s.tabs) t.push_back(p.c_str());
         g_key_file_set_string_list(kf, kSides[i], "tabs", t.data(), t.size());
         g_key_file_set_integer_list(kf, kSides[i], "hidden", const_cast<gint *>(s.hidden.data()), s.hidden.size());
+        bool own = false;
+        for (const auto &c : s.tab_columns) own = own || !c.empty();
+        if (own) {                                     // only when a tab has its own columns
+            std::vector<std::string> keep;
+            for (size_t k = 0; k < s.tabs.size(); ++k)
+                keep.push_back(k < s.tab_columns.size() && !s.tab_columns[k].empty() ? s.tab_columns[k] : "-");
+            std::vector<const gchar *> cv;
+            for (const auto &c : keep) cv.push_back(c.c_str());
+            g_key_file_set_string_list(kf, kSides[i], "tab_columns", cv.data(), cv.size());
+        }
         g_key_file_set_integer(kf, kSides[i], "current", s.current);
         if (s.columns.size() >= 4 && s.columns.size() <= 10)
             g_key_file_set_integer_list(kf, kSides[i], "columns", const_cast<gint *>(s.columns.data()), s.columns.size());

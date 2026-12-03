@@ -224,9 +224,9 @@ void set_thumbnail(GtkImage *img, const std::string &path, int size) {
 
 // ---- the grid of thumbnails (a lister in "grid" view) ----
 struct GridDims { int pic, icon, chars; };
-GridDims grid_dims() {                                  // Small / Medium / Large
-    static const GridDims d[3] = {{96, 64, 11}, {160, 112, 14}, {240, 160, 20}};
-    return d[std::clamp(FilePanel::grid_size_, 0, 2)];
+GridDims grid_dims() {                                  // from the size of the picture (Small 96, Medium 160, Large 240)
+    int px = FilePanel::grid_px_;
+    return {px, px * 2 / 3, std::clamp(4 + px / 15, 8, 26)};
 }
 
 void grid_setup(GtkSignalListItemFactory *, GtkListItem *li, gpointer) {
@@ -253,6 +253,7 @@ void grid_bind(GtkSignalListItemFactory *, GtkListItem *li, gpointer panel) {
     g_object_set_data(G_OBJECT(img), "thumb", nullptr);
     const GridDims gd = grid_dims();
     gtk_image_set_pixel_size(GTK_IMAGE(img), thumbs::is_image(info) ? gd.pic : gd.icon);   // pictures fill the tile, icons nearly
+    g_object_set_data(G_OBJECT(img), "grid-kind", GINT_TO_POINTER(is_dotdot(info) ? 2 : thumbs::is_image(info) ? 1 : 0));
     if (is_dotdot(info)) {                       // "..": a plain arrow (the theme's colour), not a big boxed icon
         gtk_image_set_from_icon_name(GTK_IMAGE(img), "go-up-symbolic");
         gtk_image_set_pixel_size(GTK_IMAGE(img), std::max(24, gd.icon * 2 / 5));
@@ -517,6 +518,40 @@ void FilePanel::place_nav() {
         gtk_box_reorder_child_after(box, nav_hist_, nav_fwd_);
         gtk_box_reorder_child_after(box, path_entry_, nav_hist_);
     }
+    if (grid_btn_ && gtk_widget_get_last_child(path_row_) != grid_btn_)   // the size of the thumbnails: always last
+        gtk_box_reorder_child_after(box, grid_btn_, gtk_widget_get_last_child(path_row_));
+}
+
+void FilePanel::grid_size_menu() {
+    GtkWidget *pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, grid_btn_);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start,
+                     gtk_widget_set_margin_end})
+        set(box, 6);
+    GtkWidget *first = nullptr;
+    static const char *const names[] = {"Small", "Medium", "Large"};
+    for (int i = 0; i < 3; ++i) {
+        GtkWidget *c = gtk_check_button_new_with_label(names[i]);
+        if (first) gtk_check_button_set_group(GTK_CHECK_BUTTON(c), GTK_CHECK_BUTTON(first));
+        else first = c;
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c), grid_px_ == kGridPx[i]);   // a size between: none ticked
+        g_object_set_data(G_OBJECT(c), "size", GINT_TO_POINTER(i));
+        g_signal_connect(c, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer) {
+            if (!gtk_check_button_get_active(b)) return;
+            set_grid_size(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "size")));
+            if (on_grid_size_) on_grid_size_(grid_px_);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(box), c);
+    }
+    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
+        g_idle_add_once([](gpointer w) {
+            if (gtk_widget_get_parent(GTK_WIDGET(w))) gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+        }, g_object_ref(pp));
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(pop));
 }
 
 void FilePanel::set_status_bottom(bool bottom) {
@@ -589,6 +624,19 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
         p->grab_list_focus();
     }), this);
     gtk_box_append(GTK_BOX(path_row_), path_entry_);
+    // the grid of thumbnails: their size right here (Small / Medium / Large; Ctrl + the wheel too)
+    grid_btn_ = gtk_button_new_from_icon_name("opusfm-photo-symbolic");
+    gtk_widget_add_css_class(grid_btn_, "flat");
+    gtk_widget_add_css_class(grid_btn_, "path-nav");
+    gtk_widget_set_focusable(grid_btn_, FALSE);
+    gtk_widget_set_focus_on_click(grid_btn_, FALSE);
+    gtk_widget_set_valign(grid_btn_, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(grid_btn_, "Size of the thumbnails (Ctrl + mouse wheel in the grid: smoothly)");
+    gtk_widget_set_visible(grid_btn_, FALSE);
+    g_signal_connect(grid_btn_, "clicked", G_CALLBACK(+[](GtkButton *, gpointer s) {
+        static_cast<FilePanel *>(s)->grid_size_menu();
+    }), this);
+    gtk_box_append(GTK_BOX(path_row_), grid_btn_);
     gtk_box_append(GTK_BOX(root_), path_row_);                   // the final order: relayout()
     place_nav();
     update_nav();
@@ -726,6 +774,25 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
         gtk_widget_set_hexpand(grid_sw_, TRUE);
         gtk_widget_set_visible(grid_sw_, FALSE);
         gtk_box_append(GTK_BOX(list_row_), grid_sw_);
+        {   // Ctrl + the wheel: bigger / smaller thumbnails (the wheel alone scrolls)
+            GtkEventController *zs = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+            gtk_event_controller_set_propagation_phase(zs, GTK_PHASE_CAPTURE);
+            g_signal_connect(zs, "scroll", G_CALLBACK(+[](GtkEventControllerScroll *c, double, double dy, gpointer) -> gboolean {
+                GdkModifierType st = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(c));
+                if (!(st & GDK_CONTROL_MASK) || dy == 0) return FALSE;
+                static gint64 last = 0;                  // a touchpad sends many small steps: one per 40 ms
+                gint64 now = g_get_monotonic_time();
+                if (now - last < 40000) return TRUE;
+                last = now;
+                int px = std::clamp(grid_px_ + (dy < 0 ? 16 : -16), 64, 320);   // smoothly, 16 px a step
+                if (px != grid_px_) {
+                    set_grid_px(px);
+                    if (on_grid_size_) on_grid_size_(px);
+                }
+                return TRUE;
+            }), nullptr);
+            gtk_widget_add_controller(grid_sw_, zs);
+        }
         GtkEventController *ta = gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(ta, GTK_PHASE_CAPTURE);
         g_signal_connect(ta, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint code, GdkModifierType st, gpointer self) -> gboolean {
@@ -1177,7 +1244,7 @@ void FilePanel::reveal(GFile *file) {
 
 void FilePanel::apply_columns() {
     for (int i = 0; i < kColumns; ++i)
-        if (col_[i]) gtk_column_view_column_set_visible(col_[i], show_col_[side_][i]);
+        if (col_[i]) gtk_column_view_column_set_visible(col_[i], col_on(i));
     // the order: ".." and Name first, then as set (an existing column moved by insert_column)
     for (int k = 0; k < kColumns; ++k)
         if (GtkColumnViewColumn *c = col_[order_[k]]) gtk_column_view_insert_column(GTK_COLUMN_VIEW(list_), 2 + k, c);
@@ -1198,11 +1265,89 @@ void FilePanel::set_columns(int side, const bool on[kColumns]) {
     bool ext_changed = show_col_[side][6] != on[6];
     for (int i = 0; i < kColumns; ++i) show_col_[side][i] = on[i];
     for (FilePanel *p : all_panels_)
-        if (p->side_ == side) {
+        if (p->side_ == side && !p->own_cols_) {           // a tab with its own columns keeps them
             p->apply_columns();
             if (on[kGitColumn]) p->refresh_git();          // the Git column shown: its letters now
             if (ext_changed && name_noext_) p->reload();    // the names are shown again with / without ".ext"
         }
+}
+
+void FilePanel::columns_changed(bool ext_before, bool git_before) {
+    apply_columns();
+    if (col_on(kGitColumn) && !git_before) refresh_git();
+    if (col_on(6) != ext_before && name_noext_) reload();
+}
+
+std::string FilePanel::own_columns() const {
+    if (!own_cols_) return "";
+    std::string s = "name";                                // never empty: "" means "as in Settings"
+    for (int i = 0; i < kColumns; ++i)
+        if (my_col_[i]) s += std::string(",") + column_key(i);
+    return s;
+}
+
+void FilePanel::set_own_columns(const std::string &keys) {
+    bool ext = col_on(6), git = col_on(kGitColumn);
+    own_cols_ = !keys.empty();
+    if (own_cols_) {
+        std::string list = "," + keys + ",";
+        for (int i = 0; i < kColumns; ++i) my_col_[i] = list.find("," + std::string(column_key(i)) + ",") != std::string::npos;
+    }
+    columns_changed(ext, git);
+}
+
+// A right click on the column titles: every column with a tick, for this tab only; "As in Settings" goes back.
+void FilePanel::columns_menu(double x, double y) {
+    GtkWidget *pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, list_);
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+    GdkRectangle r = {static_cast<int>(x), static_cast<int>(y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(pop), &r);
+    gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start,
+                     gtk_widget_set_margin_end})
+        set(box, 6);
+    GtkWidget *head = gtk_label_new(own_cols_ ? "Columns of this tab" : "Columns of this tab (now as in Settings)");
+    gtk_widget_add_css_class(head, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(head), 0.0f);
+    gtk_box_append(GTK_BOX(box), head);
+    for (int k = 0; k < kColumns; ++k) {
+        int i = order_[k];                                 // in the order they stand in the list
+        GtkWidget *c = gtk_check_button_new_with_label(column_title(i));
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(c), col_on(i));
+        g_object_set_data(G_OBJECT(c), "col", GINT_TO_POINTER(i));
+        g_signal_connect(c, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer self) {
+            auto *p = static_cast<FilePanel *>(self);
+            int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "col"));
+            bool ext = p->col_on(6);
+            bool git = p->col_on(kGitColumn);
+            if (!p->own_cols_)                             // the first change: the tab takes Settings' columns
+                for (int j = 0; j < kColumns; ++j) p->my_col_[j] = p->show_col_[p->side_][j];
+            p->own_cols_ = true;
+            p->my_col_[i] = gtk_check_button_get_active(b);
+            p->columns_changed(ext, git);
+        }), this);
+        gtk_box_append(GTK_BOX(box), c);
+    }
+    gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    GtkWidget *reset = gtk_button_new_with_label("As in Settings");
+    gtk_widget_add_css_class(reset, "flat");
+    gtk_widget_set_tooltip_text(reset, "This tab shows the columns of Settings → Listers → Columns again");
+    g_object_set_data(G_OBJECT(reset), "pop", pop);
+    g_signal_connect(reset, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer self) {
+        static_cast<FilePanel *>(self)->set_own_columns("");
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(b), "pop")));
+    }), this);
+    gtk_box_append(GTK_BOX(box), reset);
+    gtk_popover_set_child(GTK_POPOVER(pop), box);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
+        g_idle_add_once([](gpointer w) {
+            if (gtk_widget_get_parent(GTK_WIDGET(w))) gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+        }, g_object_ref(pp));
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(pop));
 }
 
 // ---- the list / grid view and thumbnails ----
@@ -1213,6 +1358,7 @@ void FilePanel::apply_view() {
     grid_mode_ = want;
     gtk_widget_set_visible(list_sw_, !want);
     gtk_widget_set_visible(grid_sw_, want);
+    if (grid_btn_) gtk_widget_set_visible(grid_btn_, want);
     if (had_focus) grab_list_focus();
 }
 
@@ -1231,11 +1377,44 @@ void FilePanel::make_grid_factory() {
     g_object_unref(gf);
 }
 
-void FilePanel::set_grid_size(int size) {
-    size = std::clamp(size, 0, 2);
-    if (grid_size_ == size) return;
-    grid_size_ = size;
-    for (FilePanel *p : all_panels_) p->make_grid_factory();
+void FilePanel::set_grid_size(int size) { set_grid_px(kGridPx[std::clamp(size, 0, 2)]); }
+
+void FilePanel::set_grid_px(int px) {
+    px = std::clamp(px, 64, 320);
+    if (grid_px_ == px) return;
+    grid_px_ = px;
+    int best = 0;                                          // the nearest preset (menus, the Apps tab)
+    for (int i = 1; i < 3; ++i)
+        if (std::abs(kGridPx[i] - px) < std::abs(kGridPx[best] - px)) best = i;
+    grid_size_ = best;
+    for (FilePanel *p : all_panels_) p->resize_tiles();     // at once, smoothly
+    // a moment after the last change: the tiles made again (sharper thumbnails for the new size, new layout)
+    static guint timer = 0;
+    if (timer) g_source_remove(timer);
+    timer = g_timeout_add_once(350, [](gpointer) {
+        timer = 0;
+        for (FilePanel *p : all_panels_) p->make_grid_factory();
+    }, nullptr);
+}
+
+void FilePanel::resize_tiles() {
+    if (!grid_ || !grid_mode_) return;
+    const GridDims gd = grid_dims();
+    std::vector<GtkWidget *> todo{grid_};
+    while (!todo.empty()) {
+        GtkWidget *w = todo.back();
+        todo.pop_back();
+        if (gtk_widget_has_css_class(w, "grid-item")) {
+            GtkWidget *img = gtk_widget_get_first_child(w), *lbl = gtk_widget_get_last_child(w);
+            int kind = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(img), "grid-kind"));
+            gtk_image_set_pixel_size(GTK_IMAGE(img), kind == 1 ? gd.pic : kind == 2 ? std::max(24, gd.icon * 2 / 5) : gd.icon);
+            gtk_widget_set_size_request(img, gd.pic + 4, gd.pic + 4);
+            gtk_label_set_max_width_chars(GTK_LABEL(lbl), gd.chars);
+            gtk_label_set_width_chars(GTK_LABEL(lbl), gd.chars);
+            continue;
+        }
+        for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) todo.push_back(c);
+    }
 }
 
 void FilePanel::set_row_thumbs(bool on) {
@@ -1247,7 +1426,7 @@ void FilePanel::set_row_thumbs(bool on) {
 // ---- Git status (the Git column) ----
 
 void FilePanel::schedule_git() {
-    if (!show_col_[side_][kGitColumn] || chat_) return;
+    if (!col_on(kGitColumn) || chat_) return;
     if (git_timer_) g_source_remove(git_timer_);
     git_timer_ = g_timeout_add(1000, [](gpointer self) -> gboolean {
         auto *p = static_cast<FilePanel *>(self);
@@ -1266,7 +1445,7 @@ struct GitRun {
 }
 
 void FilePanel::refresh_git() {
-    if (!show_col_[side_][kGitColumn] || chat_ || !cur_) return;
+    if (!col_on(kGitColumn) || chat_ || !cur_) return;
     char *dir = g_file_get_path(cur_);
     if (!dir) return;
     if (git_cancel_) { g_cancellable_cancel(git_cancel_); g_object_unref(git_cancel_); }
@@ -1366,7 +1545,7 @@ void FilePanel::set_name_noext(bool on) {
     if (name_noext_ == on) return;
     name_noext_ = on;
     for (FilePanel *p : all_panels_)
-        if (p->show_col_[p->side_][6]) p->reload();
+        if (p->col_on(6)) p->reload();
 }
 
 const char *FilePanel::column_key(int i) {
@@ -1859,7 +2038,7 @@ void FilePanel::on_loading_changed(GObject *, GParamSpec *, gpointer self) {
 
 void FilePanel::after_loaded() {
     free_stamp_ = 0;                  // ask for the free space again
-    if (!show_col_[side_][kGitColumn]) git_branch_.clear();   // the branch comes with the Git column's status
+    if (!col_on(kGitColumn)) git_branch_.clear();   // the branch comes with the Git column's status
     refresh_git();
     if (GError *err = const_cast<GError *>(gtk_directory_list_get_error(dir_list_))) {
         gtk_label_set_text(GTK_LABEL(status_), err->message);
@@ -1894,7 +2073,7 @@ void FilePanel::after_loaded() {
     }
     pending_select_.clear();
     apply_size_cache();
-    if (!grid_mode_ && !chat_) {                         // Settings → General → Columns
+    if (!grid_mode_ && !chat_) {                         // Settings → Listers → Columns
         if (auto_fit_ == 1) fit_columns();               // everything of the new folder readable
         else if (auto_fit_ == 2) reset_columns();        // the default widths
     }
@@ -2258,6 +2437,14 @@ void FilePanel::on_rsel_pressed(GtkGestureClick *g, int, double x, double y, gpo
     auto *p = static_cast<FilePanel *>(self);
     int pos = p->row_at(x, y);
     dlog("right press at %.0f,%.0f -> row %d", x, y, pos);
+    if (pos < 0 && !p->grid_mode_) {                   // on the column titles: the columns of this tab
+        for (GtkWidget *w = gtk_widget_pick(p->list_, x, y, GTK_PICK_DEFAULT); w && w != p->list_; w = gtk_widget_get_parent(w))
+            if (g_strcmp0(gtk_widget_get_css_name(w), "header") == 0) {
+                gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+                p->columns_menu(x, y);
+                return;
+            }
+    }
     if (pos < 0) return;
     GFileInfo *info = p->info_at(static_cast<guint>(pos));
     if (!info) return;
