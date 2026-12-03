@@ -1,6 +1,6 @@
 pkgbase = opusfm
 	pkgdesc = Modern GTK dual-panel file manager inspired by Directory Opus
-	pkgver = 0.8.194
+	pkgver = 0.8.227
 	pkgrel = 1
 	url = https://opusfm.works
 	arch = x86_64
@@ -25,7 +25,7 @@ pkgbase = opusfm
 	optdepends = gvfs: servers (SFTP, FTP, SMB, WebDAV)
 	optdepends = whisper.cpp: dictation with the microphone (Claude tab, Tox, error reports)
 	optdepends = curl: sending error reports
-	source = https://opusfm.works/dist/OpusFM-0.8.194.tar.gz
-	sha256sums = 3c58457bd9bc6bb4f71773c47d629f01b031db7cddb236df460e1cecdc211452
+	source = https://opusfm.works/dist/OpusFM-0.8.227.tar.gz
+	sha256sums = f967a125d8783cb9af19bb4c6be86a6acfb72314b3be211c8eb20087720e76a1
 
 pkgname = opusfm

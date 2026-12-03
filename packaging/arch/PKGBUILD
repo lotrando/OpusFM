@@ -1,6 +1,6 @@
 # Maintainer: Miroslav Klika (lotrando) <https://opusfm.works>
 pkgname=opusfm
-pkgver=0.8.220
+pkgver=0.8.227
 pkgrel=1
 pkgdesc="Modern GTK dual-panel file manager inspired by Directory Opus"
 arch=('x86_64' 'aarch64')
@@ -16,7 +16,7 @@ optdepends=('avfs: archives (zip, tar, 7z …) as folders'
             'whisper.cpp: dictation with the microphone (Claude tab, Tox, error reports)'
             'curl: sending error reports')
 source=("https://opusfm.works/dist/OpusFM-${pkgver}.tar.gz")
-sha256sums=('2935e5fc4ad345cf89678d252298e085d592a2ba8497e30ce5404fb761983698')
+sha256sums=('f967a125d8783cb9af19bb4c6be86a6acfb72314b3be211c8eb20087720e76a1')
 
 build() {
     arch-meson OpusFM build -Dsourceview=enabled -Dmpv=enabled -Dlibsecret=enabled -Dtox=enabled \
