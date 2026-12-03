@@ -49,7 +49,7 @@ static void put_text(GtkWidget *btn, const std::string &text, const std::string 
 
 static std::string fold_gradient(const std::string &back) {
     return "linear-gradient(to bottom left, " + back + " 0%, " + back + " 49%, rgba(0,0,0,0.5) 49%,"
-           " rgba(40,46,54,0.95) 52%, rgba(135,135,135,0.95) 100%)";
+           " rgba(40,46,54,0.95) 52%, rgba(84,89,96,0.95) 100%)";
 }
 
 int ButtonBar::add_bank(const std::vector<ButtonSpec> &specs) {
@@ -170,7 +170,6 @@ int ButtonBar::add_bank(const std::vector<ButtonSpec> &specs) {
             if (!spec.right_title.empty() || !spec.right_label.empty()) {
                 fold = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
                 gtk_widget_add_css_class(fold, "fold-corner");
-                gtk_widget_set_size_request(fold, 14, 14);
                 gtk_widget_set_halign(fold, GTK_ALIGN_END);
                 gtk_widget_set_valign(fold, GTK_ALIGN_START);
                 gtk_widget_set_can_target(fold, FALSE);
@@ -200,6 +199,7 @@ int ButtonBar::add_bank(const std::vector<ButtonSpec> &specs) {
         GtkWidget *cell = btn;
         if (fold) {
             cell = gtk_overlay_new();
+            gtk_widget_add_css_class(cell, "fold-cell");
             gtk_overlay_set_child(GTK_OVERLAY(cell), btn);
             gtk_overlay_add_overlay(GTK_OVERLAY(cell), fold);
             gtk_widget_set_hexpand(cell, TRUE);
@@ -250,8 +250,11 @@ int ButtonBar::add_bank(const std::vector<ButtonSpec> &specs) {
     // Folded corner: the base look (the dark uncovered part); buttons with a colour of their second
     // function have their own rule after it.
     const std::string corner =
-        ".fold-corner { border-radius: 0 6px 0 4px; border-left: 1px solid rgba(255,255,255,0.45);"
-        " border-bottom: 1px solid rgba(255,255,255,0.45); background-image: " + fold_gradient("rgb(24,28,34)") + "; }\n";
+        ".fold-corner { border-radius: 0 6px 0 4px; border-left: 1px solid rgba(0,0,0,0.35);"
+        " border-bottom: 1px solid rgba(0,0,0,0.35); background-image: " + fold_gradient("rgb(24,28,34)") + ";"
+        " min-width: 8px; min-height: 8px; transition: min-width 180ms ease-out, min-height 180ms ease-out; }\n"
+        // only a little peeled; with the mouse over the button it peels off to its full size
+        ".fold-cell:hover > .fold-corner { min-width: 14px; min-height: 14px; }\n";
     gtk_css_provider_load_from_string(css_provider_, (css_ + corner + fold_css_).c_str());
 
     std::string name = "bank" + std::to_string(bank_count_);
