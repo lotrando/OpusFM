@@ -6818,6 +6818,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
             gtk_widget_set_visible(GTK_WIDGET(w), FALSE);       // Close to tray: OpusFM keeps running, the tray icon brings it back
             return TRUE;
         }
+        FilePanel::closing_ = true;   // the widgets go now: late answers (free space, Git …) must not touch them
         return FALSE;   // let GTK close the window
     }), nullptr);
 

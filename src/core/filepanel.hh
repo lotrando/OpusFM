@@ -50,6 +50,9 @@ public:
     // Icons in the Name column (Settings → General): of folders / of files.
     static inline bool show_dir_icons_ = true, show_file_icons_ = true;
     static void set_path_bottom(bool bottom);      // moves the address line of all panels at once
+    // The window is closing (Quit): its widgets go away before the panels do, so from now on nothing that answers
+    // late (free space, Git, sizes …) may touch them. Set by main.cc in the close-request of the main window.
+    static inline bool closing_ = false;
     static void set_status_bottom(bool bottom);    // the status line: above the address line (bottom) or above the list
     static inline bool path_at_bottom_ = true;     // address line below the list (set before the panels are created)
     static inline bool status_at_bottom_ = true;   // status line just above the address line / below the list

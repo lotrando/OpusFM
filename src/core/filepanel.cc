@@ -756,7 +756,7 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
             if (!gtk_widget_get_mapped(p->list_)) return;
             g_idle_add(+[](gpointer s) -> gboolean {
                 auto *q = static_cast<FilePanel *>(s);
-                if (all_panels_.count(q))
+                if (!closing_ && all_panels_.count(q))
                     gtk_column_view_scroll_to(GTK_COLUMN_VIEW(q->list_), 0, nullptr, GTK_LIST_SCROLL_NONE, nullptr);
                 return G_SOURCE_REMOVE;
             }, self);
@@ -1474,7 +1474,7 @@ void FilePanel::on_git_done(GObject *src, GAsyncResult *res, gpointer data) {
     auto *run = static_cast<GitRun *>(data);
     GBytes *out = nullptr;
     bool ok = g_subprocess_communicate_finish(G_SUBPROCESS(src), res, &out, nullptr, nullptr);
-    bool live = ok && !g_cancellable_is_cancelled(run->cancel) && all_panels_.count(run->panel);
+    bool live = ok && !g_cancellable_is_cancelled(run->cancel) && !closing_ && all_panels_.count(run->panel);
     std::map<std::string, std::string> st;               // top-level name in this folder -> letter
     std::string branch;                                  // "## main...origin/main [ahead 2, behind 1]" -> "main ↑2 ↓1"
     if (live && g_subprocess_get_if_exited(G_SUBPROCESS(src)) && g_subprocess_get_exit_status(G_SUBPROCESS(src)) == 0 && out) {
@@ -2213,6 +2213,7 @@ void FilePanel::on_selection_changed(GtkSelectionModel *m, guint position, guint
 }
 
 void FilePanel::update_status() {
+    if (closing_) return;                                // the window is going: its labels and lists may be gone
     GListModel *m = G_LIST_MODEL(selection_);
     guint n = g_list_model_get_n_items(m);
     guint first = (has_dotdot_ && n > 0) ? 1 : 0;       // the ".." row is not an entry
@@ -2274,7 +2275,7 @@ void FilePanel::update_status() {
                 G_PRIORITY_LOW, nullptr, [](GObject *src, GAsyncResult *res, gpointer data) {
                 std::unique_ptr<Ask> a(static_cast<Ask *>(data));
                 GFileInfo *fi = g_file_query_filesystem_info_finish(G_FILE(src), res, nullptr);
-                if (!all_panels_.count(a->p)) {          // the tab has gone meanwhile
+                if (closing_ || !all_panels_.count(a->p)) {   // the tab (or the whole window) has gone meanwhile
                     if (fi) g_object_unref(fi);
                     return;
                 }
