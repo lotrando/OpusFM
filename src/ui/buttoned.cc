@@ -730,7 +730,7 @@ GtkWidget *build_side(int side) {
     f.label = gtk_entry_new();
     if (side == 1) gtk_entry_set_placeholder_text(GTK_ENTRY(f.label), "(same as left click)");
     captioned(grid, 0, "Label", f.label);
-    captioned(grid, 1, "Text colour", colour_box(&f.fg_check, &f.fg_btn));
+    captioned(grid, 1, "Text color", colour_box(&f.fg_check, &f.fg_btn));
     captioned(grid, 2, "Background", colour_box(&f.bg_check, &f.bg_btn));
 
     const char *types[] = {"(keep / none)", "(no function)", "Internal command", "Custom command", "Shell script (sh)", nullptr};
@@ -740,7 +740,7 @@ GtkWidget *build_side(int side) {
     f.func = command_dropdown();
     captioned(grid, 4, "Which internal", f.func);
     gtk_widget_set_tooltip_text(f.func,
-        "This lister = the active one (with the coloured frame), the other = the other side.\n"
+        "This lister = the active one (with the colored frame), the other = the other side.\n"
         "… Other = the same action, done in the other lister (Reload Other, Hidden Other …).\n"
         "… Back = the other way round: from the other lister to this one (Copy Back, Mirror Back …);\n"
         "the same as pressing Tab (the other lister becomes active) and then the normal function.");
@@ -860,7 +860,7 @@ GtkWidget *build(const Host &host) {
         gtk_widget_set_hexpand(ed->search, TRUE);
         g_signal_connect(ed->search, "search-changed", G_CALLBACK(on_search), nullptr);
         GtkWidget *dupb = gtk_button_new_with_label("Check duplicates");
-        gtk_widget_set_tooltip_text(dupb, "Buttons with the same function (in any bank, labels and colours may differ)");
+        gtk_widget_set_tooltip_text(dupb, "Buttons with the same function (in any bank, labels and colors may differ)");
         g_signal_connect(dupb, "clicked", G_CALLBACK(on_dups), nullptr);
         gtk_box_append(GTK_BOX(srow), ed->search);
         gtk_box_append(GTK_BOX(srow), dupb);

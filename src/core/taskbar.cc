@@ -81,6 +81,7 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     GtkWidget *name = gtk_label_new(title.c_str());
     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_MIDDLE);
     gtk_label_set_max_width_chars(GTK_LABEL(name), 28);
+    g_object_set_data(G_OBJECT(chip), "name", name);
     GtkWidget *mini = gtk_progress_bar_new();
     gtk_widget_set_size_request(mini, 70, -1);
     gtk_widget_set_valign(mini, GTK_ALIGN_CENTER);
@@ -115,16 +116,27 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     gtk_widget_set_visible(GTK_WIDGET(win), FALSE);
 }
 
+void set_title(GtkWindow *win, const std::string &title) {
+    if (!win || title.empty()) return;
+    g_object_set_data_full(G_OBJECT(win), "task-title", g_strdup(title.c_str()), g_free);
+    if (GtkWidget *chip = chip_of(win)) {
+        if (auto *name = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(chip), "name")))
+            gtk_label_set_text(GTK_LABEL(name), title.c_str());
+        gtk_widget_set_tooltip_text(chip, (title + "\nClick: show the window again").c_str());
+    }
+}
+
 GtkWidget *button(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     if (!g_host) return nullptr;
-    GtkWidget *b = gtk_button_new_with_label("Minimise");
+    GtkWidget *b = gtk_button_new_with_label("Minimize");
     gtk_widget_set_tooltip_text(b, "Into the strip of the main window; it keeps running, a click there brings it back");
     auto *t = new std::string(title);
     g_object_set_data(G_OBJECT(b), "task-bar-widget", bar);
     g_signal_connect_data(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer p) {
         GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(btn));
         if (!root || !GTK_IS_WINDOW(root)) return;
-        minimise(GTK_WINDOW(root), *static_cast<std::string *>(p),
+        auto *later = static_cast<const char *>(g_object_get_data(G_OBJECT(root), "task-title"));   // set_title
+        minimise(GTK_WINDOW(root), later ? std::string(later) : *static_cast<std::string *>(p),
                  static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(btn), "task-bar-widget")));
     }), t, [](gpointer p, GClosure *) { delete static_cast<std::string *>(p); }, G_CONNECT_DEFAULT);
     (void)win;

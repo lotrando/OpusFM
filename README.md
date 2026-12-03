@@ -83,7 +83,7 @@ Settings → About shows their versions and which programs are missing.
 |---|---|
 | GTK 4, GLib / GIO, Pango, Cairo, gdk-pixbuf | windows, lists, files, networks (GVfs), D-Bus (tray icon), pictures |
 | libmpv (optional) | the built-in player |
-| GtkSourceView 5 (optional) | syntax colours in the editor |
+| GtkSourceView 5 (optional) | syntax colors in the editor |
 | libsecret (optional) | server passwords and tokens in the keyring |
 | libsoup 3, json-glib (optional) | the GitHub and Torrents tabs |
 | WebKitGTK 6 (optional) | HTML pages live in the preview and the HTML viewer |
@@ -113,14 +113,14 @@ Settings → About shows their versions and which programs are missing.
 A folder given on the command line wins over the saved tabs of that lister.
 
 OpusFM is **dark** also on a light desktop (XFCE, KDE …): GTK's Adwaita theme in its dark variant. Settings →
-General → Behaviour → *Always dark* off: the desktop's own theme.
+General → Behavior → *Always dark* off: the desktop's own theme.
 
 ## Listers and keys
 
 **Ctrl+?** (or Ctrl+F1, the function `shortcuts`) opens a window with every key of OpusFM: the listers, the
 window and tabs, the music player (its keys as set), the tabs, the other windows and the shortcuts of your own
 buttons. The tooltips of the buttons name their keys too. F1 opens this documentation. To learn the keys:
-Settings → General → Behaviour → *Show the keys pressed*: a small sign at the bottom of the window names each
+Settings → General → Behavior → *Show the keys pressed*: a small sign at the bottom of the window names each
 shortcut used for a moment ("Ctrl+T  New tab"), as in screencasts.
 
 **Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
@@ -167,8 +167,8 @@ rows (or unselects them, if the first one was selected); a plain right click tog
 free space of the disk, hidden items, and in a Git repository the branch (`⎇ main ↑2 ↓1`).
 
 **Bottom bar:** date and time, free disk space, RAM, CPU load and the kernel. It also shows **commands
-running** from buttons (`Running: zip`); both listers reload when they end. Its background and text colour can
-be set like a button's (Settings → Colours → Bottom bar).
+running** from buttons (`Running: zip`); both listers reload when they end. Its background and text color can
+be set like a button's (Settings → Colors → Bottom bar).
 
 ## File operations
 
@@ -176,14 +176,14 @@ be set like a button's (Settings → Colours → Bottom bar).
 |---|---|
 | F5 | copy the selection into the other lister |
 | F6 | move the selection into the other lister |
-| F2 | rename one file |
+| F2 | rename one file (more selected: the batch rename): the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); `archive.tar.gz` counts `tar.gz` as its extension |
 | Shift+F6 | [batch rename](#batch-rename) |
 | F7 | new folder (functions `new_file` / `new_file_edit` make a new file) |
 | F8, Shift+Delete | delete for good (always asks) |
 | Delete | move to the trash (asks); `empty_trash` empties it |
 
 Operations run in the background with a progress window and Cancel; several copies wait in a queue.
-**Minimise** puts the window into a strip of the main window (where the docked player is): a small chip with the name,
+**Minimize** puts the window into a strip of the main window (where the docked player is): a small chip with the name,
 a little bar and the percentage; several chips stand side by side like tabs, a click on one brings its window back.
 A question (overwrite?) brings the window back by itself; when the job ends its chip goes away.
 On a conflict you are asked (Overwrite / Skip / Overwrite all / Skip all / Cancel). Folders are copied
@@ -204,7 +204,7 @@ Dolphin, Thunar …), so they are instant the next time. Phone photos are turned
 archives they work too.
 
 **Git column** (*Git status*, separately for the left and the right lister): **M** modified, **A** added,
-**D** deleted, **R** renamed, **U** conflict, **?** untracked, **!** ignored (in colour). A folder shows the most
+**D** deleted, **R** renamed, **U** conflict, **?** untracked, **!** ignored (in color). A folder shows the most
 important letter of its contents. It refreshes shortly after a change; outside a repository it is empty.
 
 ## Comparing folders and files
@@ -264,10 +264,10 @@ and ✕, the full path on hover; a middle click closes it, tabs can be dragged. 
 Ctrl+PgUp / PgDn) switch them, Esc / Ctrl+W / Close close the tab (the last one: the window). Closing the window
 with unsaved files asks once for all of them. With GtkSourceView 5 the syntax is
 highlighted (language from the extension, the content type and the `#!` line), with the One Dark theme or
-your terminal's colours (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
+your terminal's colors (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
 Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file. **Find**
-(Ctrl+F, F3 / Shift+F3) colours every match soft yellow and the current one orange. The colour of the text
-cursor: Settings → Colours → Text cursor.
+(Ctrl+F, F3 / Shift+F3) colors every match soft yellow and the current one orange. The color of the text
+cursor: Settings → Colors → Text cursor.
 
 ### Picture viewer
 
@@ -329,7 +329,7 @@ Cookies (logins) stay after a restart, separate from your browser (`~/.local/sha
 blocker lists, like in GNOME Web (EasyList by default, downloaded once a day; Settings → Services → Web pages,
 where you can turn it off or add other lists in the JSON format of WebKit / Safari). Pages follow the dark mode
 of the system (`color-scheme` 'prefer-dark' or a dark theme); *Force dark pages* in the same place makes every
-page dark (colours inverted, pictures kept).
+page dark (colors inverted, pictures kept).
 
 ### Preview window
 
@@ -456,7 +456,7 @@ The **Git column** shows the state of the files and the **status line** the bran
 | `git_commit` | asks for a message and commits the **selected files** (none selected = all changes, new and deleted files too) |
 | `git_log` | the history (graph, branches, authors) in a window |
 | `git_status` | the status of the repository (branch, changed, staged and untracked files of the whole repository, whatever is selected) in a window; the Git column is read again |
-| `git_diff` | changes of the selected files (or of the folder) against the last commit, in colour |
+| `git_diff` | changes of the selected files (or of the folder) against the last commit, in color |
 | `git_publish` | puts the folder on GitHub: `git init`, everything added, first commit, a new repository with the folder's name (private / public asked), `origin`, push |
 
 A passphrase of your SSH key is asked in a window (`opusfm-askpass`) when ssh-agent does not hold the key;
@@ -540,9 +540,27 @@ not run at the same time.
 
 ## Batch rename
 
-Select files and press **Shift+F6**: search / replace (optionally regular expressions), a name template with
-`{name}` and `{n}` (counter: start, step, digits) and letter case. The extension is kept. A **live preview** shows
-old → new and marks `[invalid name]`, `[duplicate]` and `[already exists]`; names are swapped safely in two steps.
+Select files and press **Shift+F6** (or **F2** with more than one selected). It works like Total Commander's
+Multi-Rename Tool: a **name mask** and an **extension mask** with marks in brackets, then **search / replace**, then
+the letter case. The **?** button lists the marks; a click puts one into the mask.
+
+| Mark | Gives | for `IMG_20250714_holiday.jpg` |
+|---|---|---|
+| `[N]` | the name without the extension | `IMG_20250714_holiday` |
+| `[N5-]` | from the 5th character (4 removed from the left) | `20250714_holiday` |
+| `[N1--4]` | up to the 4th from the end (3 removed from the right) | `IMG_20250714_holi` |
+| `[N5,8]` | 8 characters from the 5th | `20250714` |
+| `[N2-5]`, `[N-7-]`, `[N1]` | the 2nd to 5th, the last 7, the 1st character | |
+| `[E]` | the extension (`archive.tar.gz`: `tar.gz`) | `jpg` |
+| `[C]` | the counter (start, step, digits below) | `1` |
+| `[C1+1:2]` | a counter of its own: from 1, step 1, 2 digits | `01`, `02` … |
+| `[P]`, `[G]` | the folder of the file, the one above it | `Holiday` |
+| `[Y]` `[M]` `[D]` `[h]` `[m]` `[s]` | the date and time of the last change | `2025` `07` `14` |
+
+Example: `[P] [C1+1:2] - [N5-]` makes `Holiday 01 - 20250714_holiday.jpg`. The old `{name}` and `{n}` still work.
+**Search for** takes plain text, `*` (any characters) and `?` (one character), e.g. `IMG_*_`, or a regular expression.
+The **preview** shows the names **before and after side by side**: new ones green, unchanged ones gray, problems red
+(`invalid name`, `duplicate`, `already exists`); names are swapped safely in two steps.
 
 ## The button bar
 
@@ -561,19 +579,19 @@ one in the right lister; the name itself does the same with the left / right mou
 ### How a button works
 
 - **Every button has two functions**: one for the **left click**, one for the **right click**. A button with a
-  second function has a **folded corner** in that function's colour; while you hold the right button, the button
-  shows the right function's label and colours.
-- Functions work on the **active lister** (the one with the coloured frame), with the **other lister** as the target.
+  second function has a **folded corner** in that function's color; while you hold the right button, the button
+  shows the right function's label and colors.
+- Functions work on the **active lister** (the one with the colored frame), with the **other lister** as the target.
 - With nothing selected, most functions take the file **under the cursor**.
 - Every function can have a **shortcut**, which wins over the built-in keys.
 
 ### Settings → Buttons
 
-Click a button in the preview and edit its **left** and **right** function: label, text and background colour,
+Click a button in the preview and edit its **left** and **right** function: label, text and background color,
 function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
 *Restore original* resets a button. **Find** looks for a label or a function in all banks and the path column:
 the buttons found are framed green, the list under it shows where (a click goes there). **Check duplicates**
-frames red the buttons that have the same function as another one (labels and colours may differ) and lists them.
+frames red the buttons that have the same function as another one (labels and colors may differ) and lists them.
 
 | Function type | What it does | Example |
 |---|---|---|
@@ -599,7 +617,8 @@ Names are quoted automatically, so spaces and accents are fine.
 | `{Rs{question}{default}}` | **asks** for a text before running (inserted as typed: put it in single quotes) |
 
 **Prefixes:** `progress:` runs in the background with a small progress window (`yt-dlp`, `rsync
---info=progress2`, `ffmpeg` …; **Minimise** or Esc puts it into the strip of the main window, like a copy); `terminalwait:` (or `terminal:`) runs in a terminal window.
+--info=progress2`, `ffmpeg` …; a tall bar with the percentage inside, like a copy; a YouTube download names the
+window and its chip after the video; **Minimize** or Esc puts it into the strip of the main window, like a copy); `terminalwait:` (or `terminal:`) runs in a terminal window.
 
     Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
     Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
@@ -627,7 +646,7 @@ left=goto ~
 right=goto_other ~
 ```
 
-The **path column** (its folder buttons, the colours of the media and system folders) is kept in its own file,
+The **path column** (its folder buttons, the colors of the media and system folders) is kept in its own file,
 `~/.config/opusfm/paths.conf`. **Delete it** and OpusFM writes it again at the next start, with your own folders
 (`~/.config/user-dirs.dirs`: *Dokumenty*, *Stažené* … on a Czech system); the rest of `buttons.conf` stays.
 An older `buttons.conf` with the column inside moves it there by itself.
@@ -636,7 +655,7 @@ An older `buttons.conf` with the column inside moves it there by itself.
 
 **Settings → File types** is a list of rules; the first match wins. A rule matches a folder, a file, an
 executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask (`*.log`) or a MIME type
-(`video/*`). It sets the **text and background colour** of the row and **what opens the file**:
+(`video/*`). It sets the **text and background color** of the row and **what opens the file**:
 
 | `open` | Opens |
 |---|---|
@@ -652,14 +671,14 @@ executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask 
 
 Mounted disks, USB sticks and servers appear **at the top of the path column** and go away when unmounted.
 A media button is split: the name opens the medium, **⏏** unmounts it. **Settings → Disks and media** sets
-their colours, moves and removes path buttons, adds your folders and offers **system folders** to tick
-(`/boot`, `/etc`, `/var` …, shown in capitals with one colour of their own). In its lists the names are as wide as the
+their colors, moves and removes path buttons, adds your folders and offers **system folders** to tick
+(`/boot`, `/etc`, `/var` …, shown in capitals with one color of their own). In its lists the names are as wide as the
 longest one (a tooltip shows a name that is cut).
 
 ## Running as root
 
 *Open OpusFM as root* (or `opusfm-root`) starts a second instance through `sudo`, with a **graphical password
-window**. It has its own colours (red selection and frame) and takes over the user's settings on its first start.
+window**. It has its own colors (red selection and frame) and takes over the user's settings on its first start.
 The letters of the windows and dialogs, the icons and the mouse cursor come from the user's GTK settings
 (`~/.config/gtk-4.0/settings.ini`) at every start, so root does not get GTK's tiny default font.
 It gets only the Wayland socket, not the user's runtime folder or session bus, so it cannot change the user's
@@ -673,7 +692,7 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 | File | Contents | Variable |
 |---|---|---|
 | `state.conf` | window, tabs, column widths, hidden files, the active lister and bank | `OPUSFM_STATE` |
-| `buttons.conf` | buttons, layout, colours, fonts and the options of Settings (`[ui]`) | `OPUSFM_BUTTONS` |
+| `buttons.conf` | buttons, layout, colors, fonts and the options of Settings (`[ui]`) | `OPUSFM_BUTTONS` |
 | `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
 | `connections.conf` | saved servers (in the keyring when possible) | |
 | `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |
@@ -681,25 +700,25 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 **Button height** of the bar (Settings → Tabs & Window → Button bar: −6 … +10 px, 0 = the theme's; `button_height=` in
 `[ui]`): lower buttons leave more room for the listers.
 
-**Row spacing** of the listers (Settings → Listers → Lists: Normal, Compact, Very compact, Roomy; `row_spacing=`
-in `[ui]`): closer rows show more files at once, roomier ones are easier to click.
+**Row spacing** of the listers (Settings → Listers → Lists: Normal, Compact, Very compact; `row_spacing=`
+in `[ui]`): closer rows show more files at once. The ".." segments always fill the whole height of their row.
 
-**Settings** has the pages General (behaviour, modules, bottom bar), Listers (lists, start folders, columns,
-thumbnails), Look (fonts, colours), Tabs & Window (tabs, *3D buttons* of the tabs and the path or flat, button bar, path column, window sizes), Player & YouTube,
+**Settings** has the pages General (behavior, modules, bottom bar), Listers (lists, start folders, columns,
+thumbnails), Look (fonts, colors), Tabs & Window (tabs, *3D buttons* of the tabs and the path or flat, button bar, path column, window sizes), Player & YouTube,
 Buttons, File types, Disks and media, Services and About. Each option has a short name and a small muted line under it
-saying what it does; the same help shows when the mouse rests on it. Both can be switched off in General → Behaviour
-(*Descriptions under options*, *Help on hover*). **Settings in a tab** (General → Behaviour) opens them in a tab of
+saying what it does; the same help shows when the mouse rests on it. Both can be switched off in General → Behavior
+(*Descriptions under options*, *Help on hover*). **Settings in a tab** (General → Behavior) opens them in a tab of
 the lister instead of a window: the pages are listed on the left, the cards stand below each other, and a change is
 seen at once in the other lister. File types are right in the tab; Buttons need the width of the button bar: there
 they are a button that opens them in a window of their own. The Settings tab is one only and is not kept for the next start.
 
-**Palettes** (Settings → Look → Palette): the whole look in the five colours of one of 21 built-in palettes. Your colours are mapped onto it: grouped by their hue (the oranges together, the greens …), each
-group gets one colour of the palette, a little lighter or darker inside the group, so what differed still differs.
-It colours the buttons of every bank, the path column, disks and system folders, the file type colours, the
+**Palettes** (Settings → Look → Palette): the whole look in the five colors of one of 21 built-in palettes. Your colors are mapped onto it: grouped by their hue (the oranges together, the greens …), each
+group gets one color of the palette, a little lighter or darker inside the group, so what differed still differs.
+It colors the buttons of every bank, the path column, disks and system folders, the file type colors, the
 selection, the cursor, the frame of the active lister, the bottom bar and GTK's own accent (check boxes, switches,
-tabs, suggested buttons; only their colours: sizes and flat buttons stay as they are). The text of a coloured button is made black or white, whichever reads better. The colours
-are written into the setup, so each can still be changed by hand; your own colours are kept aside
-(`palette-original.conf`), another palette is always made from them, and **My colours** puts them back exactly.
+tabs, suggested buttons; only their colors: sizes and flat buttons stay as they are). The text of a colored button is made black or white, whichever reads better. The colors
+are written into the setup, so each can still be changed by hand; your own colors are kept aside
+(`palette-original.conf`), another palette is always made from them, and **My colors** puts them back exactly.
 
 Other variables: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archives), `OPUSFM_DOC` (the documentation file).
 
@@ -715,18 +734,15 @@ The model is lazy, so big folders stay smooth. Everything is event driven: an id
 The binary holds only OpusFM's own code (about 2.5 MB); GTK, libmpv, GtkSourceView, GVfs and the rest are
 shared libraries.
 
-| Files | Role |
+The sources are split by what they are (`meson.build` lists them the same way; each module folder has a README):
+
+| Folder | Role |
 |---|---|
-| `main.cc` | the application, functions of the buttons, keys, settings, status bar |
-| `filepanel.*` | a lister: list / grid, tabs, selection, Git column |
-| `buttonbar.*`, `buttoncfg.*`, `buttoned.*` | the button bar, its file and its editor |
-| `filetypes.*`, `ftedit.*` | file types and their editor |
-| `fileops.*` | copy, move, delete, the queue, progress |
-| `avfs.*`, `thumbs.*` | archives, thumbnails |
-| `textedit.*`, `imageview.*`, `mpvview.*`, `mdview.*`, `preview.*`, `diffview.*` | built-in tools |
-| `connections.*`, `batchrename.*`, `dircompare.*`, `checksum.*` | servers, batch rename, compare, checksums |
-| `appspane.*`, `torrentpane.*`, `githubpane.*`, `gitops.*`, `toxpane.*`, `tox/` | the Apps, Torrents, GitHub and Tox tabs, Git |
-| `shellcmd.*` | commands of buttons and file types (placeholders, progress, terminal) |
+| `src/main.cc` | the application: the window, functions of the buttons, keys, Settings, the bottom bar |
+| `src/core/` | the file manager itself: a lister (`filepanel`), its tabs (`lister`), copy / move / delete (`fileops`), undo, the setup files (`buttoncfg`, `filetypes`, `state`), archives (`avfs`), servers (`connections`), commands of buttons (`shellcmd`), thumbnails, Git, palettes, the strip of minimized windows (`taskbar`), error reports, the log, the tray |
+| `src/ui/` | shared parts of the look: the button bar and its editor, the file type editor, dialogs, the cards of Settings |
+| `src/tools/` | built-in tools: text editor / viewer, pictures, Markdown, the player (mpv), preview, Find files, compare, checksums, batch rename, permissions, calculator, terminal, YouTube, notes, dictation |
+| `src/modules/` | the optional tabs, each switched by its USE flag: `apps`, `claude`, `github`, `torrent`, `web` (WebKit), `tox` (with the Tox layer in `tox/lib`) |
 
 ## Status and plans
 
@@ -761,7 +777,7 @@ OpusFM was designed, directed and tested by **Klika Miroslav**, who decides what
 behave, and tries every version on a real system (Gentoo, Hyprland).
 The code was written by **Claude** (an AI by Anthropic) from his instructions. *Opus written by Opus.*
 
-Icons: [Tabler Icons](https://tabler.io/icons) (MIT). Code colour theme after One Dark.
+Icons: [Tabler Icons](https://tabler.io/icons) (MIT). Code color theme after One Dark.
 
 ## License
 

@@ -420,6 +420,8 @@ void op_mkdir(FilePanel &p) {
     FilePanel *pp = &p;
     fileops::make_directory(p.current_dir(), p.window(), [pp] { touched(pp); refocus(); }); }   // servers: read again
 
+void open_batch_rename();
+
 void op_rename(FilePanel &p) {
     if (p.is_chat() && githubpane::is_github(p.chat_pk())) {     // F2 in the GitHub tab: the description
         githubpane::describe_selected(&p);
@@ -429,8 +431,10 @@ void op_rename(FilePanel &p) {
     auto files = p.selected_files();
     if (files.size() == 1)
         fileops::rename_file(files[0], p.window(), [pp = &p] { touched(pp); refocus(); });   // servers: read again
+    else if (files.size() > 1)                       // several: the batch rename with them at once
+        open_batch_rename();
     else
-        fileops::show_message(p.window(), "Rename", "Select exactly one entry to rename.");
+        fileops::show_message(p.window(), "Rename", "Select an entry to rename.");
     for (GFile *f : files) g_object_unref(f);
 }
 
@@ -1098,6 +1102,7 @@ GtkWidget *path_pos_row() {
         FilePanel::set_path_bottom(sel != 1);
         std::string err;
         bcfg::save(g_state.buttons, &err);
+        apply_ui_css();                                  // the gap of the path line goes to the frame's side
     }), nullptr);
     gtk_box_append(GTK_BOX(row), lbl);
     gtk_box_append(GTK_BOX(row), dd);
@@ -1130,7 +1135,7 @@ GtkWidget *nav_pos_row(int side) {
 }
 
 // Settings → Fonts: the colours of code (editor, viewer, preview): the schemes of GtkSourceView, One Dark of OpusFM,
-// and "terminal colours" made from a palette file (Import …). A change shows in the next opened editor / preview.
+// and "terminal colors" made from a palette file (Import …). A change shows in the next opened editor / preview.
 void fill_syntax_dropdown(GtkWidget *dd) {
     auto *ids = new std::vector<std::string>{"auto"};
     GtkStringList *names = gtk_string_list_new(nullptr);
@@ -1151,7 +1156,7 @@ void fill_syntax_dropdown(GtkWidget *dd) {
 
 GtkWidget *syntax_row() {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_append(GTK_BOX(row), gtk_label_new("Syntax colours"));
+    gtk_box_append(GTK_BOX(row), gtk_label_new("Syntax colors"));
     GtkWidget *dd = gtk_drop_down_new(nullptr, nullptr);
     fill_syntax_dropdown(dd);
     g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
@@ -1165,12 +1170,12 @@ GtkWidget *syntax_row() {
         bcfg::save(g_state.buttons, &err);
     }), nullptr);
     gtk_box_append(GTK_BOX(row), dd);
-    GtkWidget *imp = gtk_button_new_with_label("Import terminal colours…");
-    gtk_widget_set_tooltip_text(imp, "A file with lines like  export color1=\"#f38ba8\"  (zsh / bash), or kitty / Xresources colours:\n"
-                                     "foreground, background, cursor, color0 … color15 become the scheme \"OpusFM: terminal colours\"");
+    GtkWidget *imp = gtk_button_new_with_label("Import terminal colors…");
+    gtk_widget_set_tooltip_text(imp, "A file with lines like  export color1=\"#f38ba8\"  (zsh / bash), or kitty / Xresources colors:\n"
+                                     "foreground, background, cursor, color0 … color15 become the scheme \"OpusFM: terminal colors\"");
     g_signal_connect(imp, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer ddp) {
         GtkFileDialog *fd = gtk_file_dialog_new();
-        gtk_file_dialog_set_title(fd, "Terminal colours");
+        gtk_file_dialog_set_title(fd, "Terminal colors");
         GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(b));
         gtk_file_dialog_open(fd, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr, nullptr,
             +[](GObject *src, GAsyncResult *res, gpointer p) {
@@ -1187,10 +1192,10 @@ GtkWidget *syntax_row() {
                         std::string e2;
                         bcfg::save(g_state.buttons, &e2);
                         fill_syntax_dropdown(dd);
-                        fileops::show_message(w, "Syntax colours", "The terminal colours are the scheme \"OpusFM: terminal colours\" now.\n"
+                        fileops::show_message(w, "Syntax colors", "The terminal colors are the scheme \"OpusFM: terminal colors\" now.\n"
                                               "The next opened editor or preview shows them.");
                     } else {
-                        fileops::show_message(w, "Syntax colours", "Not imported: " + err);
+                        fileops::show_message(w, "Syntax colors", "Not imported: " + err);
                     }
                     g_free(path);
                     g_object_unref(f);
@@ -1270,21 +1275,22 @@ GtkWidget *status_pos_row() {
 }
 
 // Settings → General → Lists: how close together the rows of the listers are
-const char *const kRowSpacingIds[] = {"", "compact", "tight", "roomy"};   // buttons.conf [ui] row_spacing
+// buttons.conf [ui] row_spacing ("roomy" was dropped: too far apart to be of use; an old one reads as normal)
+const char *const kRowSpacingIds[] = {"", "compact", "tight"};
 
 GtkWidget *row_spacing_row() {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *lbl = gtk_label_new("Row spacing");
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_widget_set_size_request(lbl, 190, -1);
-    const char *items[] = {"Normal", "Compact", "Very compact", "Roomy", nullptr};
+    const char *items[] = {"Normal", "Compact", "Very compact", nullptr};
     GtkWidget *dd = gtk_drop_down_new_from_strings(items);
     const std::string &rs = g_state.buttons.row_spacing;
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), rs == "compact" ? 1 : rs == "tight" ? 2 : rs == "roomy" ? 3 : 0);
-    gtk_widget_set_tooltip_text(dd, "Closer rows show more files at once; roomier rows are easier to click");
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), rs == "compact" ? 1 : rs == "tight" ? 2 : 0);
+    gtk_widget_set_tooltip_text(dd, "Closer rows show more files at once");
     g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
         guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
-        g_state.buttons.row_spacing = sel < 4 ? kRowSpacingIds[sel] : "";
+        g_state.buttons.row_spacing = sel < 3 ? kRowSpacingIds[sel] : "";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_ui_css();                              // at once, in every lister
@@ -2189,7 +2195,7 @@ GtkWidget *build_services_page() {
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_ui_css();
-    }), "Also pages without a dark mode: colours inverted, pictures kept"));
+    }), "Also pages without a dark mode: colors inverted, pictures kept"));
     GtkWidget *flist = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(flist), "empty = EasyList; more addresses separated by spaces");
     {
@@ -2454,7 +2460,7 @@ GtkWidget *build_services_page() {
         gtk_editable_set_text(GTK_EDITABLE(g_clui.voice), g_state.buttons.claude_voice_model.c_str());
         g_signal_connect(g_clui.voice, "activate", G_CALLBACK(+[](GtkEntry *, gpointer) { claude_save_fields(); }), nullptr);
         gen_add(cl, entry_row("Dictation model", g_clui.voice));
-        static const char *const langs[] = {"The language of the system", "Czech", "English", "Recognise it", nullptr};
+        static const char *const langs[] = {"The language of the system", "Czech", "English", "Recognize it", nullptr};
         static const char *const lang_ids[] = {"", "cs", "en", "auto"};
         GtkWidget *ld = gtk_drop_down_new_from_strings(langs);
         sel = 0;
@@ -2570,7 +2576,7 @@ GtkWidget *card_page(int n, GtkWidget **cols) {
 //
 // Applying a palette writes the mapped colours into the setup (buttons.conf, filetypes.conf), so each can still be
 // changed by hand. The user's own colours are kept aside first (palette-original.conf); another palette is always
-// mapped from them (not from the palette before), and "My colours" puts them back.
+// mapped from them (not from the palette before), and "My colors" puts them back.
 
 std::string palette_snapshot_path() {
     gchar *p = g_build_filename(g_get_user_config_dir(), "opusfm", "palette-original.conf", nullptr);
@@ -2762,7 +2768,7 @@ GtkWidget *palette_row(GtkWidget **swatches_out) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(row), gtk_label_new("Palette"));
     static std::vector<std::string> names;
-    names = {"My colours (no palette)"};
+    names = {"My colors (no palette)"};
     for (const auto &p : palette::all()) names.push_back(p.name);
     std::vector<const char *> items;
     for (const auto &n : names) items.push_back(n.c_str());
@@ -2857,7 +2863,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     gen_add(lists, tooltip_only(tip(nav_pos_row(0), "Back / forward through the folders of the tab (Alt+Left / Alt+Right work also when hidden)")));
     gen_add(lists, tip(nav_pos_row(1), "Back / forward through the folders of the tab (Alt+Left / Alt+Right work also when hidden)"));
     gen_add(lists, tip(status_pos_row(), "The line with the counts and sizes of the files: below or above the list"));
-    gen_add(lists, tip(row_spacing_row(), "Closer rows show more files at once; roomier rows are easier to click"));
+    gen_add(lists, tip(row_spacing_row(), "Closer rows show more files at once"));
     gen_add(lists, general_checks({
         check("Icons of folders", g_state.buttons.icons_dirs != "0", [](bool on) {
             g_state.buttons.icons_dirs = on ? "1" : "0";
@@ -2936,13 +2942,13 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         GenCard pal = card(row_looks, "Palette");
         GtkWidget *swatches = nullptr;
         GtkWidget *prow = palette_row(&swatches);
-        gen_add(pal, tip(prow, "The whole look in the five colours of a palette: the buttons, the path column, the file "
-                               "colours, the selection, the frame, the bottom bar and GTK's accent. Each colour can still "
-                               "be changed by hand afterwards; My colours brings back yours (another palette is always "
+        gen_add(pal, tip(prow, "The whole look in the five colors of a palette: the buttons, the path column, the file "
+                               "colors, the selection, the frame, the bottom bar and GTK's accent. Each color can still "
+                               "be changed by hand afterwards; My colors brings back yours (another palette is always "
                                "made from them, changes by hand meanwhile are not kept)"));
         gen_add_field(pal, swatches);
     }
-    GenCard fonts = card(row_looks, "Fonts and code colours");
+    GenCard fonts = card(row_looks, "Fonts and code colors");
     gen_add(fonts, tip(ui_font_row("File lists and paths", &g_state.buttons.font_list),
                        "The lists of files and the tabs Torrents, GitHub, Tox and Claude; best seen after a restart"));
     gen_add(fonts, ui_font_row("Buttons", &g_state.buttons.font_buttons));
@@ -2973,7 +2979,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     }
 
     // ---- General ----
-    GenCard window = card(G[0], "Behaviour");
+    GenCard window = card(G[0], "Behavior");
     GtkWidget *tray_cover_row = nullptr;
     gen_add(window, tip(check("Always dark", g_state.buttons.force_dark != "0", [](bool on) {
         g_state.buttons.force_dark = on ? "" : "0";
@@ -3213,7 +3219,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
                                 "In text fields (the path, search) the keys stay the text's.";
         for (int i = 0; i < 6; ++i) gen_add(kc, tip(player_key_row(i), keys_help));
     }
-    pc = card(K[1], "Colours");
+    pc = card(K[1], "Colors");
     gen_add(pc, ui_colour_row("Selected files", &g_state.buttons.ui_selected, "rgba(53,132,228,0.35)"));
     gen_add(pc, ui_colour_row("Selected text", &g_state.buttons.ui_selected_text, "#f6d32d"));
     gen_add(pc, ui_colour_row("Active panel frame", &g_state.buttons.ui_active, "#3584e4"));
@@ -3227,7 +3233,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     {
         // "Vlastní" (custom) colours of the GTK colour picker: GTK keeps them in its own GSettings; this empties the list.
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_box_append(GTK_BOX(row), gtk_label_new("Custom colours in the picker"));
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Custom colors in the picker"));
         GtkWidget *hold = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         GtkWidget *clr = gtk_button_new_with_label("Clear");
         gtk_widget_set_halign(clr, GTK_ALIGN_START);
@@ -3354,7 +3360,7 @@ void disk_act(GtkButton *, gpointer p) {
         disk_set_colour(g_disks->cb_bg, g_disks->bt_bg, e.bg);
         g_disks->sel = a->slot;
         gtk_label_set_text(GTK_LABEL(g_disks->editing), ("Editing the button in row " + std::to_string(a->slot + 1) +
-                           (path.empty() ? " (its function is not a directory: only label and colours are changed)" : "")).c_str());
+                           (path.empty() ? " (its function is not a directory: only label and colors are changed)" : "")).c_str());
         return;
     }
     if (a->kind == 6) {                                  // save the form into the selected button
@@ -3661,7 +3667,7 @@ GtkWidget *build_disks_page() {
     gtk_box_append(GTK_BOX(right), own);
 
     GtkWidget *cl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    g_disks->cb_fg = gtk_check_button_new_with_label("Text colour");
+    g_disks->cb_fg = gtk_check_button_new_with_label("Text color");
     g_disks->bt_fg = gtk_color_dialog_button_new(gtk_color_dialog_new());
     g_disks->cb_bg = gtk_check_button_new_with_label("Background");
     g_disks->bt_bg = gtk_color_dialog_button_new(gtk_color_dialog_new());
@@ -3792,9 +3798,9 @@ GtkWidget *build_about_page() {
         put(g, r++, "libmpv", "not built in", "built-in player (the external mpv is used)");
 #endif
 #ifdef OPUSFM_SOURCEVIEW_VERSION
-        put(g, r++, "GtkSourceView", OPUSFM_SOURCEVIEW_VERSION, "syntax colours in the editor");
+        put(g, r++, "GtkSourceView", OPUSFM_SOURCEVIEW_VERSION, "syntax colors in the editor");
 #else
-        put(g, r++, "GtkSourceView", "not built in", "syntax colours in the editor");
+        put(g, r++, "GtkSourceView", "not built in", "syntax colors in the editor");
 #endif
 #ifdef OPUSFM_LIBSECRET_VERSION
         put(g, r++, "libsecret", OPUSFM_LIBSECRET_VERSION, "passwords in the keyring");
@@ -3937,7 +3943,7 @@ GtkWidget *build_settings_stack(bool tab) {
     gtk_stack_add_titled(GTK_STACK(stack), player_page, "player", "Player & YouTube");
     if (tab) {
         gtk_stack_add_titled(GTK_STACK(stack), settings_launcher("Buttons", "The buttons of the bar, their functions, "
-            "colours and keys. The editor needs the width of the button bar: it opens in a window of its own.", "buttons"),
+            "colors and keys. The editor needs the width of the button bar: it opens in a window of its own.", "buttons"),
             "buttons", "Buttons");
         gtk_stack_add_titled(GTK_STACK(stack), build_filetypes_page(), "types", "File types");   // fits a lister
     } else {
@@ -4249,11 +4255,20 @@ void apply_ui_css() {
                ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
     // the spacing of the rows in the listers (Settings → General → Lists); "" = the theme's (normal)
     {
-        int pad = c.row_spacing == "compact" ? 3 : c.row_spacing == "tight" ? 1 : c.row_spacing == "roomy" ? 12 : -1;
-        FilePanel::row_px_ = c.row_spacing == "compact" ? 23 : c.row_spacing == "tight" ? 19 : c.row_spacing == "roomy" ? 41 : 33;
+        int pad = c.row_spacing == "compact" ? 3 : c.row_spacing == "tight" ? 1 : -1;   // "roomy" (dropped): normal
+        FilePanel::row_px_ = c.row_spacing == "compact" ? 23 : c.row_spacing == "tight" ? 19 : 33;
         if (pad >= 0)
             css += ".pane columnview > listview > row > cell { padding-top: " + std::to_string(pad) +
                    "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
+        // the ".." segments fill the whole height of their row at every spacing (the spacing above would shrink them
+        // to a smaller box): no padding of their cell, the segment stretches
+        css += ".pane columnview > listview > row > cell.up-cellbox { padding-top: 0; padding-bottom: 0; }\n";
+        // the path line: its gap only towards the frame of the lister (above it at the top, below it at the bottom);
+        // towards the list the column titles follow, no gap needed there
+        // (the heads of the modules stand there in their place: the same gap, so they stay as high as the path line)
+        css += std::string(".pane .path-row, .pane .torrent-head, .pane .gh-head, .pane .tox-head, .pane .apps-head, "
+                           ".pane .claude-head, .pane .settings-head { margin: ") +
+               (c.path_pos == "top" ? "4px 4px 0 4px" : "0 4px 4px 4px") + "; }\n";
         // the one-line list of the Torrents tab: the same spacing as the cells (8 px = the theme's cells at Normal)
         int tpad = pad >= 0 ? pad : 8;
         css += "list > row > .torrent-row.compact, list > row > .tox-lrow, list > row > .gh-lrow { padding-top: " + std::to_string(tpad) +
@@ -4400,11 +4415,14 @@ void load_css() {
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_string(css,
         ".pane { border: 2px solid transparent; padding: 2px; }"
+
         "notebook > header > tabs > tab:hover { background: alpha(#3584e4, 0.12); }"
         "notebook > header > tabs > tab label { font-size: 110%; font-weight: 600; }"
         "notebook > header > tabs > tab:checked { background: alpha(#3584e4, 0.28); }"
         "entry.archive { box-shadow: inset 0 0 0 2px #e5a50a; }"
-        ".up-cell { background: alpha(#3584e4, 0.14); padding: 4px 0; min-width: 0; }"
+        // no padding of its own: it stretches over its row; with padding it held every row taller than the row
+        // spacing (Very compact looked like Normal)
+        ".up-cell { background: alpha(#3584e4, 0.14); padding: 0; min-width: 0; min-height: 0; }"
         /* the header of the ".." column: no side padding, so a narrow column does not push into Name */
         ".pane columnview.up-col-on > header > button:first-child { padding-left: 0; padding-right: 0; min-width: 0; }"
         ".up-cell:hover { background: alpha(#3584e4, 0.5); }"
@@ -7331,6 +7349,7 @@ GLogWriterOutput quiet_log_writer(GLogLevelFlags level, const GLogField *fields,
 std::string built_parts() {
     std::string p;
     auto add = [&](const char *s) { p += (p.empty() ? "" : " ") + std::string(s); };
+    (void)add;                                       // built without any optional part: not used
 #ifdef HAVE_CLAUDE
     add("claude");
 #endif

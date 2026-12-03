@@ -1,4 +1,4 @@
-// toxpane – Tox chat inside OpusFM (built with -Dtox; the Tox layer in src/tox/ comes from toxchat-gtk).
+// toxpane – Tox chat inside OpusFM (built with -Dtox; the Tox layer in lib/ comes from toxchat-gtk).
 //
 // A lister tab shows the contacts or a conversation in place of its file list (FilePanel::open_chat).
 // Copy (F5) into a chat tab sends the selected files to that contact. Calls (audio, 1:1) show a strip at the

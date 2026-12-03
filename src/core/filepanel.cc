@@ -598,6 +598,7 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     }), this);
     // ◀ ▶ in front of the path: back and forward through the folders of this tab (a wrong click undone)
     path_row_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_widget_add_css_class(path_row_, "path-row");            // its gap from the frame of the lister (main.cc)
     nav_back_ = gtk_button_new_from_icon_name("go-previous-symbolic");
     nav_fwd_ = gtk_button_new_from_icon_name("go-next-symbolic");
     nav_hist_ = gtk_button_new_from_icon_name("pan-down-symbolic");
@@ -2327,7 +2328,8 @@ int FilePanel::path_row_height() {
     int min = 0, nat = 0;
     gtk_widget_measure(path_row_, GTK_ORIENTATION_VERTICAL, -1, &min, &nat, nullptr, nullptr);
     if (!vis) gtk_widget_set_visible(path_row_, FALSE);
-    return nat;
+    // without its gap from the frame (kPathGap, on the frame's side only): a module head gets a gap of its own
+    return std::max(0, nat - kPathGap);
 }
 
 void FilePanel::set_chat_title(const std::string &t) {

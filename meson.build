@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.224',
+  version : '0.8.225',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 
@@ -16,6 +16,7 @@ endif
 add_project_arguments('-DOPUSFM_DOCDIR="' + (get_option('prefix') / get_option('datadir') / 'opusfm') + '"', language : 'cpp')
 
 gtk4 = dependency('gtk4', version : '>=4.12')
+giounix = dependency('gio-unix-2.0')   # the desktop files of the applications (Apps tab, "Open with")
 threads = dependency('threads')
 # Embedded mpv player (optional): libmpv render API in a GtkGLArea.
 libmpv = dependency('mpv', required : get_option('mpv'))
@@ -38,7 +39,7 @@ if sourceview.found()
   add_project_arguments('-DOPUSFM_SOURCEVIEW_VERSION="' + sourceview.version() + '"', language : 'cpp')
 endif
 
-# Tox chat in lister tabs (optional): the Tox layer of toxchat-gtk (src/tox/) + toxcore, calls through PipeWire.
+# Tox chat in lister tabs (optional): the Tox layer of toxchat-gtk (src/modules/tox/lib/) + toxcore, calls through PipeWire.
 toxcore = dependency('toxcore', required : get_option('tox'))
 pipewire = dependency('libpipewire-0.3', version : '>=0.3.50', required : get_option('tox'))
 soup = dependency('libsoup-3.0', required : get_option('tox'))     # previews of links in the chat
@@ -49,7 +50,7 @@ if toxcore.found() and pipewire.found() and soup.found() and qrencode.found()
   add_project_arguments('-DOPUSFM_TOXCORE_VERSION="' + toxcore.version() + '"', language : 'cpp')
   add_project_arguments('-DOPUSFM_PIPEWIRE_VERSION="' + pipewire.version() + '"', language : 'cpp')
   add_project_arguments('-DOPUSFM_QRENCODE_VERSION="' + qrencode.version() + '"', language : 'cpp')
-  tox_src = ['src/tox/core.cpp', 'src/tox/audio.cpp', 'src/tox/linkparse.cpp', 'src/tox/linkfetch.cpp']
+  tox_src = ['src/modules/tox/lib/core.cpp', 'src/modules/tox/lib/audio.cpp', 'src/modules/tox/lib/linkparse.cpp', 'src/modules/tox/lib/linkfetch.cpp']
 endif
 
 # Torrents of a Transmission daemon in a lister tab (optional): its RPC over HTTP (libsoup) with JSON (json-glib).
@@ -82,8 +83,31 @@ if webkit.found() and soup_w.found()
 endif
 
 executable('opusfm',
-  ['src/main.cc', 'src/filepanel.cc', 'src/buttonbar.cc', 'src/fileops.cc', 'src/avfs.cc', 'src/lister.cc', 'src/shellcmd.cc', 'src/state.cc', 'src/buttoncfg.cc', 'src/buttoned.cc', 'src/filetypes.cc', 'src/ftedit.cc', 'src/textedit.cc', 'src/imageview.cc', 'src/mpvview.cc', 'src/termwin.cc', 'src/preview.cc', 'src/batchrename.cc','src/perms.cc','src/ytview.cc','src/dirsize.cc','src/findfiles.cc','src/connections.cc','src/mdview.cc','src/tray.cc','src/version.cc','src/mpris.cc','src/checksum.cc','src/toxpane.cc','src/dircompare.cc','src/diffview.cc','src/thumbs.cc','src/appspane.cc','src/syntaxtheme.cc','src/torrentpane.cc','src/githubpane.cc','src/gitops.cc','src/webview.cc','src/undo.cc','src/claudepane.cc','src/debuglog.cc','src/report.cc','src/voice.cc','src/calc.cc','src/taskbar.cc','src/notes.cc','src/palette.cc'] + tox_src,
-  dependencies : [gtk4, threads, sourceview, libmpv, libsecret, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w],
+  ['src/main.cc',
+   # src/core/: the file manager itself
+   'src/core/avfs.cc', 'src/core/buttoncfg.cc', 'src/core/connections.cc', 'src/core/debuglog.cc',
+   'src/core/fileops.cc', 'src/core/filepanel.cc', 'src/core/filetypes.cc', 'src/core/gitops.cc',
+   'src/core/lister.cc', 'src/core/mpris.cc', 'src/core/palette.cc', 'src/core/report.cc', 'src/core/shellcmd.cc',
+   'src/core/state.cc', 'src/core/taskbar.cc', 'src/core/thumbs.cc', 'src/core/tray.cc', 'src/core/undo.cc',
+   'src/core/version.cc',
+   # src/ui/: shared parts of the look
+   'src/ui/buttonbar.cc', 'src/ui/buttoned.cc', 'src/ui/ftedit.cc',
+   # src/tools/: built-in tools
+   'src/tools/batchrename.cc', 'src/tools/calc.cc', 'src/tools/checksum.cc', 'src/tools/diffview.cc',
+   'src/tools/dircompare.cc', 'src/tools/dirsize.cc', 'src/tools/findfiles.cc', 'src/tools/imageview.cc',
+   'src/tools/mdview.cc', 'src/tools/mpvview.cc', 'src/tools/notes.cc', 'src/tools/perms.cc', 'src/tools/preview.cc',
+   'src/tools/syntaxtheme.cc', 'src/tools/termwin.cc', 'src/tools/textedit.cc', 'src/tools/voice.cc',
+   'src/tools/ytview.cc',
+   # src/modules/: the optional tabs (each switched by its USE flag)
+   'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',
+   'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
+  ] + tox_src,
+  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w],
+  # the sources: src/core (the file manager itself), src/ui (shared parts of the look), src/tools (built-in tools),
+  # src/modules/* (the optional tabs: apps, claude, github, torrent, web, tox); headers are included by their name
+  include_directories : include_directories('src', 'src/core', 'src/ui', 'src/tools', 'src/modules/apps',
+                                            'src/modules/claude', 'src/modules/github', 'src/modules/torrent',
+                                            'src/modules/web', 'src/modules/tox'),
   link_args : ['-rdynamic'],          # the names of the functions in the backtrace of a crash (debug.log)
   install : true)
 

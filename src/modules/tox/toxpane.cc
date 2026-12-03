@@ -27,11 +27,11 @@ void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 #include "emojibtn.hh"
 #include "debuglog.hh"
 #include "filepanel.hh"
-#include "tox/audio.hpp"
-#include "tox/core.hpp"
-#include "tox/history.hpp"
-#include "tox/linkfetch.hpp"
-#include "tox/store.hpp"
+#include "lib/audio.hpp"
+#include "lib/core.hpp"
+#include "lib/history.hpp"
+#include "lib/linkfetch.hpp"
+#include "lib/store.hpp"
 #include "imageview.hh"
 
 #include <algorithm>

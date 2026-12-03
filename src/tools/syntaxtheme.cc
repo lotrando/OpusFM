@@ -89,7 +89,7 @@ bool import_palette(const std::string &path, std::string &err) {
     g_strfreev(lines);
     auto get = [&](const char *n, const char *fb) { auto it = c.find(n); return it != c.end() ? it->second : std::string(fb); };
     if (!c.count("color1") && !c.count("foreground")) {
-        err = "No colours found (expected lines like  color1=\"#f38ba8\"  or  foreground=#abb2bf).";
+        err = "No colors found (expected lines like  color1=\"#f38ba8\"  or  foreground=#abb2bf).";
         return false;
     }
     std::string bg = get("background", get("color0", "#1e1e1e").c_str());
@@ -97,9 +97,9 @@ bool import_palette(const std::string &path, std::string &err) {
     std::string xml =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<!-- Made by OpusFM from a terminal palette -->\n"
-        "<style-scheme id=\"" + std::string(kTerminalId) + "\" name=\"OpusFM: terminal colours\" version=\"1.0\">\n"
+        "<style-scheme id=\"" + std::string(kTerminalId) + "\" name=\"OpusFM: terminal colors\" version=\"1.0\">\n"
         "  <author>OpusFM</author>\n"
-        "  <description>The colours of the terminal palette</description>\n"
+        "  <description>The colors of the terminal palette</description>\n"
         "  <color name=\"bg\" value=\"" + bg + "\"/>\n"
         "  <color name=\"fg\" value=\"" + fg + "\"/>\n"
         "  <color name=\"cursor\" value=\"" + get("cursor", fg.c_str()) + "\"/>\n";

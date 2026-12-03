@@ -101,14 +101,14 @@ Potřebuje GTK >= 4.12. Volitelné části (`sourceview`, `mpv`) se zapínají p
 Zadaný adresář přebije uložené záložky příslušného listeru.
 
 OpusFM je **tmavý** i na světlém desktopu (XFCE, KDE…): téma GTK Adwaita v tmavé variantě. Vypnutím
-Settings → General → Behaviour → *Always dark* se použije téma desktopu.
+Settings → General → Behavior → *Always dark* se použije téma desktopu.
 
 ## Panely a ovládání
 
 **Ctrl+?** (nebo Ctrl+F1, funkce `shortcuts`) otevře okno se všemi klávesami OpusFM: listery, okno a záložky,
 hudební přehrávač (jeho klávesy, jak je máš nastavené), záložky, ostatní okna a zkratky tvých vlastních
 tlačítek. Bubliny tlačítek klávesy ukazují taky. F1 otevře tuhle dokumentaci. Na učení kláves:
-Settings → General → Behaviour → *Show the keys pressed*: malé okénko dole v okně na chvilku ukáže každou použitou
+Settings → General → Behavior → *Show the keys pressed*: malé okénko dole v okně na chvilku ukáže každou použitou
 zkratku („Ctrl+T  New tab“), jako ve videonávodech.
 
 **Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude): každý je jen v jedné záložce; když ho otevřeš
@@ -153,7 +153,7 @@ položek s velikostí, volné místo na disku a počet skrytých položek (když
 
 **Spodní lišta:** datum a čas, volné místo na disku, RAM, zatížení CPU a verze jádra. Ukazuje také **běžící příkazy**
 spuštěné tlačítky (např. `Running: zip`); po jejich skončení se oba panely samy obnoví. Klik přepíná banky lišty.
-Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colours → Bottom bar).
+Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colors → Bottom bar).
 
 ## Operace se soubory
 
@@ -161,13 +161,13 @@ Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colours → B
 |---|---|
 | F5 | kopírovat výběr do druhého panelu |
 | F6 | přesunout výběr do druhého panelu |
-| F2 | přejmenovat jeden soubor |
+| F2 | přejmenovat jeden soubor (víc označených: hromadné přejmenování): označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); u `archiv.tar.gz` se za příponu bere `tar.gz` |
 | Shift+F6 | [hromadné přejmenování](#hromadné-přejmenování) |
 | F7 | nová složka |
 | F8, Shift+Delete | smazat natrvalo (vždy se ptá) |
 | Delete | do koše (ptá se) |
 
-Operace běží na pozadí, s oknem průběhu a tlačítkem Cancel. Tlačítko **Minimise** okno schová do lišty v hlavním
+Operace běží na pozadí, s oknem průběhu a tlačítkem Cancel. Tlačítko **Minimize** okno schová do lišty v hlavním
 okně (tam, kde je zadokovaný přehrávač): malý čip s názvem, proužkem a procenty; víc čipů stojí vedle sebe jako
 záložky, klik na čip okno vrátí. Když se kopírování na něco ptá (přepsat?), okno se vrátí samo; po skončení čip zmizí. Při konfliktu se program zeptá
 (Overwrite / Skip / Overwrite all / Skip all / Cancel). Složky se kopírují rekurzivně, symlinky zůstávají
@@ -260,7 +260,7 @@ editoru, každý soubor v jedné záložce (už otevřený soubor jen přepne na
 Ctrl+Tab / Ctrl+Shift+Tab (nebo Ctrl+PgUp / PgDn) přepínají, Esc / Ctrl+W / Close zavřou záložku (poslední zavře
 okno). Zavření okna s neuloženými soubory se zeptá jednou za všechny. S GtkSourceView 5 se zvýrazňuje syntaxe;
 jazyk se pozná podle přípony, typu obsahu a řádku `#!`. **Hledání** (Ctrl+F, F3 / Shift+F3) podbarví všechny
-nalezené výskyty jemně žlutě a ten aktuální oranžově. Barva textového kurzoru: Settings → Colours → Text cursor. Ve file types je lze nastavit jako `@view` a `@edit`.
+nalezené výskyty jemně žlutě a ten aktuální oranžově. Barva textového kurzoru: Settings → Colors → Text cursor. Ve file types je lze nastavit jako `@view` a `@edit`.
 
 ### Prohlížeč obrázků
 
@@ -561,16 +561,28 @@ Tox běží, dokud běží OpusFM (i schovaný v tray), takže zprávy a hovory 
 
 ## Hromadné přejmenování
 
-Označ soubory a stiskni **Shift+F6** (funkce *Batch rename*). Okno obsahuje:
+Označ soubory a stiskni **Shift+F6** (nebo **F2**, když je označený víc než jeden soubor). Funguje jako
+Multi-Rename Tool z Total Commanderu: **maska jména** a **maska přípony** se značkami v hranatých závorkách, pak
+**hledat / nahradit**, nakonec velikost písmen. Tlačítko **?** ukáže všechny značky, klik značku vloží do masky.
 
-- **Search / Replace** (volitelně regulární výraz),
-- **Name template** s `{name}` (původní jméno bez přípony) a `{n}` (počítadlo),
-- počítadlo: začátek, krok a počet číslic,
-- velikost písmen: beze změny, malá, VELKÁ, Každé Slovo Velkým.
+| Značka | Dá | pro `IMG_20250714_holiday.jpg` |
+|---|---|---|
+| `[N]` | jméno bez přípony | `IMG_20250714_holiday` |
+| `[N5-]` | od 5. znaku (4 zleva pryč) | `20250714_holiday` |
+| `[N1--4]` | po 4. znak od konce (3 zprava pryč) | `IMG_20250714_holi` |
+| `[N5,8]` | 8 znaků od 5. znaku | `20250714` |
+| `[N2-5]`, `[N-7-]`, `[N1]` | 2. až 5., posledních 7, 1. znak | |
+| `[E]` | přípona (u `archiv.tar.gz` celé `tar.gz`) | `jpg` |
+| `[C]` | počítadlo (začátek, krok a číslice dole) | `1` |
+| `[C1+1:2]` | vlastní počítadlo: od 1, krok 1, 2 číslice | `01`, `02` … |
+| `[P]`, `[G]` | složka souboru, složka nad ní | `Dovolena` |
+| `[Y]` `[M]` `[D]` `[h]` `[m]` `[s]` | datum a čas poslední změny | `2025` `07` `14` |
 
-Přípona se zachovává. Dole je **živý náhled** „starý → nový", který hlásí `[invalid name]`, `[duplicate]`
-a `[already exists]`. Přejmenování se provádí ve dvou krocích přes dočasná jména, takže funguje i
-na prohazování jmen.
+Příklad: `[P] [C1+1:2] - [N5-]` udělá `Dovolena 01 - 20250714_holiday.jpg`. Staré `{name}` a `{n}` fungují dál.
+**Search for** bere obyčejný text, `*` (libovolné znaky) a `?` (jeden znak), třeba `IMG_*_`, nebo regulární výraz.
+**Náhled** ukazuje jména **před a po vedle sebe ve dvou sloupcích**: nová zeleně, beze změny šedě, problémy červeně
+(`invalid name`, `duplicate`, `already exists`). Přejmenování jde ve dvou krocích přes dočasná jména, takže
+funguje i na prohazování jmen.
 
 ## Tlačítková lišta
 
@@ -756,8 +768,8 @@ nebo v `[ui]` jako `col_owner` a `col_group` (`1` = zobrazit). Dají se podle ni
 **Settings** má stránky General (chování, moduly, spodní lišta), Listers (seznamy, startovní složky, sloupce,
 náhledy), Look (písma, barvy), Tabs & Window (záložky, *3D buttons* = vystouplá tlačítka na záložkách a u cesty místo plochých, lišta tlačítek, sloupec cest, velikosti oken), Player & YouTube,
 Buttons, File types, Disks and media, Services a About. Každá volba má krátký název a pod ním malým šedým písmem, co
-dělá; stejná nápověda se ukáže i po najetí myší. Obojí se dá vypnout v General → Behaviour (*Descriptions under
-options*, *Help on hover*). Volba **Settings in a tab** (General → Behaviour) otevře Settings místo okna v záložce
+dělá; stejná nápověda se ukáže i po najetí myší. Obojí se dá vypnout v General → Behavior (*Descriptions under
+options*, *Help on hover*). Volba **Settings in a tab** (General → Behavior) otevře Settings místo okna v záložce
 listeru: stránky jsou vlevo v seznamu, karty pod sebou a změnu hned vidíš ve druhém listeru. File types jsou
 přímo v záložce; Buttons potřebují šířku lišty tlačítek, takže jsou tam jen tlačítkem, které je otevře ve vlastním okně. Záložka Settings je
 jen jedna a po restartu se neobnoví.
@@ -769,7 +781,7 @@ bank, sloupec cest, disky a systémové složky, barvy typů souborů, výběr, 
 lištu i zvýrazňovací barvu GTK (zaškrtávátka, přepínače, záložky, modrá tlačítka; jen jejich barvy, velikosti a ploché
 tlačítka zůstanou, jak jsou). Text na barevném tlačítku je černý
 nebo bílý podle toho, co je lépe čitelné. Barvy se zapíšou do nastavení, takže každou jde potom ručně doladit; tvoje
-vlastní barvy se uloží stranou (`palette-original.conf`), jiná paleta se počítá vždy z nich a **My colours** je vrátí
+vlastní barvy se uloží stranou (`palette-original.conf`), jiná paleta se počítá vždy z nich a **My colors** je vrátí
 přesně tak, jak byly.
 
 **Písma** (Settings → Look → Fonts): zvlášť pro seznamy souborů a pole cest, tlačítka, záložky a spodní lištu.
@@ -790,7 +802,8 @@ aby byl vidět průběh: `left = shell terminalwait: yt-dlp -x '{Rs{URL}{}}'`.
 či kanálu), seznamem výsledků (název, kanál, délka) a tlačítky **Play** (vestavěný přehrávač nad seznamem nebo vedle něj, dvojklik; jeho černé místo je vidět hned od otevření
 okna; vedle seznamu je sloupec s hledáním široký jako řada tlačítek a video dostane zbytek; nad seznamem je video
 vysoké přesně podle své šířky (16:9, bez černých pruhů) a zbytek dostane hledání se seznamem; další video ho znovu použije; místo přepíná tlačítko **Player: above / beside**, volba i velikost okna (zvlášť pro obě rozložení) se pamatují v `[ui]` jako `yt_layout = top` nebo `side`, `yt_size_top` a `yt_size_side`, např. `760x800`), **Download audio** (výchozí je **opus**, což je zvuk, který YouTube stejně dává; jiný formát se nastaví v Settings → Player & YouTube → *Audio format*, nebo v `[ui]` souboru
-`buttons.conf` jako `yt_audio = mp3`, `m4a`, `flac` …) a **Download video** (mkv). Stahování jde do složky aktivního listeru a ukazuje okno s průběhem (**Minimise** nebo Esc ho schová do lišty
+`buttons.conf` jako `yt_audio = mp3`, `m4a`, `flac` …) a **Download video** (mkv). Stahování jde do složky aktivního listeru a ukazuje okno s průběhem (tlustý pruh s procenty uvnitř jako u kopírování,
+titulek okna i čip v liště nesou název videa; **Minimize** nebo Esc ho schová do lišty
 v hlavním okně, klik na čip ho vrátí); vybrat jich jde víc najednou
 (Ctrl / Shift klik). Hledání dělá `yt-dlp` bez API klíče a bez účtu; potřebuješ ho nainstalovaný (v Gentoo USE flag `yt-dlp`,
 pro převod zvuku a spojení videa se zvukem i `ffmpeg`).
@@ -825,17 +838,15 @@ je-li nainstalovaný; v Gentoo USE flag `yt-dlp`).
 Model je líný, takže seznam zůstane plynulý i u velkých složek. Binárka má jen kód OpusFM (~10 000 řádků
 C++); GTK4, libmpv, GtkSourceView a GVfs se berou jako dynamické knihovny.
 
-| Soubor | Úloha |
+Zdroje jsou rozdělené podle toho, co jsou (`meson.build` je řadí stejně; každá složka modulu má svůj README):
+
+| Složka | Úloha |
 |---|---|
-| `main.cc` | aplikace, příkazy tlačítek, klávesy, stavový řádek |
-| `filepanel.*` | panel se seznamem souborů, záložky, výběr |
-| `buttonbar.*`, `buttoncfg.*`, `buttoned.*` | lišta tlačítek, její soubor a editor |
-| `filetypes.*`, `ftedit.*` | typy souborů a jejich editor |
-| `fileops.*` | kopírování, přesun, mazání, průběh |
-| `avfs.*` | archivy |
-| `textedit.*`, `imageview.*`, `mpvview.*`, `mdview.*`, `preview.*` | vestavěné nástroje |
-| `termwin.*`, `batchrename.*`, `connections.*` | terminál, hromadné přejmenování, uložené servery |
-| `shellcmd.*` | příkazy tlačítek a typů souborů (placeholdery, průběh, terminál) |
+| `src/main.cc` | aplikace: okno, funkce tlačítek, klávesy, Settings, spodní lišta |
+| `src/core/` | jádro správce souborů: lister (`filepanel`), jeho záložky (`lister`), kopírování / přesun / mazání (`fileops`), undo, soubory nastavení (`buttoncfg`, `filetypes`, `state`), archivy (`avfs`), servery (`connections`), příkazy tlačítek (`shellcmd`), náhledy, Git, palety, lišta minimalizovaných oken (`taskbar`), hlášení chyb, log, tray |
+| `src/ui/` | společné části vzhledu: lišta tlačítek a její editor, editor typů souborů, dialogy, karty Settings |
+| `src/tools/` | vestavěné nástroje: editor / prohlížeč textu, obrázky, Markdown, přehrávač (mpv), náhled, Find files, porovnání, kontrolní součty, hromadné přejmenování, práva, kalkulačka, terminál, YouTube, zápisník, diktování |
+| `src/modules/` | volitelné záložky, každá zapnutá svým USE flagem: `apps`, `claude`, `github`, `torrent`, `web` (WebKit), `tox` (s vrstvou Toxu v `tox/lib`) |
 
 ## Stav a plán
 
@@ -852,7 +863,7 @@ do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce n
 zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
 tlačítky; přepíná se v Settings → Listers (*Address line*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → Listers (*Status line*) nebo `status_pos=top`. **Výška tlačítek** lišty (Settings → Tabs & Window → Button bar: −6 … +10 px, 0 = podle tématu; `button_height=`
 v `[ui]`): nižší tlačítka nechají víc místa listerům. **Rozestup řádků** listeru (Settings → Listers → *Row spacing*: Normal, Compact, Very
-compact, Roomy; `row_spacing=` v `[ui]`): hustší řádky ukážou víc souborů najednou, volnější se snáz klikají. **Šipky ◀ ▶** u adresního řádku (zpět / vpřed po složkách záložky, také Alt+← / Alt+→) můžou stát vlevo od cesty, vpravo od ní, kolem ní (◀ vlevo, ▶ vpravo), nebo být skryté; nastavuje se to **pro každý lister zvlášť** v Settings → General (*History arrows, left / right lister*), případně `nav_left=` / `nav_right=` (`left`, `right`, `around`, `hidden`) v `[ui]`. Změřené velikosti složek
+compact; `row_spacing=` v `[ui]`): hustší řádky ukážou víc souborů najednou; „..“ segmenty vždy vyplní celou výšku řádku. **Šipky ◀ ▶** u adresního řádku (zpět / vpřed po složkách záložky, také Alt+← / Alt+→) můžou stát vlevo od cesty, vpravo od ní, kolem ní (◀ vlevo, ▶ vpravo), nebo být skryté; nastavuje se to **pro každý lister zvlášť** v Settings → General (*History arrows, left / right lister*), případně `nav_left=` / `nav_right=` (`left`, `right`, `around`, `hidden`) v `[ui]`. Změřené velikosti složek
 se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 
 **Nápady, které přijdou na řadu:**

@@ -218,6 +218,15 @@ void hist_save(const std::string &key, const std::string &answer) {
     g_key_file_free(kf);
 }
 
+// Where the extension of a file name starts (in characters, at its dot), or -1: "photo.jpg" → 5; a double one of an
+// archive whole ("backup.tar.gz" → 6, not 10); none for ".bashrc" (a hidden name, not an extension) or "README".
+int ext_start(const std::string &name) {
+    size_t dot = name.rfind('.');
+    if (dot == std::string::npos || dot == 0 || dot + 1 == name.size()) return -1;
+    if (dot >= 5 && name.compare(dot - 4, 4, ".tar") == 0) dot -= 4;   // .tar.gz, .tar.xz, .tar.zst, .tar.bz2 …
+    return static_cast<int>(g_utf8_strlen(name.c_str(), static_cast<gssize>(dot)));
+}
+
 void ask_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
               std::function<void(const std::string &)> cb, bool allow_empty = false, const std::string &history = "") {
     auto *dlg = new TextDialog;
@@ -341,12 +350,42 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
     gtk_window_present(GTK_WINDOW(dlg->win));
     gtk_widget_grab_focus(dlg->entry);
     // Select the base name only (not the extension), like most file managers.
-    std::string init = init_text;
-    size_t dot = init.rfind('.');
-    if (allow_empty || !dlg->hkey.empty())   // not a file name (or an earlier answer): the whole text
+    int ext = ext_start(init_text);
+    if (allow_empty || !dlg->hkey.empty()) {  // not a file name (or an earlier answer): the whole text
         gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, -1);
-    else if (dot != std::string::npos && dot > 0)
-        gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, static_cast<int>(g_utf8_strlen(init.c_str(), dot)));
+    } else {
+        if (ext > 0) gtk_editable_select_region(GTK_EDITABLE(dlg->entry), 0, ext);
+        // Tab: the name → the extension → the whole name → the name … (Shift+Tab the other way); the parts are
+        // found again in the text as it is now, so it works also after typing
+        GtkEventController *tk = gtk_event_controller_key_new();
+        gtk_event_controller_set_propagation_phase(tk, GTK_PHASE_CAPTURE);
+        g_signal_connect(tk, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType st,
+                                                           gpointer p) -> gboolean {
+            if (kv != GDK_KEY_Tab && kv != GDK_KEY_ISO_Left_Tab) return FALSE;
+            if (st & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return FALSE;
+            auto *e = GTK_EDITABLE(p);
+            std::string t = gtk_editable_get_text(e);
+            int len = static_cast<int>(g_utf8_strlen(t.c_str(), -1));
+            int x = ext_start(t);
+            if (x <= 0) {                                   // no extension: the whole name
+                gtk_editable_select_region(e, 0, -1);
+                return TRUE;
+            }
+            int a = 0;
+            int b = 0;
+            gtk_editable_get_selection_bounds(e, &a, &b);
+            // which part is selected now: 0 the name, 1 the extension (without its dot), 2 everything, -1 something else
+            int now = (a == 0 && b == x) ? 0 : (a == x + 1 && b == len) ? 1 : (a == 0 && b == len) ? 2 : -1;
+            bool back = kv == GDK_KEY_ISO_Left_Tab || (st & GDK_SHIFT_MASK);
+            int next = now < 0 ? (back ? 2 : 0) : (now + (back ? 2 : 1)) % 3;
+            if (next == 0) gtk_editable_select_region(e, 0, x);
+            else if (next == 1) gtk_editable_select_region(e, x + 1, len);
+            else gtk_editable_select_region(e, 0, -1);
+            return TRUE;
+        }), dlg->entry);
+        gtk_widget_add_controller(dlg->entry, tk);
+        gtk_widget_set_tooltip_text(dlg->entry, "Tab: the name → the extension → all (Shift+Tab back)");
+    }
 }
 
 // One item: its name; several: how many folders and files (and the size of the files; the folders are not scanned).

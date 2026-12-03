@@ -288,10 +288,17 @@ std::string theme_css(const std::string &accent) {
     // theme's and OpusFM's (a whole rule copied here won over flat buttons and the height of compact tabs).
     std::string out;
     size_t pos = 0;
+    int skip = 0;                                        // inside an @keyframes (… ) block: its braces still open
     while (pos < src.size()) {
         size_t nl = src.find('\n', pos);
         std::string line = src.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
         pos = nl == std::string::npos ? src.size() : nl + 1;
+        // blocks of animations (and other @ blocks) are left out whole: a line of them alone is no valid CSS
+        if (skip > 0 || (line.rfind("@", 0) == 0 && line.rfind("@define-color", 0) != 0)) {
+            for (char ch : line) skip += ch == '{' ? 1 : ch == '}' ? -1 : 0;
+            if (skip < 0) skip = 0;
+            continue;
+        }
         size_t ob = line.find('{'), cb = line.rfind('}');
         if (line.rfind("@define-color", 0) == 0) {
             bool ch = false;

@@ -263,7 +263,7 @@ GtkWidget *build(const Host &host) {
     gtk_entry_set_placeholder_text(GTK_ENTRY(ed->pattern), "jpg png webp   |   *.log   |   video/*");
     captioned(form, 2, "Pattern", ed->pattern);
 
-    captioned(form, 3, "Text colour", colour_box(&ed->fg_check, &ed->fg_btn));
+    captioned(form, 3, "Text color", colour_box(&ed->fg_check, &ed->fg_btn));
     captioned(form, 4, "Background", colour_box(&ed->bg_check, &ed->bg_btn));
 
     const char *opens[] = {"System default program", "Custom command", nullptr};
@@ -275,7 +275,7 @@ GtkWidget *build(const Host &host) {
     captioned(form, 6, "Command", ed->open_cmd);
 
     GtkWidget *help = gtk_label_new(
-        "The colours apply to the whole row. Placeholders in the command: {f} name, {F} full path of the file, "
+        "The colors apply to the whole row. Placeholders in the command: {f} name, {F} full path of the file, "
         "{p} its directory, {op} directory of the other panel.");
     gtk_label_set_wrap(GTK_LABEL(help), TRUE);
     gtk_label_set_xalign(GTK_LABEL(help), 0.0f);

@@ -1275,7 +1275,7 @@ bool save(const Config &in, std::string *error) {
     // the path column goes into paths.conf (pk), the rest stays in buttons.conf
     GKeyFile *pk = g_key_file_new();
     g_key_file_set_comment(pk, nullptr, nullptr,
-                           " OpusFM: the path column (folder buttons, media and system folder colours).\n"
+                           " OpusFM: the path column (folder buttons, media and system folder colors).\n"
                            " Delete this file and it comes back with your own folders (~/.config/user-dirs.dirs).",
                            nullptr);
     if (in.path_rows > 0) g_key_file_set_integer(pk, "layout", "path_rows", in.path_rows);

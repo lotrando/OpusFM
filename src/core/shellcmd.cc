@@ -189,6 +189,7 @@ FlagUse flag_use(const std::string &tpl) {
 struct Job {
     CtxP ctx;
     std::string cmd, name, line;
+    std::string title;                            // what is being downloaded (yt-dlp's file name), shown in the title
     std::deque<std::string> last;                 // the last lines of output (shown if the command fails)
     GPid pid = 0;
     GtkWidget *win = nullptr, *bar = nullptr, *label = nullptr, *pct = nullptr;
@@ -237,6 +238,23 @@ void job_line(const JobP &j, std::string l) {
         gtk_progress_bar_pulse(GTK_PROGRESS_BAR(j->bar));
     }
     if (j->label) gtk_label_set_text(GTK_LABEL(j->label), l.c_str());
+    // yt-dlp names the file it writes: its title (without the [id] and the extension) names the window and its chip
+    for (const char *tag : {"Destination: ", "Merging formats into \""}) {
+        size_t d = l.find(tag);
+        if (d == std::string::npos || !j->win) continue;
+        std::string f = l.substr(d + std::strlen(tag));
+        if (!f.empty() && f.back() == '"') f.pop_back();
+        gchar *base = g_path_get_basename(f.c_str());
+        std::string t = base;
+        g_free(base);
+        if (size_t dot = t.rfind('.'); dot != std::string::npos && dot > 0) t.erase(dot);
+        if (size_t br = t.rfind(" ["); br != std::string::npos && t.back() == ']') t.erase(br);
+        if (t.empty() || t == j->title) break;
+        j->title = t;
+        dlgframe::set_title(GTK_WINDOW(j->win), ("Downloading: " + t).c_str());
+        taskbar::set_title(GTK_WINDOW(j->win), t);
+        break;
+    }
     if (pc == std::string::npos || l.compare(0, 10, "[download]") != 0) {      // progress lines are not worth keeping
         j->last.push_back(l);
         if (j->last.size() > 8) j->last.pop_front();
@@ -274,18 +292,31 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
     gtk_widget_set_margin_bottom(box, 6);
     gtk_widget_set_margin_start(box, 14);
     gtk_widget_set_margin_end(box, 14);
+    // the bar like the one of the copy window: tall, the percentage inside it, light on the bar
+    static bool css_done = false;
+    if (!css_done) {
+        css_done = true;
+        GtkCssProvider *cp = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(cp,
+            ".cmd-bar trough, .cmd-bar progress { min-height: 26px; border-radius: 6px; }"
+            ".cmd-pct { color: white; font-weight: 700;"
+            "  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 1px rgba(0, 0, 0, 0.9); }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(cp);
+    }
     j->bar = gtk_progress_bar_new();
-    gtk_widget_set_valign(j->bar, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(j->bar, "cmd-bar");
     gtk_widget_set_hexpand(j->bar, TRUE);
-    gtk_widget_set_size_request(j->bar, -1, 14);            // the percentage is beside the bar, not on it
     stripes::set(j->bar, true);                              // the window lives only while the command runs
     j->pct = gtk_label_new("");
-    gtk_widget_add_css_class(j->pct, "monospace");
-    gtk_label_set_width_chars(GTK_LABEL(j->pct), 7);
-    gtk_label_set_xalign(GTK_LABEL(j->pct), 1.0f);
-    GtkWidget *bar_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
-    gtk_box_append(GTK_BOX(bar_row), j->bar);
-    gtk_box_append(GTK_BOX(bar_row), j->pct);
+    gtk_widget_add_css_class(j->pct, "cmd-pct");
+    gtk_widget_set_halign(j->pct, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(j->pct, GTK_ALIGN_CENTER);
+    gtk_widget_set_can_target(j->pct, FALSE);
+    GtkWidget *bar_row = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(bar_row), j->bar);
+    gtk_overlay_add_overlay(GTK_OVERLAY(bar_row), j->pct);
     j->label = gtk_label_new("");
     gtk_label_set_ellipsize(GTK_LABEL(j->label), PANGO_ELLIPSIZE_END);
     gtk_label_set_xalign(GTK_LABEL(j->label), 0);

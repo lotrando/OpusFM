@@ -10,16 +10,16 @@ An empty value or a missing key always means **the default**.
 | File | What it holds |
 |---|---|
 | `buttons.conf` | the button bar and almost all options of Settings (`[ui]`, `[torrent]`, `[github]` …) |
-| `paths.conf` | the path column beside the buttons (its folder buttons, colours of media and system folders) |
-| `filetypes.conf` | file type rules: colours in the lists and what opens a file |
+| `paths.conf` | the path column beside the buttons (its folder buttons, colors of media and system folders) |
+| `filetypes.conf` | file type rules: colors in the lists and what opens a file |
 | `state.conf` | the window, the open tabs, column widths, the status bar items |
 | `connections.conf` | only a note: the saved servers are kept encrypted in the system keyring |
 | `debug.log`, `debug.1.log` | the log of this run and of the run before (for error reports) |
-| `palette-original.conf` | your own colours, kept while a palette is used (My colours puts them back) |
+| `palette-original.conf` | your own colors, kept while a palette is used (My colors puts them back) |
 | `notes/` | the notes (Notes, Ctrl+Alt+N): `<id>.note` each (title, dates, pinned, secret, text), its pictures in `<id>/`; the text of a secret note is in the keyring |
 | `running` | a mark while OpusFM runs (found at the start = the last run did not quit normally) |
 
-Colours are written as CSS colours: `#ff8800`, `rgb(255,136,0)`, `rgba(53,132,228,0.35)`.
+Colors are written as CSS colors: `#ff8800`, `rgb(255,136,0)`, `rgba(53,132,228,0.35)`.
 Fonts are Pango descriptions: `Roboto Condensed 12px`, `JetBrains Mono Semi-Bold 14px`, `Noto Sans 11`.
 Window sizes are `WIDTHxHEIGHT` in pixels, e.g. `1000x700`.
 
@@ -49,7 +49,7 @@ made smaller (bank, row, column): making the bar bigger again brings it back.
 | Key | Meaning |
 |---|---|
 | `label` | the text of the button |
-| `fg`, `bg` | text colour, background |
+| `fg`, `bg` | text color, background |
 | `left` | what the left click does: an internal function (`copy`, `view` …), with an argument after a space, or `shell <command>` |
 | `key` | the keyboard shortcut of the left click (GTK names: `F5`, `<Control>t`, `<Shift>F6`) |
 | `right_label`, `right_fg`, `right_bg`, `right`, `right_key` | the same for the right click; the button shows this look while the right button is held |
@@ -58,14 +58,14 @@ The list of internal functions and the placeholders of commands (`{F}`, `{a}`, `
 README.md, chapters "The button bar" and "Placeholders". The button editor (Settings → Buttons, or a middle click on a
 button) writes all of this for you.
 
-### [ui] – look and behaviour
+### [ui] – look and behavior
 
-**Colours** (Settings → Look)
+**Colors** (Settings → Look)
 
 | Key | Default | Meaning |
 |---|---|---|
 | `selected` | blue, see the file | background of selected rows |
-| `selected_text` | yellow | text of selected rows (over the file type colours) |
+| `selected_text` | yellow | text of selected rows (over the file type colors) |
 | `cursor` | blue, see the file | the cursor row |
 | `active` | light blue | the frame of the active lister |
 | `root_selected`, `root_active` | red | the same two while OpusFM runs as root |
@@ -83,7 +83,7 @@ button) writes all of this for you.
 | `font_status` | the status lines and the bottom bar |
 | `font_code` | the text viewer, editor and preview (default monospace) |
 | `calc_font` | the calculator's display: `digital` = DSEG seven-segment digits (USE `dseg`), empty = the system's |
-| `syntax_scheme` | colours of the code in the editor / viewer (a GtkSourceView scheme, e.g. `opusfm-one-dark`) |
+| `syntax_scheme` | colors of the code in the editor / viewer (a GtkSourceView scheme, e.g. `opusfm-one-dark`) |
 
 **Listers** (Settings → Listers)
 
@@ -94,7 +94,7 @@ button) writes all of this for you.
 | `col_owner`, `col_group`, `col_comment` | `1` | older switches of single columns (used when `columns_…` is empty) |
 | `name_noext` | `1` | Name without the extension when the Extension column is shown |
 | `fit_auto` | `1` (default) / `reset` / `0` | a folder that opens: fit the columns to it / back to the saved widths / keep them |
-| `row_spacing` | empty (normal) / `compact` / `tight` / `roomy` | the space between rows |
+| `row_spacing` | empty (normal) / `compact` / `tight` | the space between rows |
 | `icons_dirs`, `icons_files` | `0` = hidden | icons of folders / of files in the lists |
 | `thumbs_rows` | `1` | small thumbnails of pictures in the rows |
 | `grid_left`, `grid_right` | `1` | the lister shows a grid of thumbnails |
@@ -121,7 +121,7 @@ button) writes all of this for you.
 | `show_keys` | `1` | a small sign shows each shortcut you use (to learn them) |
 | `settings_desc` | `0` | Settings without the short descriptions under the options |
 | `settings_tips` | `0` | Settings without the help on hover |
-| `palette` | a palette name | the palette of the whole look (Settings → Look → Palette); empty = your own colours |
+| `palette` | a palette name | the palette of the whole look (Settings → Look → Palette); empty = your own colors |
 | `settings_tab` | `1` | Settings open in a tab of the lister (Buttons then in a window of its own) |
 | `button_height` | −6 … +10 | pixels added to the height of the bar's buttons (0 = the theme's) |
 
@@ -168,7 +168,7 @@ Keys `stop`, `prev`, `next`, `pause`, `dock`, `list` (stop, previous, next, paus
 Values are GTK key names (`<Control>space`, `<Shift>Escape`); empty = the default, `-` = no key.
 Settings → Player & YouTube shows the defaults.
 
-### [media], [sysdirs] – colours of the automatic buttons (kept in paths.conf)
+### [media], [sysdirs] – colors of the automatic buttons (kept in paths.conf)
 
 `fg`, `bg`: the buttons of mounted media (USB, CD, servers) and of the system folders (`/boot`, `/etc` …).
 
@@ -220,14 +220,14 @@ Your name, status and avatar are kept in the Tox profile itself (`~/.local/share
 |---|---|
 | `adblock` | `0` = no blocking of ads (default: on) |
 | `filters` | addresses of content blocker lists, one per line (empty = EasyList) |
-| `force_dark` | `1` = every page dark (colours inverted, pictures kept) |
+| `force_dark` | `1` = every page dark (colors inverted, pictures kept) |
 
 ---
 
 ## paths.conf
 
 The path column: its buttons (`[b1000.N]`, the same keys as a button above), `[layout] path_rows`, and
-`[media]` / `[sysdirs]` colours. Delete the file and the default comes back, with your own folders (Documents,
+`[media]` / `[sysdirs]` colors. Delete the file and the default comes back, with your own folders (Documents,
 Downloads … from `~/.config/user-dirs.dirs`).
 
 ---
@@ -242,7 +242,7 @@ order).
 | `name` | the name of the rule |
 | `match` | `directory`, `file`, `executable`, `symlink`, `hidden`, `extension`, `glob` (name mask), `mime` |
 | `pattern` | for `extension`: `jpg png gif`; for `glob`: `*.tar.*`; for `mime`: `image/*` |
-| `fg`, `bg` | the colours of the name in the lists |
+| `fg`, `bg` | the colors of the name in the lists |
 | `open` | what Enter / double click does: `@view`, `@edit`, `@play` (mpv), `@image`, `@markdown`, `@html`, or a command with placeholders (`gimp {F}`); empty = the system's application |
 
 `$OPUSFM_FILETYPES` points OpusFM to another file.

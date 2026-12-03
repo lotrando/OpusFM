@@ -21,7 +21,11 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar);
 // Shows a minimised window again (e.g. it has a question); nothing when it is not minimised.
 void restore(GtkWindow *win);
 
-// A "Minimise" button for the button row of such a window (nullptr when there is no strip).
+// A "Minimize" button for the button row of such a window (nullptr when there is no strip).
 GtkWidget *button(GtkWindow *win, const std::string &title, GtkWidget *bar);
+
+// A better name found later (e.g. the title of the video being downloaded): the chip shows it at once, also when
+// the window is minimised later.
+void set_title(GtkWindow *win, const std::string &title);
 
 }  // namespace taskbar
