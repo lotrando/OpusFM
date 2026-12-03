@@ -16,7 +16,7 @@ namespace report {
 
 namespace {
 
-constexpr const char *kUrl = "https://opusfm.works/api/report";
+constexpr const char *kUrl = "https://api.opusfm.works/report";   // the reports API (its own Laravel app)
 constexpr size_t kLogTail = 64 * 1024;             // the end of the log that goes (bytes)
 
 std::string g_version, g_parts;
@@ -438,9 +438,11 @@ void open(GtkWindow *parent, bool after_crash) {
     gtk_widget_set_vexpand(exp, TRUE);
     gtk_box_append(GTK_BOX(box), exp);
 
-    GtkWidget *note = gtk_label_new("The report goes to the developer of OpusFM (opusfm.works), who reads it with the help of AI. "
-                                    "The log can hold names of files and folders: look at it above before sending. Nothing is "
-                                    "sent without the Send button.");
+    GtkWidget *note = gtk_label_new("Reports are read by Claude (Claude Opus), an AI model made by Anthropic: it sorts out "
+                                    "duplicates, finds the cause in the code and writes the fix. Miroslav Klika, the author of "
+                                    "OpusFM, decides what is fixed first and tests every fix thoroughly before it is released. "
+                                    "Nothing of the report is made public. The log can hold names of files and folders: look at "
+                                    "it above before sending. Nothing is sent without the Send button.");
     gtk_widget_add_css_class(note, "report-note");
     gtk_label_set_xalign(GTK_LABEL(note), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(note), TRUE);

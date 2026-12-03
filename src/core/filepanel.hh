@@ -245,6 +245,8 @@ private:
     guint64     free_bytes_ = UINT64_MAX;
     guint64     total_bytes_ = 0;             // size of the filesystem (for "NN % used")
     gint64      free_stamp_ = 0;
+    bool        free_busy_ = false;               // a question for the free space is on the way (in the background)
+    std::string free_for_;                        // the folder free_bytes_ belongs to
 
     GtkDirectoryList  *dir_list_  = nullptr;  // owned by the model chain
     GtkFilter         *filter_    = nullptr;  // owned by the model chain

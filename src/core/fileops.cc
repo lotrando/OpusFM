@@ -227,6 +227,41 @@ int ext_start(const std::string &name) {
     return static_cast<int>(g_utf8_strlen(name.c_str(), static_cast<gssize>(dot)));
 }
 
+// abc / ABC / Abc of the rename dialog: the letters of the selected part of the name (none selected: the name
+// without its extension); the part stays selected.
+void on_case_clicked(GtkButton *btn, gpointer p) {
+    auto *e = GTK_EDITABLE(p);
+    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "mode"));
+    std::string t = gtk_editable_get_text(e);
+    int a = 0;
+    int b = 0;
+    if (!gtk_editable_get_selection_bounds(e, &a, &b)) {   // nothing selected: the name without its extension
+        a = 0;
+        int x = ext_start(t);
+        b = x > 0 ? x : static_cast<int>(g_utf8_strlen(t.c_str(), -1));
+    }
+    const char *pa = g_utf8_offset_to_pointer(t.c_str(), a), *pb = g_utf8_offset_to_pointer(t.c_str(), b);
+    std::string part(pa, static_cast<size_t>(pb - pa)), out;
+    if (mode == 1 || mode == 2) {
+        gchar *r = mode == 1 ? g_utf8_strdown(part.c_str(), -1) : g_utf8_strup(part.c_str(), -1);
+        out = r;
+        g_free(r);
+    } else {                                 // Capitalize Words
+        bool start = true;
+        for (const gchar *q = part.c_str(); *q; q = g_utf8_next_char(q)) {
+            gunichar ch = g_utf8_get_char(q);
+            char u[8] = {0};
+            g_unichar_to_utf8(start ? g_unichar_toupper(ch) : g_unichar_tolower(ch), u);
+            out += u;
+            start = ch == ' ' || ch == '_' || ch == '-' || ch == '.';
+        }
+    }
+    std::string nt = std::string(t.c_str(), static_cast<size_t>(pa - t.c_str())) + out + std::string(pb);
+    gtk_editable_set_text(e, nt.c_str());
+    gtk_editable_select_region(e, a, a + static_cast<int>(g_utf8_strlen(out.c_str(), -1)));
+    gtk_widget_grab_focus(GTK_WIDGET(e));
+}
+
 void ask_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
               std::function<void(const std::string &)> cb, bool allow_empty = false, const std::string &history = "") {
     auto *dlg = new TextDialog;
@@ -243,7 +278,8 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
     dlgframe::header(GTK_WINDOW(dlg->win), title);
     gtk_window_set_transient_for(GTK_WINDOW(dlg->win), parent);
     gtk_window_set_modal(GTK_WINDOW(dlg->win), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dlg->win), 420, -1);
+    // a file name (no earlier answers, never empty): twice as wide, a long name fits
+    gtk_window_set_default_size(GTK_WINDOW(dlg->win), !allow_empty && history.empty() ? 840 : 420, -1);
     g_object_set_data_full(G_OBJECT(dlg->win), "dlg", dlg,
                            [](gpointer p) { delete static_cast<TextDialog *>(p); });
 
@@ -321,6 +357,27 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
         gtk_box_append(GTK_BOX(box), er);
     } else {
         gtk_box_append(GTK_BOX(box), dlg->entry);
+    }
+    if (!allow_empty && dlg->hkey.empty()) {             // a file name: its letters (the selected part; none = the name)
+        // abc ABC Abc as buttons on the left of the button row, Cancel and OK stay on the right
+        GtkWidget *cr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        struct CaseBtn { const char *label, *tip; int mode; };
+        static const CaseBtn kCase[] = {{"abc", "lower case (the selected part; Tab chooses it)", 1},
+                                        {"ABC", "UPPER CASE (the selected part; Tab chooses it)", 2},
+                                        {"Abc", "Capitalize Words (the selected part; Tab chooses it)", 3}};
+        for (const CaseBtn &c : kCase) {
+            GtkWidget *b = gtk_button_new_with_label(c.label);
+            gtk_widget_set_focusable(b, FALSE);          // the field keeps the keys and its selection
+            gtk_widget_set_tooltip_text(b, c.tip);
+            g_object_set_data(G_OBJECT(b), "mode", GINT_TO_POINTER(c.mode));
+            g_signal_connect(b, "clicked", G_CALLBACK(on_case_clicked), dlg->entry);
+            gtk_box_append(GTK_BOX(cr), b);
+        }
+        GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_hexpand(gap, TRUE);
+        gtk_box_prepend(GTK_BOX(row), gap);
+        gtk_box_prepend(GTK_BOX(row), cr);
+        gtk_widget_set_halign(row, GTK_ALIGN_FILL);
     }
     gtk_box_append(GTK_BOX(outer), box);
     gtk_box_append(GTK_BOX(outer), row);
@@ -1400,31 +1457,79 @@ void make_directory(GFile *parent_dir, GtkWindow *parent, std::function<void()> 
     });
 }
 
+// Renames `file` to `name` (with undo); false: the name could not be used (a message said why).
+bool do_rename(GFile *file, const std::string &name, GtkWindow *parent) {
+    if (name.find('/') != std::string::npos || name == "." || name == "..") {
+        show_message(parent, "Invalid name", "A name cannot contain '/' or be '.' or '..'.");
+        return false;
+    }
+    char *base = g_file_get_basename(file);
+    bool same = base && name == base;                    // Enter on the name as it was: nothing to do
+    g_free(base);
+    if (same) return true;
+    GError *err = nullptr;
+    gchar *before = g_file_get_uri(file);
+    GFile *res = g_file_set_display_name(file, name.c_str(), nullptr, &err);
+    bool ok = res != nullptr;
+    if (!res) {
+        show_message(parent, "Cannot rename", err ? err->message : "Unknown error");
+    } else if (!g_file_equal(res, file)) {
+        gchar *after = g_file_get_uri(res);
+        undo::push({undo::Type::Rename, {{before, after}}});
+        g_free(after);
+    }
+    g_free(before);
+    g_clear_error(&err);
+    g_clear_object(&res);
+    return ok;
+}
+
 void rename_file(GFile *file, GtkWindow *parent, std::function<void()> on_done) {
     std::shared_ptr<GFile> hold(G_FILE(g_object_ref(file)), g_object_unref);
     char *base = g_file_get_basename(file);
     ask_text(parent, "Rename", "New name:", base ? base : "",
              [hold, parent, on_done](const std::string &name) {
-        if (name.find('/') != std::string::npos || name == "." || name == "..") {
-            show_message(parent, "Invalid name", "A name cannot contain '/' or be '.' or '..'.");
-            return;
-        }
-        GError *err = nullptr;
-        gchar *before = g_file_get_uri(hold.get());
-        GFile *res = g_file_set_display_name(hold.get(), name.c_str(), nullptr, &err);
-        if (!res) {
-            show_message(parent, "Cannot rename", err ? err->message : "Unknown error");
-        } else if (!g_file_equal(res, hold.get())) {
-            gchar *after = g_file_get_uri(res);
-            undo::push({undo::Type::Rename, {{before, after}}});
-            g_free(after);
-        }
-        g_free(before);
-        g_clear_error(&err);
-        g_clear_object(&res);
+        do_rename(hold.get(), name, parent);
         if (on_done) on_done();
     });
     g_free(base);
+}
+
+// Several files one after another: "Rename (2 of 3)", Enter renames and goes on to the next (the name as it was:
+// left as it is); Cancel / Esc ends the row (the files renamed so far stay so).
+struct RenameRow {
+    std::vector<GFile *> files;
+    size_t at = 0;
+    GtkWindow *parent = nullptr;
+    std::function<void()> done;
+    ~RenameRow() { for (GFile *f : files) g_object_unref(f); }
+};
+
+void rename_next(const std::shared_ptr<RenameRow> &row) {
+    if (row->at >= row->files.size()) return;
+    GFile *f = row->files[row->at];
+    char *base = g_file_get_basename(f);
+    std::string title = "Rename (" + std::to_string(row->at + 1) + " of " + std::to_string(row->files.size()) + ")";
+    ask_text(row->parent, title.c_str(), "New name:", base ? base : "", [row, f](const std::string &name) {
+        bool ok = do_rename(f, name, row->parent);
+        if (row->done) row->done();                      // the lister shows the new name at once
+        if (!ok) return;                                 // a message said why: the row ends there
+        ++row->at;
+        // the next one when this dialog has gone
+        g_idle_add_once([](gpointer p) {
+            std::unique_ptr<std::shared_ptr<RenameRow>> r(static_cast<std::shared_ptr<RenameRow> *>(p));
+            rename_next(*r);
+        }, new std::shared_ptr<RenameRow>(row));
+    });
+    g_free(base);
+}
+
+void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::function<void()> on_done) {
+    auto row = std::make_shared<RenameRow>();
+    for (GFile *f : files) row->files.push_back(G_FILE(g_object_ref(f)));
+    row->parent = parent;
+    row->done = std::move(on_done);
+    rename_next(row);
 }
 
 } // namespace fileops

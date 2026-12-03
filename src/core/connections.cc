@@ -826,7 +826,7 @@ void open(GtkWindow *parent, std::function<void(const std::string &, const std::
 
     d->win = gtk_window_new();
     dlgframe::header(GTK_WINDOW(d->win), "Connections");
-    gtk_window_set_default_size(GTK_WINDOW(d->win), 820, 480);
+    gtk_window_set_default_size(GTK_WINDOW(d->win), 1190, 690);   // all the buttons fit in one row
     if (parent) { gtk_window_set_transient_for(GTK_WINDOW(d->win), parent); gtk_window_set_modal(GTK_WINDOW(d->win), TRUE); }
     g_signal_connect(d->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<Dlg *>(p); }), d);
 
@@ -834,9 +834,8 @@ void open(GtkWindow *parent, std::function<void(const std::string &, const std::
     gtk_widget_set_margin_start(hbox, 14);
     gtk_widget_set_margin_end(hbox, 14);
     gtk_widget_set_margin_top(hbox, 14);
-    gtk_widget_set_margin_bottom(hbox, 6);
-    GtkWidget *wrapper = dlgframe::with_close_row(hbox, GTK_WINDOW(d->win));
-    gtk_window_set_child(GTK_WINDOW(d->win), wrapper);
+    gtk_widget_set_margin_bottom(hbox, 14);
+    gtk_window_set_child(GTK_WINDOW(d->win), hbox);   // Close and Connect stand in the row of the other buttons
 
     // list of servers
     GtkWidget *sw = gtk_scrolled_window_new();
@@ -932,14 +931,15 @@ void open(GtkWindow *parent, std::function<void(const std::string &, const std::
     button("Delete", do_delete);
     button("Import ssh config", do_import_ssh);
     button("Import FileZilla", do_import_filezilla);
-    // Connect is the main action: in the bottom row on the right, after Close
+    // Close and Connect (the main action) in the same row, on its right
+    GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(gap, TRUE);
+    gtk_box_append(GTK_BOX(btns), gap);
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_close), d->win);
+    gtk_box_append(GTK_BOX(btns), close);
     GtkWidget *conn = button("Connect", do_connect);
-    g_object_ref(conn);                          // survives the move between the boxes
-    gtk_box_remove(GTK_BOX(btns), conn);
     gtk_widget_add_css_class(conn, "suggested-action");
-    GtkWidget *bottom = gtk_widget_get_last_child(wrapper);
-    gtk_box_append(GTK_BOX(bottom), conn);
-    g_object_unref(conn);
 
     // events
     for (GtkWidget *w : {d->name, d->host, d->port, d->user, d->folder, d->group, d->mountpoint})

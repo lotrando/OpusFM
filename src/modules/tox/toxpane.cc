@@ -12,6 +12,7 @@ void setup(std::function<void(FilePanel *, const std::string &)>, std::function<
 GtkWidget *call_bar() { return nullptr; }
 void set_call_bar_shown(bool) {}
 void set_received(const std::string &, bool) {}
+void set_profile_opener(std::function<void()>) {}
 bool profile(std::string *, std::string *, int *) { return false; }
 std::string set_profile(const std::string &, const std::string &, int) { return "This OpusFM was built without Tox."; }
 std::string set_avatar(const std::string &) { return "This OpusFM was built without Tox."; }
@@ -45,6 +46,7 @@ void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 namespace toxpane {
 
 namespace {
+std::function<void()> g_profile_opener;                // set_profile_opener: a click on the own avatar / name
 
 struct View {
     FilePanel *panel = nullptr;
@@ -1469,8 +1471,12 @@ void arrange_contacts(View *v) {
 void fill_contacts(View *v) {
     Svc &s = S();
     if (!v->list) return;
-    // the head: own (square) avatar, name · state
-    std::string self = s.core->name() + (s.core->connected() ? "  ·  online" : "  ·  connecting…");
+    // the head: own (square) avatar, name – status message · state (as the contacts are shown)
+    std::string state = !s.core->connected() ? "connecting…"
+                       : s.core->presence() == tc::Presence::Away ? "away"
+                       : s.core->presence() == tc::Presence::Busy ? "busy" : "online";
+    std::string msg = s.core->status_message();
+    std::string self = s.core->name() + (msg.empty() ? "" : "  –  " + msg) + "  ·  " + state;
     gtk_label_set_text(GTK_LABEL(v->self_line), self.c_str());
     set_slot(v->av_slot, make_avatar("", s.core->name(), 24, false, s.core->connected(), s.core->presence(), true, true));
 
@@ -1720,6 +1726,16 @@ void build_contacts(View *v) {
     gtk_label_set_ellipsize(GTK_LABEL(v->self_line), PANGO_ELLIPSIZE_END);
     gtk_widget_set_hexpand(v->self_line, TRUE);
     gtk_box_append(GTK_BOX(head), v->self_line);
+    // the own avatar, "Tox" and the own name: a click opens the profile (name, status, state, avatar) in Settings
+    for (GtkWidget *w : {v->av_slot, title, v->self_line}) {
+        gtk_widget_set_cursor_from_name(w, "pointer");
+        gtk_widget_set_tooltip_text(w, "Your profile: name, status message, state, avatar (Settings → Services → Tox)");
+        GtkGesture *click = gtk_gesture_click_new();
+        g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer) {
+            if (g_profile_opener) g_profile_opener();
+        }), nullptr);
+        gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(click));
+    }
     GtkWidget *copy = icon_button("copy", "Copy my Tox ID", "My Tox ID");
     gtk_widget_add_css_class(copy, "flat");
     g_signal_connect(copy, "clicked", G_CALLBACK(on_copy_id), nullptr);
@@ -2061,6 +2077,8 @@ void setup(std::function<void(FilePanel *, const std::string &)> reveal, std::fu
     S().reveal = std::move(reveal);
     S().raise = std::move(raise);
 }
+
+void set_profile_opener(std::function<void()> open) { g_profile_opener = std::move(open); }
 
 void set_received(const std::string &dir, bool per_contact) {
     g_recv_dir = dir;

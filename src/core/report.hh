@@ -1,5 +1,5 @@
 // report – "Report a problem": a dialog that sends an error report to the developer (POST of JSON to
-// https://opusfm.works/api/report, see docs/report-api.md). The user writes or dictates what happened; the
+// https://api.opusfm.works/report, see docs/report-api.md). The user writes or dictates what happened; the
 // version, the built-in parts, the end of the log and (when it still runs) a picture of the OpusFM window go with it.
 // Nothing leaves without the Send button; the dialog shows what goes. A report that cannot be sent now (no network,
 // the server not there yet) waits in ~/.local/share/opusfm/reports/pending/ and goes with send_pending().

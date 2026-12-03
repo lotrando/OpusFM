@@ -30,6 +30,8 @@ void set_call_bar_shown(bool on);
 // Settings → Services → Tox: where the received files go ("" = in the Tox profile; `per_contact`: a folder of each
 // contact's name in it).
 void set_received(const std::string &dir, bool per_contact);
+// A click on the own avatar / name in the head of the contacts: opens the profile (Settings → Services → Tox).
+void set_profile_opener(std::function<void()> open);
 // The own profile: false = Tox is not running. presence: 0 online, 1 away, 2 busy.
 bool profile(std::string *name, std::string *status, int *presence);
 std::string set_profile(const std::string &name, const std::string &status, int presence);   // "" = done

@@ -1,9 +1,14 @@
-# The error report API (opusfm.works)
+# The error report API (api.opusfm.works)
+
+The server side is its own project (Laravel 11, an API only; the developer's repository `opusfm-api`). Nothing of a
+report is public. Reports are read by Claude (Claude Opus), an AI model made by Anthropic: it sorts out duplicates,
+finds the cause in the code and writes the fix; Miroslav Klika, the author of OpusFM, decides what is fixed first
+and tests every fix thoroughly before it is released.
 
 OpusFM sends an error report from its "Report a problem" dialog (also offered after a crash) to
 
 ```
-POST https://opusfm.works/api/report
+POST https://api.opusfm.works/report
 Content-Type: application/json
 Accept: application/json
 User-Agent: OpusFM/<version>
@@ -77,4 +82,4 @@ addresses) and the same version.
 - statuses: new / duplicate of #N / fixed in 0.8.x / not a bug;
 - an e-mail to `email` when the status becomes "fixed in …" ("your report #42 is fixed in 0.8.x, update with
   `emerge --update app-misc/OpusFM`");
-- a read-only API token for Claude: `GET /api/reports?status=new` (JSON list with all the fields above and `id`).
+- the token of the developer and Claude: `GET https://api.opusfm.works/reports?status=new` (JSON list with all the fields above and `id`).

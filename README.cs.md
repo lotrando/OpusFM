@@ -11,6 +11,10 @@ WebDAV) a hromadné přejmenování.
 > Dokumentace odpovídá verzi 0.8.x. Verzi zjistíš příkazem `opusfm --version`. V programu ji otevře
 > funkce *Documentation* (klávesa F1); soubor se instaluje do `/usr/share/opusfm/README.md`.
 
+
+> **Uživatelská příručka** (anglicky): **[docs/MANUAL.md](docs/MANUAL.md)**: jak OpusFM ovládat krok za krokem,
+> tahák kláves a všechny funkce pro tlačítka (nainstaluje se jako `/usr/share/opusfm/MANUAL.md`).
+
 ## Obsah
 
 1. [Instalace](#instalace)
@@ -161,7 +165,7 @@ Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colors → Bo
 |---|---|
 | F5 | kopírovat výběr do druhého panelu |
 | F6 | přesunout výběr do druhého panelu |
-| F2 | přejmenovat jeden soubor (víc označených: hromadné přejmenování): označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); u `archiv.tar.gz` se za příponu bere `tar.gz` |
+| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části; u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), Cancel řadu ukončí |
 | Shift+F6 | [hromadné přejmenování](#hromadné-přejmenování) |
 | F7 | nová složka |
 | F8, Shift+Delete | smazat natrvalo (vždy se ptá) |
@@ -534,7 +538,7 @@ ho jen ty), **Copy public key**, **Contact info…** (jméno, stav, stavová zpr
   Mikrofon v poli zprávu nadiktuje (whisper.cpp, stejně jako v záložce Claude; jen když je nainstalovaný); smajlík
   vedle něj otevře **emoji** (naposledy použité, hledání, všechny skupiny).
 - **Posílání souborů:** vyber soubory ve druhém listeru a dej **Copy (F5)** do záložky s chatem.
-- **Settings → Services → Tox:** tvůj **profil** (jméno, stavová zpráva, stav Online / Away / Busy, avatar;
+- **Settings → Services → Tox** (nebo klik na svůj avatar či jméno v hlavičce kontaktů): tvůj **profil** (jméno, stavová zpráva, stav Online / Away / Busy, avatar;
   Tox musí běžet) a kam se ukládají **přijaté soubory**: prázdné = do profilu Toxu, nebo tvoje složka, volitelně
   se **složkou pro každý kontakt** (podle jeho jména); soubory si nechají své (očištěné) jméno a nikdy nepřepíšou
   jiný.
@@ -561,7 +565,7 @@ Tox běží, dokud běží OpusFM (i schovaný v tray), takže zprávy a hovory 
 
 ## Hromadné přejmenování
 
-Označ soubory a stiskni **Shift+F6** (nebo **F2**, když je označený víc než jeden soubor). Funguje jako
+Označ soubory a stiskni **Shift+F6** (nebo jeho tlačítko). Funguje jako
 Multi-Rename Tool z Total Commanderu: **maska jména** a **maska přípony** se značkami v hranatých závorkách, pak
 **hledat / nahradit**, nakonec velikost písmen. Tlačítko **?** ukáže všechny značky, klik značku vloží do masky.
 
@@ -896,6 +900,9 @@ se pamatují (společně pro všechny záložky), dokud se složka nezmění.
   konec záznamu a obrázek okna OpusFM (jen okna) vývojáři na opusfm.works, kde dostane číslo (#42), které pak
   popis verze uvede, až bude chyba opravená. Dialog ukáže všechno, co odejde; bez tlačítka Send se nic neodešle.
   Bez připojení hlášení počká a odejde při dalším spuštění. Formát: [docs/report-api.md](docs/report-api.md).
+  Nic z hlášení není veřejné. Hlášení čte **Claude** (Claude Opus), AI model od společnosti Anthropic: třídí
+  duplikáty, najde příčinu v kódu a napíše opravu. **Miroslav Klika**, autor OpusFM, rozhoduje, co se opraví
+  nejdřív, a každou opravu před vydáním důkladně vyzkouší.
 - **Záznam:** `~/.config/opusfm/debug.log` (předchozí spuštění: `debug.1.log`) zaznamenává, co program dělá,
   se skutečným časem, varováními GTK a po pádu i s místem v kódu, kde se to stalo.
 - **GIF obrázky se neukazují:** gdk-pixbuf bez načítání GIF (`x11-libs/gdk-pixbuf[gif]`; USE flag `gif`

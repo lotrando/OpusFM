@@ -2254,22 +2254,40 @@ void FilePanel::update_status() {
         g_free(ssize);
     }
 
-    // Free space of the disk (cached: asked again after a change of folder or after 5 s).
+    // Free space of the disk (cached: asked again after a change of folder or after 5 s). Asked in the background:
+    // a disk that does not answer (a USB stick that hangs, a dead FTP behind GVfs FUSE) would block the whole window
+    // in the kernel, past any kill; now only that question waits, and no new one is sent while it does.
     if (cur_ && !in_archive_ && g_file_is_native(cur_)) {
         char *path = g_file_get_path(cur_);
         gint64 now = g_get_monotonic_time();
-        if (path && (free_path_ != path || now - free_stamp_ > 5 * G_USEC_PER_SEC)) {
+        if (path && !free_busy_ && (free_path_ != path || now - free_stamp_ > 5 * G_USEC_PER_SEC)) {
             free_path_ = path;
             free_stamp_ = now;
-            free_bytes_ = UINT64_MAX;
-            if (GFileInfo *fi = g_file_query_filesystem_info(cur_, G_FILE_ATTRIBUTE_FILESYSTEM_FREE "," G_FILE_ATTRIBUTE_FILESYSTEM_SIZE, nullptr, nullptr)) {
-                free_bytes_ = g_file_info_get_attribute_uint64(fi, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
-                total_bytes_ = g_file_info_get_attribute_uint64(fi, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
-                g_object_unref(fi);
-            }
+            free_busy_ = true;
+            struct Ask { FilePanel *p; std::string path; };
+            g_file_query_filesystem_info_async(cur_, G_FILE_ATTRIBUTE_FILESYSTEM_FREE "," G_FILE_ATTRIBUTE_FILESYSTEM_SIZE,
+                G_PRIORITY_LOW, nullptr, [](GObject *src, GAsyncResult *res, gpointer data) {
+                std::unique_ptr<Ask> a(static_cast<Ask *>(data));
+                GFileInfo *fi = g_file_query_filesystem_info_finish(G_FILE(src), res, nullptr);
+                if (!all_panels_.count(a->p)) {          // the tab has gone meanwhile
+                    if (fi) g_object_unref(fi);
+                    return;
+                }
+                FilePanel *p = a->p;
+                p->free_busy_ = false;
+                p->free_for_ = a->path;
+                p->free_bytes_ = UINT64_MAX;
+                if (fi) {
+                    p->free_bytes_ = g_file_info_get_attribute_uint64(fi, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
+                    p->total_bytes_ = g_file_info_get_attribute_uint64(fi, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+                    g_object_unref(fi);
+                }
+                p->update_status();
+            }, new Ask{this, path});
         }
+        bool fresh = path && free_for_ == path;          // the numbers are of this folder (not of the one before)
         g_free(path);
-        if (free_bytes_ != UINT64_MAX) {
+        if (fresh && free_bytes_ != UINT64_MAX) {
             char *fsize = fmt_size(free_bytes_);
             text += std::string("   |   ") + fsize + " free";
             g_free(fsize);

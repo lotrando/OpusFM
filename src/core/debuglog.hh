@@ -17,6 +17,13 @@ bool previous_crashed();
 std::string log_path();                // ~/.config/opusfm/debug.log (this run)
 std::string previous_log_path();       // ~/.config/opusfm/debug.1.log (the run before)
 
+// The watchdog: a thread of its own checks that the window answers. Silent for 10 s (the main thread hangs, e.g. on
+// a disk or a server that does not answer in the kernel), it writes into the log what every thread waits on and
+// which disks and network folders are open, straight onto the disk (it outlives a hard restart; the next start
+// offers the report). heartbeat() comes from the main loop every second, with what the window shows.
+void start_watchdog();
+void heartbeat(const std::string &context);
+
 }  // namespace dbg
 
 void dlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

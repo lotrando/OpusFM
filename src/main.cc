@@ -420,8 +420,6 @@ void op_mkdir(FilePanel &p) {
     FilePanel *pp = &p;
     fileops::make_directory(p.current_dir(), p.window(), [pp] { touched(pp); refocus(); }); }   // servers: read again
 
-void open_batch_rename();
-
 void op_rename(FilePanel &p) {
     if (p.is_chat() && githubpane::is_github(p.chat_pk())) {     // F2 in the GitHub tab: the description
         githubpane::describe_selected(&p);
@@ -431,8 +429,8 @@ void op_rename(FilePanel &p) {
     auto files = p.selected_files();
     if (files.size() == 1)
         fileops::rename_file(files[0], p.window(), [pp = &p] { touched(pp); refocus(); });   // servers: read again
-    else if (files.size() > 1)                       // several: the batch rename with them at once
-        open_batch_rename();
+    else if (files.size() > 1)                       // several: one after another (the batch rename: Shift+F6)
+        fileops::rename_files(files, p.window(), [pp = &p] { touched(pp); refocus(); });
     else
         fileops::show_message(p.window(), "Rename", "Select an entry to rename.");
     for (GFile *f : files) g_object_unref(f);
@@ -4820,7 +4818,7 @@ const std::vector<KeyGroup> &key_groups() {
             {"Ctrl+F", "Find files"}, {"Alt+P", "Preview window (Ctrl+P while no music plays)"},
             {"Ctrl+,", "Settings"}, {"F1", "Documentation"}, {"Ctrl+? / Ctrl+F1", "This list of keys"},
             {"Ctrl+Shift+T", "Terminal"}, {"Ctrl+Shift+C", "Command line"}, {"Ctrl+Shift+K", "Connections"},
-            {"Ctrl+Alt+Y", "YouTube"}}},
+            {"Ctrl+Alt+Y", "YouTube"}, {"Ctrl+Alt+N", "Notes"}}},
         {"Tabs: Torrents, GitHub, Apps, Claude", {
             {"Space", "Torrents: pause / resume"}, {"Delete / F8", "Torrents: remove · GitHub: delete"},
             {"Enter", "Torrents: the folder · GitHub: clone · Apps: start"}, {"F2", "GitHub: rename"},
@@ -4830,6 +4828,8 @@ const std::vector<KeyGroup> &key_groups() {
             {"Space / F / Esc", "Player: pause / full screen / close"}, {"Ctrl+W", "Player: close"},
             {"Ctrl+L / Ctrl+R / F5", "Web: address / reload"}, {"Alt+← / Alt+→", "Web: back / forward"},
             {"Ctrl++ / Ctrl+− / Ctrl+0", "Web: zoom"}, {"Ctrl+F, F3 / Shift+F3", "Editor, viewer: find, next / previous"},
+{"Ctrl+Tab / Ctrl+Shift+Tab", "Editor, viewer: next / previous tab"}, {"Ctrl+W / Esc", "Editor, viewer: close the tab"},
+{"Ctrl + mouse wheel", "Grid of thumbnails: bigger / smaller"},
             {"Enter / Esc", "Calculator: result / clear"}}},
     };
     return g;
@@ -6394,19 +6394,41 @@ std::string kernel_text() {
     return std::string("Kernel ") + u.release;
 }
 
+// The free space of the active folder's disk for the bottom bar. Asked in the background (the bar is drawn every
+// second): a disk that does not answer (a hanging USB stick, a dead FTP behind GVfs FUSE) blocked the whole window in
+// the kernel, past any kill. Now only that question waits, no second one is sent meanwhile, and the bar shows the
+// numbers only when they belong to the folder shown.
+struct DiskAsk { std::string text, text_for, asking_for; bool busy = false; gint64 at = 0; };
+DiskAsk g_disk;
+
 std::string disk_text() {
     if (!g_state.lister[0] || !g_state.lister[1]) return "";
     GFile *dir = active_panel().current_dir();
     if (!dir) return "";
-    GFileInfo *fi = g_file_query_filesystem_info(dir, "filesystem::free,filesystem::size", nullptr, nullptr);
-    if (!fi) return "";
-    char *free_s = fmt_size(g_file_info_get_attribute_uint64(fi, "filesystem::free"));
-    char *size_s = fmt_size(g_file_info_get_attribute_uint64(fi, "filesystem::size"));
-    std::string s = std::string("Disk ") + free_s + " free of " + size_s;
-    g_free(free_s);
-    g_free(size_s);
-    g_object_unref(fi);
-    return s;
+    gchar *uri = g_file_get_uri(dir);
+    std::string key = uri ? uri : "";
+    g_free(uri);
+    gint64 now = g_get_monotonic_time();
+    if (!g_disk.busy && (key != g_disk.asking_for || now - g_disk.at > 3 * G_USEC_PER_SEC)) {
+        g_disk.busy = true;
+        g_disk.asking_for = key;
+        g_disk.at = now;
+        g_file_query_filesystem_info_async(dir, "filesystem::free,filesystem::size", G_PRIORITY_LOW, nullptr,
+            [](GObject *src, GAsyncResult *res, gpointer) {
+            g_disk.busy = false;
+            g_disk.text_for = g_disk.asking_for;
+            g_disk.text.clear();
+            if (GFileInfo *fi = g_file_query_filesystem_info_finish(G_FILE(src), res, nullptr)) {
+                char *free_s = fmt_size(g_file_info_get_attribute_uint64(fi, "filesystem::free"));
+                char *size_s = fmt_size(g_file_info_get_attribute_uint64(fi, "filesystem::size"));
+                g_disk.text = std::string("Disk ") + free_s + " free of " + size_s;
+                g_free(free_s);
+                g_free(size_s);
+                g_object_unref(fi);
+            }
+        }, nullptr);
+    }
+    return g_disk.text_for == key ? g_disk.text : "";
 }
 
 void update_status_bar() {
@@ -6807,6 +6829,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
         calc::set_digital(early.calc_font == "digital");
         toxpane::set_call_bar_shown(early.tox_call_bar != "0");
         toxpane::set_received(early.tox_received, early.tox_per_contact == "1");
+        toxpane::set_profile_opener([] {                 // the own avatar / name in the Tox head: the profile
+            show_settings();
+            if (GtkWidget *r = settings_root())
+                if (auto *st = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(r), "stack")))
+                    gtk_stack_set_visible_child_name(GTK_STACK(st), "services");
+        });
         start_dir[0] = expand_home(early.start_left);
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
@@ -7037,7 +7065,18 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_widget_add_controller(status_box, wheel);
 
     g_state.bar->set_bank_callback([](int, int) { update_status_bar(); });
-    g_timeout_add_seconds(1, +[](gpointer) -> gboolean { update_status_bar(); return G_SOURCE_CONTINUE; }, nullptr);
+    // every second: the bottom bar, and the heartbeat for the watchdog (dbg::start_watchdog) with what is shown
+    g_timeout_add_seconds(1, +[](gpointer) -> gboolean {
+        std::string ctx;
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && g_state.lister[i]->alive())
+                ctx += std::string(i ? " | right: " : "left: ") + g_state.lister[i]->current().display_path() +
+                       (g_state.active == i ? " (active)" : "");
+        dbg::heartbeat(ctx);
+        update_status_bar();
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+    dbg::start_watchdog();
 
     GtkWidget *bottom = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_widget_set_margin_start(bottom, 4);

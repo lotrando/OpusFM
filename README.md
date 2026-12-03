@@ -18,6 +18,9 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 > The documentation matches version 0.8.x (`opusfm --version`). In the program it opens with the
 > *Documentation* function (F1); the file is installed to `/usr/share/opusfm/README.md`.
 
+> **New to OpusFM?** Read the **[User Guide](docs/MANUAL.md)**: how to use it, task by task, with a keyboard cheat
+> sheet and every function for buttons (installed as `/usr/share/opusfm/MANUAL.md`).
+
 ## Contents
 
 1. [Installation](#installation)
@@ -176,7 +179,7 @@ be set like a button's (Settings → Colors → Bottom bar).
 |---|---|
 | F5 | copy the selection into the other lister |
 | F6 | move the selection into the other lister |
-| F2 | rename one file (more selected: the batch rename): the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); `archive.tar.gz` counts `tar.gz` as its extension |
+| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part; `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), Cancel ends |
 | Shift+F6 | [batch rename](#batch-rename) |
 | F7 | new folder (functions `new_file` / `new_file_edit` make a new file) |
 | F8, Shift+Delete | delete for good (always asks) |
@@ -524,7 +527,7 @@ key), **Clear history…**, **Remove contact…** (also Delete; with or without 
   message (whisper.cpp, as in the Claude tab; only when it is installed); the smiley next to it opens the **emoji**
   (recent ones, search, all groups).
 - **Sending files:** select them in the other lister and **Copy (F5)** into the chat tab.
-- **Settings → Services → Tox:** your **profile** (name, status message, state Online / Away / Busy, an avatar;
+- **Settings → Services → Tox** (also a click on your avatar or name in the head of the contacts): your **profile** (name, status message, state Online / Away / Busy, an avatar;
   Tox must run) and where the **received files** go: empty = in the Tox profile, or a folder of yours, optionally
   with **a folder for each contact** (named after it); the files keep their (cleaned) names, never overwriting one.
 - **Pictures** show as previews; **links** can be clicked, optional link previews (off by default: the page
@@ -540,7 +543,7 @@ not run at the same time.
 
 ## Batch rename
 
-Select files and press **Shift+F6** (or **F2** with more than one selected). It works like Total Commander's
+Select files and press **Shift+F6** (or its button). It works like Total Commander's
 Multi-Rename Tool: a **name mask** and an **extension mask** with marks in brackets, then **search / replace**, then
 the letter case. The **?** button lists the marks; a click puts one into the mask.
 
@@ -765,7 +768,10 @@ The sources are split by what they are (`meson.build` lists them the same way; e
   doing; the version, the end of the log and a picture of the OpusFM window (only the window) go with it to the
   developer at opusfm.works, where it gets a number (#42) that the release notes name when it is fixed. The dialog
   shows everything before it goes; nothing is sent without the Send button. Without a network the report waits and
-  goes at the next start. The format: [docs/report-api.md](docs/report-api.md).
+  goes at the next start. The format: [docs/report-api.md](docs/report-api.md). Nothing of a report is made public.
+  Reports are read by **Claude** (Claude Opus), an AI model made by Anthropic: it sorts out duplicates, finds the
+  cause in the code and writes the fix. **Miroslav Klika**, the author of OpusFM, decides what is fixed first and
+  tests every fix thoroughly before it is released.
 - **The log:** `~/.config/opusfm/debug.log` (the run before: `debug.1.log`) records what the program does, with
   the time of day, the warnings of GTK and, after a crash, the place in the code where it happened.
 - **GIF pictures are not shown:** gdk-pixbuf without its gif loader (`x11-libs/gdk-pixbuf[gif]`; the USE flag
