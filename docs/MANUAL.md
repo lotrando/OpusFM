@@ -30,6 +30,8 @@ configuration files see [CONFIG.md](CONFIG.md).
 
 ## 1. A first look
 
+- **Messages** (errors, warnings, done) have a sign of their kind in the grey card beside the text; the output of
+  git is in the editor's font.
 - **Two listers.** OpusFM always shows two folders side by side. The **active** lister has a colored frame;
   most functions work on it, and the **other** lister is the target (copy, move …). **Tab** switches between them,
   a click into a lister makes it active. While you **drag the divider** between them, each lister's status line shows
@@ -99,7 +101,9 @@ The **selection** (marked files) is separate from the **cursor** (the row you ar
 | Esc | clear the marks |
 | *Select all / none / invert* buttons | for the active or the other lister |
 
-With **nothing selected**, most functions take the file **under the cursor**.
+With **nothing selected**, most functions take the file **under the cursor**, once you have moved the cursor there
+(arrows, typing, a click): right after a folder is opened F5 / F6 / Delete copy nothing ("Nothing selected").
+**Copy Back / Move Back** take only what is selected in the other lister.
 
 ## 4. Working with files
 

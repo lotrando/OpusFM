@@ -40,7 +40,11 @@ void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const
                  std::function<void(const std::string &)> cb, bool allow_empty = false,
                  const std::string &history = "");   // history: remembers the answers (↑ ↓, ▾); "" = no
 
-void show_message(GtkWindow *parent, const std::string &title, const std::string &detail);
+// A message with an icon of its kind (Auto: told by the words of `title`: "Cannot …" = Error …); `mono`: the detail
+// is the output of a program (git …) in a monospace font.
+enum class MsgKind { Auto, Info, Success, Warning, Error };
+void show_message(GtkWindow *parent, const std::string &title, const std::string &detail,
+                  MsgKind kind = MsgKind::Auto, bool mono = false);
 
 // A question in the common dialog look (for the viewers): `wtitle` in the title bar, `question` in the window,
 // the buttons at the bottom right. `cb` gets the index of the chosen button (Esc / ✕ = `cancel_idx`).

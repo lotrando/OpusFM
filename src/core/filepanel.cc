@@ -1162,6 +1162,7 @@ void FilePanel::toggle_cursor_selection(bool next, bool measure) {
         kb_marking_ = !gtk_bitset_is_empty(sel);               // marking with the keyboard (until Esc / click / folder)
         gtk_bitset_unref(sel);
     }
+    cursor_moved_ = true;
     set_cursor(next && pos + 1 < n ? pos + 1 : pos);
 }
 
@@ -1217,7 +1218,7 @@ bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
         if (!info) continue;
         if (!is_dotdot(info)) {
             char *nm = g_utf8_casefold(g_file_info_get_display_name(info), -1);
-            if (strncmp(nm, want, wlen) == 0) { set_cursor(i); cursor_to_top(); found = true; }
+            if (strncmp(nm, want, wlen) == 0) { cursor_moved_ = true; set_cursor(i); cursor_to_top(); found = true; }
             g_free(nm);
         }
         g_object_unref(info);
@@ -2113,6 +2114,7 @@ void FilePanel::after_loaded() {
         gtk_widget_grab_focus(grid_mode_ ? grid_ : list_);   // the grid keeps the keyboard after "..", Enter …
     }
 
+    cursor_moved_ = false;                               // a new folder: nothing chosen yet (selected_files)
     guint n = g_list_model_get_n_items(G_LIST_MODEL(selection_));
     if (n > 0) {
         // Default: first real entry (skip the ".." row), unless we know better.
@@ -2131,7 +2133,10 @@ void FilePanel::after_loaded() {
                 GtkBitset *sel = gtk_selection_model_get_selection(pp->selection_);
                 bool only_first = gtk_bitset_get_size(sel) == 1 && gtk_bitset_contains(sel, pp->cursor_);
                 gtk_bitset_unref(sel);
-                if (only_first) gtk_selection_model_unselect_all(pp->selection_);
+                if (only_first) {
+                    gtk_selection_model_unselect_all(pp->selection_);
+                    pp->cursor_moved_ = false;           // that selection was GTK's, not the user's
+                }
             }, this);
         }
     }
@@ -2172,7 +2177,7 @@ void FilePanel::apply_size_cache() {
     }
 }
 
-std::vector<GFile *> FilePanel::selected_files() const {
+std::vector<GFile *> FilePanel::selected_files(bool cursor_too) const {
     std::vector<GFile *> out;
     if (chat_) return out;                               // a chat tab has no files to give
     GListModel *m = G_LIST_MODEL(selection_);
@@ -2189,7 +2194,9 @@ std::vector<GFile *> FilePanel::selected_files() const {
     }
     gtk_bitset_unref(sel);
 
-    if (out.empty()) {                       // nothing selected -> the cursor entry
+    // nothing selected -> the cursor entry, but only one the user has moved to (arrows, typing …): the cursor put on
+    // the first entry by opening a folder is not seen, and F5 then must not copy what nobody chose
+    if (out.empty() && cursor_moved_ && cursor_too) {
         if (auto *info = info_at(cursor_)) {
             if (!is_dotdot(info)) out.push_back(g_file_get_child(cur_, g_file_info_get_name(info)));
             g_object_unref(info);
@@ -2372,6 +2379,7 @@ void FilePanel::try_follow() {
 void FilePanel::on_selection_changed(GtkSelectionModel *m, guint position, guint n, gpointer self) {
     auto *p = static_cast<FilePanel *>(self);
     if (n == 1 && gtk_selection_model_is_selected(m, position)) p->cursor_ = position;   // a click
+    if (n > 0 && gtk_selection_model_is_selected(m, position)) p->cursor_moved_ = true;   // the user chose a row
     if (!p->keysel_) {   // the arrows (list or grid) move the selection to one row: that row is the cursor (preview, F3 …)
         GtkBitset *sel = gtk_selection_model_get_selection(m);
         if (gtk_bitset_get_size(sel) == 1) p->cursor_ = gtk_bitset_get_minimum(sel);
@@ -2605,11 +2613,12 @@ void FilePanel::move_cursor_by(int delta) {
     else if (delta == -kPage) delta = -page_size();
     long pos = static_cast<long>(cursor_) + delta;
     long last = static_cast<long>(n_items()) - 1;
+    cursor_moved_ = true;
     set_cursor(static_cast<guint>(std::clamp(pos, 0L, std::max(0L, last))));
 }
 
-void FilePanel::cursor_first() { set_cursor(0); }
-void FilePanel::cursor_last() { set_cursor(n_items() ? n_items() - 1 : 0); }
+void FilePanel::cursor_first() { cursor_moved_ = true; set_cursor(0); }
+void FilePanel::cursor_last() { cursor_moved_ = true; set_cursor(n_items() ? n_items() - 1 : 0); }
 
 int FilePanel::row_at(double x, double y) const {
     GtkWidget *base = grid_mode_ ? grid_ : list_;       // the list, or the grid of thumbnails

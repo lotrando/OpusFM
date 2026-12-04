@@ -40,7 +40,7 @@ public:
 
     // Selected entries (without ".."). Each returned GFile is a new reference
     // the caller must unref.
-    std::vector<GFile *> selected_files() const;
+    std::vector<GFile *> selected_files(bool cursor_too = true) const;   // cursor_too: nothing selected → the entry the user put the cursor on
     void go_up();                     // parent dir, re-selects the dir we left
     void toggle_hidden();
     bool show_hidden() const { return show_hidden_; }
@@ -265,6 +265,7 @@ private:
     guint        restore_idle_ = 0;            // pending 'put the cursor back' callback
     guint        unsel_idle_ = 0;              // pending "drop the selection GTK made when the list got focus"
     guint        cursor_ = 0;                  // keyboard cursor (row index)
+    bool         cursor_moved_ = false;    // the user put the cursor there (not only the opening of the folder)
     std::vector<std::string> back_stack_;
     bool         going_back_ = false;
     std::vector<std::string> recent_;             // the folders of this tab, newest first, each once (▾ in the path)

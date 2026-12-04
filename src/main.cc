@@ -202,7 +202,8 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
     }
     if (kind != Kind::Copy && archive_blocks(src, kind == Kind::Move ? "moving" : "deleting")) return;
     if (kind != Kind::Delete && kind != Kind::Trash && archive_blocks(dst, "copying files into it")) return;
-    auto files = src.selected_files();
+    // Copy Back / Move Back take the files of the other lister: only what is selected there (its cursor is not seen)
+    auto files = src.selected_files(&src == &active_panel());
     if (files.empty()) {
         fileops::show_message(src.window(), "Nothing selected", "Select one or more entries first.");
         return;
@@ -1974,7 +1975,7 @@ void git_publish() {
                                     again();
                                     if (st5 != 0) { fail("git push", o5); return; }
                                     githubpane::refresh_all();          // the new repository in the GitHub tab
-                                    fileops::show_message(w, "Publish", name + " is on GitHub now.");
+                                    fileops::show_message(w, "Publish", name + " is on GitHub now.", fileops::MsgKind::Success);
                                 });
                             };
                             if (st3 == 0) push(0, "");
@@ -4339,7 +4340,7 @@ void apply_ui_css() {
     if (!c.ui_caret.empty())
         css += "textview, textview text, entry, entry text, text { caret-color: " + c.ui_caret + "; }\n";
     if (std::string f = font_css(c.font_code); !f.empty())       // the editor (F4), the viewer (F3), the preview
-        css += "textview.opusfm-code, textview.opusfm-code text { " + f + " }\n";
+        css += "textview.opusfm-code, textview.opusfm-code text, window .choose-detail .mono { " + f + " }\n";   // + git's output in a message
     {   // tabs (Settings → General → Tabs). Own provider with USER priority: the rules hold against a gtk.css of the
         // user or the theme (which give the selected tab other margins) and every state gets the same margins.
         auto num = [](const std::string &s, int def, int lo, int hi) {

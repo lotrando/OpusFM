@@ -594,7 +594,8 @@ one in the right lister; the name itself does the same with the left / right mou
   second function has a **folded corner** in that function's color; while you hold the right button, the button
   shows the right function's label and colors.
 - Functions work on the **active lister** (the one with the colored frame), with the **other lister** as the target.
-- With nothing selected, most functions take the file **under the cursor**.
+- With nothing selected, most functions take the file **under the cursor**, once you moved the cursor there (right
+  after a folder opens, F5 / F6 / Delete take nothing); Copy Back / Move Back take only what is selected there.
 - Every function can have a **shortcut**, which wins over the built-in keys.
 
 ### Settings → Buttons

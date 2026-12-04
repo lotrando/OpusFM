@@ -56,14 +56,22 @@ void choose_finish(ChooseCtx *c, int idx) {
 void choose(GtkWindow *parent, const std::string &title, const std::string &detail,
             const std::vector<std::string> &buttons, int cancel_idx, int default_idx,
             std::function<void(int)> cb, const std::string &wtitle = "", bool hook = true,
-            GtkWidget *extra = nullptr, bool danger = false) {
+            GtkWidget *extra = nullptr, bool danger = false, const char *icon = nullptr, const char *kind = nullptr,
+            bool mono = false) {
     static bool css_done = false;
     if (!css_done) {
         css_done = true;
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp,
             ".choose-detail { background: alpha(currentColor, 0.07); border-radius: 6px; padding: 8px 10px; }"
-            ".choose-title { font-weight: bold; }");
+            ".choose-detail.mono, .choose-detail .mono { font-family: \"JetBrains Mono\", monospace; }"   /* main.cc: the editor's font when set */          /* the output of a program (git …) */
+            ".choose-title { font-weight: bold; }"
+            ".choose-heading { font-weight: bold; font-size: 1.15em; }"
+            /* the icon of the kind: a round badge in its colour */
+            ".choose-icon.error { color: shade(@error_color, 1.5); }"
+            ".choose-icon.warning { color: @warning_color; }"
+            ".choose-icon.success { color: @success_color; }"
+            ".choose-icon.info, .choose-icon.question { color: @accent_bg_color; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(cp);
@@ -91,10 +99,12 @@ void choose(GtkWindow *parent, const std::string &title, const std::string &deta
     gtk_widget_set_margin_start(box, 14);
     gtk_widget_set_margin_end(box, 14);
 
+    GtkWidget *top = box;
+
     // The question, when the title bar shows something else (or when there is nothing else to show).
     if (own_head || detail.empty()) {
         GtkWidget *tl = gtk_label_new(title.c_str());
-        gtk_widget_add_css_class(tl, "choose-title");
+        gtk_widget_add_css_class(tl, kind ? "choose-heading" : "choose-title");
         if (danger) gtk_widget_add_css_class(tl, "error");           // Delete: the question in red
         gtk_label_set_xalign(GTK_LABEL(tl), 0);
         gtk_label_set_wrap(GTK_LABEL(tl), TRUE);
@@ -106,20 +116,44 @@ void choose(GtkWindow *parent, const std::string &title, const std::string &deta
     } else if (!detail.empty()) {
         std::string d = detail;
         while (!d.empty() && d.back() == '\n') d.pop_back();
+        if (mono) {                                      // git indents some lines: all start at the same edge
+            std::string o;
+            bool start = true;
+            for (char ch : d) {
+                if (start && (ch == ' ' || ch == '\t')) continue;
+                start = ch == '\n';
+                o += ch;
+            }
+            d = o;
+        }
         GtkWidget *dl = gtk_label_new(d.c_str());
         gtk_label_set_xalign(GTK_LABEL(dl), 0);
         gtk_label_set_wrap(GTK_LABEL(dl), TRUE);
         gtk_label_set_wrap_mode(GTK_LABEL(dl), PANGO_WRAP_WORD_CHAR);
         gtk_label_set_selectable(GTK_LABEL(dl), FALSE);        // a selectable label shows its whole text selected (blue) when it gets the focus
-        gtk_widget_add_css_class(dl, "choose-detail");
+        if (mono) gtk_widget_add_css_class(dl, "mono");
+        // the grey card: the text, with a message the sign of its kind at its start (a round badge: × ! ✓ i)
+        GtkWidget *card = dl;
+        if (icon) {
+            card = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+            GtkWidget *badge = gtk_image_new_from_icon_name(icon);   // Tabler: circle-x, alert-circle …
+            gtk_image_set_pixel_size(GTK_IMAGE(badge), 30);
+            gtk_widget_add_css_class(badge, "choose-icon");
+            if (kind) gtk_widget_add_css_class(badge, kind);
+            gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+            gtk_widget_set_hexpand(dl, TRUE);
+            gtk_box_append(GTK_BOX(card), badge);
+            gtk_box_append(GTK_BOX(card), dl);
+        }
+        gtk_widget_add_css_class(card, "choose-detail");
         GtkWidget *sw = gtk_scrolled_window_new();
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
         gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 260);
-        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), dl);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), card);
         gtk_box_append(GTK_BOX(box), sw);
     }
-    gtk_box_append(GTK_BOX(outer), box);
+    gtk_box_append(GTK_BOX(outer), top);
 
     // Buttons at the bottom right: the cancel button first, the others in their order.
     GtkWidget *row = dlgframe::button_row();
@@ -1385,8 +1419,28 @@ void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const
 
 void set_dialog_closed_hook(std::function<void()> hook) { g_dialog_closed = std::move(hook); }
 
-void show_message(GtkWindow *parent, const std::string &title, const std::string &detail) {
-    choose(parent, title, detail, {"OK"}, 0, 0, [](int) {});
+void show_message(GtkWindow *parent, const std::string &title, const std::string &detail, MsgKind kind, bool mono) {
+    if (kind == MsgKind::Auto) {                          // told by the words of the heading
+        std::string t = title + " | " + detail.substr(0, 80);   // the heading and the start of the details
+        for (char &ch : t) ch = static_cast<char>(g_ascii_tolower(ch));
+        auto has = [&t](const char *w) { return t.find(w) != std::string::npos; };
+        if (has("cannot") || has("can't") || has("failed") || has("not found") || has("invalid") || has("error") ||
+            has("could not") || has("not added") || has("not created") || has("not everything") || has("skipped"))
+            kind = MsgKind::Error;
+        else if (has("nothing") || has("same ") || has("not a ") || has("read-only") || has("not supported"))
+            kind = MsgKind::Warning;
+        else
+            kind = MsgKind::Info;
+    }
+    const char *icon = "opusfm-msg-info-symbolic", *cls = "info", *bar = "Information";
+    switch (kind) {
+    case MsgKind::Error:   icon = "opusfm-msg-error-symbolic";   cls = "error";   bar = "Error";   break;
+    case MsgKind::Warning: icon = "opusfm-msg-warning-symbolic"; cls = "warning"; bar = "Warning"; break;
+    case MsgKind::Success: icon = "opusfm-msg-done-symbolic";    cls = "success"; bar = "Done";    break;
+    default: break;
+    }
+    // the title bar says the kind, the window the heading (bold) and the details below it
+    choose(parent, title, detail, {"OK"}, 0, 0, [](int) {}, bar, true, nullptr, false, icon, cls, mono);
 }
 
 void ask(GtkWindow *parent, const std::string &wtitle, const std::string &question,

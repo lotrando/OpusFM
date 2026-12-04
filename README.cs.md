@@ -625,7 +625,8 @@ jiný počítač, přejmenovaná složka), to řekne i kde cestu změnit, místo
   takže vidíš, co se stane.
 - Funkce pracují s **aktivním listerem** (ten s barevným rámečkem) a s **druhým listerem** jako cílem.
   Příklad: *F5 – Copy* zkopíruje vybrané soubory z aktivního listeru do složky druhého.
-- Když nic vybraného není, většina funkcí vezme soubor **pod kurzorem**.
+- Když nic vybraného není, většina funkcí vezme soubor **pod kurzorem**, pokud jsi na něj kurzorem sám najel (hned
+  po otevření složky F5 / F6 / Delete nevezmou nic); Copy Back / Move Back berou jen to, co je ve druhém listeru označené.
 - Každá funkce může mít **klávesovou zkratku**. Zkratka u tlačítka má přednost před vestavěnou klávesou
   (zkratka F6 dána tlačítku *Rename* znamená, že F6 už nespouští Move).
 

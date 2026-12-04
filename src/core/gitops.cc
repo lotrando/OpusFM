@@ -139,7 +139,8 @@ void report(GtkWindow *parent, const char *what, int st, const std::string &out,
     std::string t = trim(out);
     if (st == 0) {
         if (t.size() > 1500) t = t.substr(0, 1500) + "\n…";
-        fileops::show_message(parent, std::string("Git ") + what, t.empty() ? "Done." : t);
+        fileops::show_message(parent, std::string("Git ") + what + ": done", t.empty() ? "Done." : t,
+                              fileops::MsgKind::Success, !t.empty());
     } else {
         show_text(parent, std::string("Git ") + what + ": failed", t.empty() ? "git ended with an error." : t, false);
     }
