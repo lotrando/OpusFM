@@ -17,3 +17,9 @@ CLAUDE.md
 
 # palette pictures (their colours are in src/palette.cc)
 data/Palettes/
+
+# his raw screenshots (private things on them): never in git
+data/naweb/
+
+# the web site opusfm.works: not part of the program, kept outside this repository
+web/

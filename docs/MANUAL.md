@@ -326,6 +326,48 @@ Your repositories (or **All of GitHub** search) with language, stars, last updat
 Settings → Services. Git functions for buttons (pull, push, commit, log, status, diff, publish) work on the folder
 of the active lister; the **Git column** shows the state of each file (M, A, D, ?, …).
 
+#### Git in a nutshell (and the Git buttons)
+
+**Three places for your files:**
+
+1. **The working folder** (e.g. `~/MyProject`): the files as you see and change them. Git notices what changed.
+2. **A commit:** a saved version of the project on your computer, with a description, like "saving a game". You
+   can always go back to it.
+3. **GitHub:** a copy of your commits on the internet. Commits get there only with **push**.
+
+So the way is always: change files → **commit** (save on your computer) → **push** (send to GitHub).
+
+**The same in a terminal:**
+
+```sh
+git add .          # take ALL changes in this folder and below it
+git commit -m "…"  # save them as one version with a description
+git push           # send the new versions to GitHub
+```
+
+`git add .` in the top folder of a repository takes really everything that changed or is new, except what
+`.gitignore` names.
+
+**`.gitignore`, the "never" list:** a plain text file in the top folder of the repository. Whatever it names, git
+does not see at all, not even with `git add .`: build folders (`builddir/`), private notes, raw pictures with
+personal things. Put such folders in it before your first `git add .`, otherwise they go to GitHub.
+
+**The buttons of OpusFM** work in the repository of the active lister, from its top folder or any folder inside it
+(git finds the repository by itself; outside it they do nothing):
+
+| Button | Is the same as |
+|---|---|
+| **Git Commit**, nothing selected | `git add -A` + `git commit -m "…"`: all changes, like `git add .` |
+| **Git Commit**, files selected | only the selected files and folders (of the folder you are in) |
+| **Git Push** | `git push`: all your new commits, no matter from which folder |
+| **Git Pull** | `git pull`: what is new on GitHub comes to you |
+| **Git Log** | the list of the saved versions |
+| **Git Status** | what changed, what is new, on which branch you are |
+| **Git Diff** | the changes since the last commit (of the selected files, or of the folder) |
+
+A good habit: **Git Status** (or the Git column) first, to see what would go into the commit; then **Git Commit**
+with a short description of what changed; then **Git Push**.
+
 ### Claude
 
 Claude (Claude Code) as an assistant **in the folder of the active lister**. Write and press Enter (Shift+Enter =
