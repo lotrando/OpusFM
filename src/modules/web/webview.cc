@@ -329,31 +329,68 @@ void check_views(const char *why) {
     }
 }
 
-// After a suspend (logind's PrepareForSleep false = the computer woke up) and once a minute while views are open.
+void rebuild_tabs();                                    // the browser tabs get new views (below)
+
+// After a suspend WebKit's network process may hang: a page does not react, and a new tab stays empty (report #13).
+// So after a wake-up: a new network session, the browser tabs rebuilt on it (same address), the other views checked.
+void on_wake(const char *how) {
+    static gint64 last = 0;
+    gint64 now = g_get_monotonic_time();
+    if (last && now - last < 30 * G_USEC_PER_SEC) return;   // logind and the clocks may both notice it
+    last = now;
+    dlog("webkit: the computer woke up (%s): a new network session, %zu web view(s)", how, g_ab.views.size());
+    if (g_session) {                                    // the open views keep the old one until they are rebuilt
+        g_object_unref(g_session);
+        g_session = nullptr;
+    }
+    g_broken = false;
+    rebuild_tabs();
+    // the other web processes need a moment to come back: then the ones that do not answer are ended
+    g_timeout_add_seconds_once(5, [](gpointer) { check_views("after a suspend"); }, nullptr);
+}
+
+// A suspend found by the clocks (works however the computer is put to sleep, with or without logind):
+// CLOCK_BOOTTIME runs on during a suspend, CLOCK_MONOTONIC (GLib's) stands still.
+gint64 boot_minus_mono() {
+    timespec ts{};
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return static_cast<gint64>(ts.tv_sec) * G_USEC_PER_SEC + ts.tv_nsec / 1000 - g_get_monotonic_time();
+}
+
+void check_sleep() {
+    static gint64 gap = boot_minus_mono();
+    gint64 g = boot_minus_mono();
+    bool slept = g - gap > 20 * G_USEC_PER_SEC;
+    gap = g;
+    if (slept) on_wake("found by the clocks");
+}
+
+// After a suspend (logind's PrepareForSleep false, or the clocks) and once a minute while views are open.
 void start_watch() {
     static bool started = false;
     if (started) return;
     started = true;
+    check_sleep();                                      // the starting point of the clocks
     if (GDBusConnection *sys = g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, nullptr)) {
         g_dbus_connection_signal_subscribe(sys, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
             "PrepareForSleep", "/org/freedesktop/login1", nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
             [](GDBusConnection *, const gchar *, const gchar *, const gchar *, const gchar *, GVariant *params, gpointer) {
                 gboolean sleeping = FALSE;
                 g_variant_get(params, "(b)", &sleeping);
-                if (sleeping) return;
-                dlog("webkit: the computer woke up, checking %zu web view(s)", g_ab.views.size());
-                // the web processes need a moment to come back: then the ones that do not answer are ended
-                g_timeout_add_seconds_once(5, [](gpointer) { check_views("after a suspend"); }, nullptr);
+                if (!sleeping) on_wake("logind");
             }, nullptr, nullptr);
         // the connection stays for the whole run (the subscription needs it)
     }
-    g_timeout_add_seconds(60, [](gpointer) -> gboolean {
-        if (!g_ab.views.empty()) check_views("check of every minute");
+    g_timeout_add_seconds(10, [](gpointer) -> gboolean {
+        static int tick = 0;
+        check_sleep();
+        if (++tick % 6 == 0 && !g_ab.views.empty()) check_views("check of every minute");
         return G_SOURCE_CONTINUE;
     }, nullptr);
 }
 
 GtkWidget *make_view() {
+    if (g_session) check_sleep();                       // a view opened right after a wake-up: fresh at once
     if (g_broken && g_ab.views.empty() && g_session) {  // WebKit broke down and no view is left: a fresh session
         dlog("webkit: a new network session (the old one broke down)");
         g_object_unref(g_session);
@@ -538,6 +575,8 @@ struct Tab {
     GtkWidget *root = nullptr, *view = nullptr, *entry = nullptr, *back = nullptr, *fwd = nullptr;
 };
 
+std::vector<Tab *> g_tabs;                              // the open browser tabs
+
 // What was typed -> an address: a path, an address with or without https://, or a search.
 std::string to_uri(std::string t) {
     while (!t.empty() && g_ascii_isspace(t.back())) t.pop_back();
@@ -590,50 +629,13 @@ GtkWidget *icon_btn(const char *icon, const char *tip) {
     return b;
 }
 
-}  // namespace
-
-GtkWidget *create(FilePanel *panel, const std::string &pk) {
-    auto *t = new Tab;
-    t->panel = panel;
-    t->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_hexpand(t->root, TRUE);
-    gtk_widget_set_vexpand(t->root, TRUE);
-
-    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_widget_set_margin_start(bar, 4);
-    gtk_widget_set_margin_end(bar, 4);
-    gtk_widget_set_margin_top(bar, 4);
-    gtk_widget_set_margin_bottom(bar, 4);
-    t->back = icon_btn("go-previous-symbolic", "Back (Alt+Left)");
-    t->fwd = icon_btn("go-next-symbolic", "Forward (Alt+Right)");
-    GtkWidget *reload = icon_btn("view-refresh-symbolic", "Reload (Ctrl+R)");
-    t->entry = gtk_entry_new();
-    gtk_widget_set_hexpand(t->entry, TRUE);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(t->entry), "Address or search (Ctrl+L)");
-    gtk_entry_set_input_purpose(GTK_ENTRY(t->entry), GTK_INPUT_PURPOSE_URL);
-    gtk_box_append(GTK_BOX(bar), t->back);
-    gtk_box_append(GTK_BOX(bar), t->fwd);
-    gtk_box_append(GTK_BOX(bar), reload);
-    gtk_box_append(GTK_BOX(bar), t->entry);
-    gtk_box_append(GTK_BOX(t->root), bar);
-
-    t->view = make_view();
+// The web view of a tab. The tab holds a reference of it: when the tab closes, its box has dropped the view
+// already, and its handlers must still be disconnected from a valid object (report #13: "invalid class pointer").
+void attach_view(Tab *t) {
+    t->view = GTK_WIDGET(g_object_ref_sink(make_view()));
     g_signal_handlers_disconnect_by_func(t->view, reinterpret_cast<gpointer>(on_policy), nullptr);   // links stay here
     g_signal_connect(t->view, "decide-policy", G_CALLBACK(tab_policy), nullptr);
     gtk_box_append(GTK_BOX(t->root), t->view);
-
-    g_signal_connect(t->back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-        webkit_web_view_go_back(WEBKIT_WEB_VIEW(static_cast<Tab *>(p)->view));
-    }), t);
-    g_signal_connect(t->fwd, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-        webkit_web_view_go_forward(WEBKIT_WEB_VIEW(static_cast<Tab *>(p)->view));
-    }), t);
-    g_signal_connect(reload, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-        webkit_web_view_reload(WEBKIT_WEB_VIEW(static_cast<Tab *>(p)->view));
-    }), t);
-    g_signal_connect(t->entry, "activate", G_CALLBACK(+[](GtkEntry *e, gpointer p) {
-        tab_go(static_cast<Tab *>(p), gtk_editable_get_text(GTK_EDITABLE(e)));
-    }), t);
     // the address line and the title of the tab follow the page
     g_signal_connect(t->view, "notify::uri", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
         auto *t = static_cast<Tab *>(p);
@@ -657,6 +659,73 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     }), t);
     g_signal_connect(t->view, "load-changed", G_CALLBACK(+[](WebKitWebView *, WebKitLoadEvent, gpointer p) {
         tab_buttons(static_cast<Tab *>(p));
+    }), t);
+}
+
+void detach_view(Tab *t) {
+    if (!t->view) return;
+    g_signal_handlers_disconnect_by_data(t->view, t);
+    if (gtk_widget_get_parent(t->view) == t->root) gtk_box_remove(GTK_BOX(t->root), t->view);
+    g_object_unref(t->view);                            // the last reference: the view and its web process go
+    t->view = nullptr;
+}
+
+// After a wake-up: every browser tab gets a new view (on the new network session) with the same page.
+void rebuild_tabs() {
+    std::vector<Tab *> tabs = g_tabs;
+    for (Tab *t : tabs) {
+        const gchar *u = t->view ? webkit_web_view_get_uri(WEBKIT_WEB_VIEW(t->view)) : nullptr;
+        std::string uri = u ? u : "";
+        bool focus = t->view && gtk_widget_has_focus(t->view);
+        detach_view(t);
+        attach_view(t);
+        if (!uri.empty()) webkit_web_view_load_uri(WEBKIT_WEB_VIEW(t->view), uri.c_str());
+        if (focus) gtk_widget_grab_focus(t->view);
+        dlog("webkit: browser tab rebuilt (%s)", uri.empty() ? "-" : uri.c_str());
+    }
+}
+
+}  // namespace
+
+GtkWidget *create(FilePanel *panel, const std::string &pk) {
+    auto *t = new Tab;
+    g_tabs.push_back(t);
+    t->panel = panel;
+    t->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(t->root, TRUE);
+    gtk_widget_set_vexpand(t->root, TRUE);
+
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_margin_start(bar, 4);
+    gtk_widget_set_margin_end(bar, 4);
+    gtk_widget_set_margin_top(bar, 4);
+    gtk_widget_set_margin_bottom(bar, 4);
+    t->back = icon_btn("go-previous-symbolic", "Back (Alt+Left)");
+    t->fwd = icon_btn("go-next-symbolic", "Forward (Alt+Right)");
+    GtkWidget *reload = icon_btn("view-refresh-symbolic", "Reload (Ctrl+R)");
+    t->entry = gtk_entry_new();
+    gtk_widget_set_hexpand(t->entry, TRUE);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(t->entry), "Address or search (Ctrl+L)");
+    gtk_entry_set_input_purpose(GTK_ENTRY(t->entry), GTK_INPUT_PURPOSE_URL);
+    gtk_box_append(GTK_BOX(bar), t->back);
+    gtk_box_append(GTK_BOX(bar), t->fwd);
+    gtk_box_append(GTK_BOX(bar), reload);
+    gtk_box_append(GTK_BOX(bar), t->entry);
+    gtk_box_append(GTK_BOX(t->root), bar);
+
+    attach_view(t);
+
+    g_signal_connect(t->back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        webkit_web_view_go_back(WEBKIT_WEB_VIEW(static_cast<Tab *>(p)->view));
+    }), t);
+    g_signal_connect(t->fwd, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        webkit_web_view_go_forward(WEBKIT_WEB_VIEW(static_cast<Tab *>(p)->view));
+    }), t);
+    g_signal_connect(reload, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        webkit_web_view_reload(WEBKIT_WEB_VIEW(static_cast<Tab *>(p)->view));
+    }), t);
+    g_signal_connect(t->entry, "activate", G_CALLBACK(+[](GtkEntry *e, gpointer p) {
+        tab_go(static_cast<Tab *>(p), gtk_editable_get_text(GTK_EDITABLE(e)));
     }), t);
 
     GtkEventController *key = gtk_event_controller_key_new();
@@ -687,7 +756,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
 
     g_signal_connect(t->root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) {
         auto *t = static_cast<Tab *>(p);
-        g_signal_handlers_disconnect_by_data(t->view, t);
+        detach_view(t);                                 // the view is held by the tab: still valid here
+        g_tabs.erase(std::remove(g_tabs.begin(), g_tabs.end(), t), g_tabs.end());
         delete t;
     }), t);
 
