@@ -107,7 +107,7 @@ FilePanel &other_panel()  { return g_state.lister[1 - g_state.active]->current()
 // whose current tab is not the preview.
 constexpr const char *kPreviewPk = "@preview";
 constexpr const char *kSettingsPk = "@settings";   // Settings in a tab of the lister (settings_tab)
-void show_settings_page(const char *page);
+void show_settings_page(const char *page, int width = 0, int height = 0);   // 0 = the size of Settings
 GtkWidget *settings_tab(FilePanel *p);
 
 void mark_active(Lister *which) {
@@ -118,9 +118,34 @@ void mark_active(Lister *which) {
     }
 }
 
+// Set while a button of the path column runs: its place opens in a tab of its own, or the tab that shows it already
+// is selected (one tab per place). 1 = the folder itself, 2 = also a folder inside it (a disk, a connection).
+int g_place_tab = 0;
+struct PlaceTab {
+    int old;
+    explicit PlaceTab(int mode) : old(g_place_tab) { g_place_tab = g_state.buttons.place_tab == "0" ? 0 : mode; }
+    ~PlaceTab() { g_place_tab = old; }
+};
+
+// `dir` in lister `i`: the tab that shows it, otherwise a new tab.
+void open_place_tab(int i, GFile *dir, bool inside) {
+    Lister &L = *g_state.lister[i];
+    if (L.select_dir_tab(dir, inside)) L.grab_list_focus();
+    else L.new_tab(dir);
+}
+
 void goto_path(FilePanel &p, const char *path) {
     if (!path) path = g_get_home_dir();
     GFile *f = g_file_new_for_path(path);
+    if (g_place_tab) {
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && &g_state.lister[i]->current() == &p) {
+                // the root "/" counts only as itself, otherwise every folder would be "inside" it
+                open_place_tab(i, f, g_place_tab == 2 && std::strcmp(path, "/") != 0);
+                g_object_unref(f);
+                return;
+            }
+    }
     // a module (Tox, Torrents, Claude …) is never replaced by a folder: the folder opens in a new tab beside it
     // (Settings → General → Window: "replace" keeps the old way)
     if (p.is_chat() && g_state.buttons.module_path != "replace") {
@@ -3090,6 +3115,19 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     GenCard pathc = card(W[1], "Path column");
     gen_add(pathc, tip(path_side_row(), "The column of folder and disk buttons: left or right of the button bar"));
     gen_add(pathc, tip(path_width_row(), "The width of the path column"));
+    gen_add(pathc, tip(check("Open places in a new tab", g_state.buttons.place_tab != "0", [](bool on) {
+        g_state.buttons.place_tab = on ? "" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "On: a folder, disk or connection button opens in a new tab, so the folder open now is never replaced "
+        "(when the place is open in a tab already, that tab is shown). Off: it opens in the current tab"));
+    gen_add(pathc, tip(check("Right click opens in the right lister", g_state.buttons.path_click != "active", [](bool on) {
+        g_state.buttons.path_click = on ? "" : "active";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        rebuild_bar();
+    }), "On: a left click on a folder button opens it in the left lister, a right click in the right one. "
+        "Off: a click opens it in the active lister (click into the lister you want first)"));
     gen_add(pathc, tip(check("Lister icons on the buttons", g_state.buttons.path_arrows != "0", [](bool on) {
         g_state.buttons.path_arrows = on ? "1" : "0";
         std::string err;
@@ -4019,7 +4057,7 @@ void settings_window_size(int *sw_out, int *sh_out) {
 }
 
 // Settings in a tab: the Buttons or the File types page in a window of its own, as wide as the button bar.
-void show_settings_page(const char *page) {
+void show_settings_page(const char *page, int width, int height) {
     if (g_page_win) {
         if (g_strcmp0(static_cast<const char *>(g_object_get_data(G_OBJECT(g_page_win), "page")), page) == 0) {
             gtk_window_present(GTK_WINDOW(g_page_win));
@@ -4038,6 +4076,7 @@ void show_settings_page(const char *page) {
     gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
     int sw = 0, sh = 0;
     settings_window_size(&sw, &sh);
+    if (width > 0 && height > 0) { sw = width; sh = height; }   // the size given to the button (e.g. 1400x1000)
     gtk_window_set_default_size(GTK_WINDOW(w), sw, sh);
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
@@ -4725,6 +4764,7 @@ const Cmd kCommands[] = {
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
     {"player_stop",    "Stop and close the music player (also Ctrl+Esc: Settings → Player → Keys)", nullptr},
     {"settings",       "Settings window",                   nullptr},
+    {"buttons_editor", "Button editor (the Buttons page of Settings in its own window)", "Window size, e.g. 1400x1000 (empty = like Settings)"},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
     {"notes",          "Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched)", nullptr},
@@ -4766,7 +4806,7 @@ int cmd_group(const std::string &id) {
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "notes", "as_root"},
-            {"settings", "documentation", "shortcuts", "report", "quit"},
+            {"settings", "buttons_editor", "documentation", "shortcuts", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
             for (const char *id : ids[i]) g[id] = static_cast<int>(i);
@@ -5134,10 +5174,13 @@ void open_ssh() {
 // shows the normal dialog.
 struct SavedPw { std::string pw; int asked = 0; };
 
-void connect_to(const std::string &url, const std::string &password = "") {
+// `tab`: the connection opens in a tab of its own (or the tab already showing it); false = in the active tab
+// (an address typed into the path field).
+void connect_url(const std::string &url, const std::string &password, bool tab) {
     if (url.rfind("file://", 0) == 0) {                  // already a folder (an SMB share mounted with CIFS): just go there
         GFile *dir = g_file_new_for_path(url.substr(7).c_str());
-        active_panel().set_directory(dir);
+        if (tab && g_state.buttons.place_tab != "0") open_place_tab(g_state.active, dir, true);
+        else active_panel().set_directory(dir);
         g_object_unref(dir);
         refocus();
         return;
@@ -5161,7 +5204,7 @@ void connect_to(const std::string &url, const std::string &password = "") {
         }), nullptr);
     }
     g_file_mount_enclosing_volume(f, G_MOUNT_MOUNT_NONE, op, nullptr,
-        +[](GObject *src, GAsyncResult *res, gpointer) {
+        +[](GObject *src, GAsyncResult *res, gpointer tabp) {
             GFile *file = G_FILE(src);
             GError *err = nullptr;
             bool ok = g_file_mount_enclosing_volume_finish(file, res, &err);
@@ -5170,7 +5213,8 @@ void connect_to(const std::string &url, const std::string &password = "") {
                 fileops::show_message(active_panel().window(), "Connect", err ? err->message : "Cannot connect");
             } else if (char *path = g_file_get_path(file)) {
                 GFile *dir = g_file_new_for_path(path);
-                active_panel().set_directory(dir);
+                if (tabp && g_state.buttons.place_tab != "0") open_place_tab(g_state.active, dir, true);
+                else active_panel().set_directory(dir);
                 g_object_unref(dir);
                 g_free(path);
             } else {
@@ -5180,9 +5224,11 @@ void connect_to(const std::string &url, const std::string &password = "") {
             }
             if (err) g_error_free(err);
             g_object_unref(file);
-        }, nullptr);
+        }, tab ? GINT_TO_POINTER(1) : nullptr);
     g_object_unref(op);
 }
+
+void connect_to(const std::string &url, const std::string &password = "") { connect_url(url, password, true); }
 
 // Typed into the path field of a panel: a scheme://address.
 bool open_uri_in_panel(FilePanel &panel, const std::string &uri) {
@@ -5195,7 +5241,7 @@ bool open_uri_in_panel(FilePanel &panel, const std::string &uri) {
         g_free(path);
         return true;
     }
-    connect_to(uri);
+    connect_url(uri, "", false);
     return true;
 }
 
@@ -5663,6 +5709,11 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "find")      return [] { open_find(); };
     if (id == "youtube")   return [] { open_youtube(); };
     if (id == "settings")  return [] { show_settings(); };
+    if (id == "buttons_editor") {
+        int w = 0, h = 0;
+        std::sscanf(arg.c_str(), "%dx%d", &w, &h);
+        return [w, h] { show_settings_page("buttons", w, h); };
+    }
     if (id == "play_url")  return [] {
         fileops::prompt_text(active_panel().window(), "Play", "Web address (YouTube, a stream ...):", "",
                              [](const std::string &url) {
@@ -6203,7 +6254,8 @@ std::vector<ButtonSpec> media_specs() {
         std::string why;
         std::shared_ptr<GMount> mp(static_cast<GMount *>(g_object_ref(mount)), g_object_unref);
         // One plain button: a left click opens the medium, a right click unmounts it (the unmounted media are dimmed).
-        b.on_left = make_action(bcfg::Func{"goto", path}, &why);
+        auto go = make_action(bcfg::Func{"goto", path}, &why);
+        b.on_left = [go] { if (go) { PlaceTab t(2); go(); } };   // its own tab, one per disk / connection
         b.on_right = [mp] { unmount_medium(mp); };
         b.left_title = "Open " + path;                   // no right_title: no folded corner on the disks
         {
@@ -6347,16 +6399,21 @@ void rebuild_bar() {
             if (!sp.label.empty() && sp.on_left) {
                 // One button: the left click goes to the left lister, the right click to the right one
                 // (its function, e.g. "goto /etc", runs on the lister that was meant).
+                // The folder opens in a tab of its own, or the tab that shows it already is selected.
                 std::function<void()> fn = sp.on_left;
-                sp.on_left = [fn] { mark_active(g_state.lister[0].get()); fn(); };
-                sp.on_right = [fn] { mark_active(g_state.lister[1].get()); fn(); };
+                auto in = [fn](int i) -> std::function<void()> {
+                    return [fn, i] { mark_active(g_state.lister[i].get()); PlaceTab t(1); fn(); };
+                };
+                bool both = g_state.buttons.path_click != "active";   // Settings: "Right click opens in the right lister"
+                sp.on_left = both ? in(0) : std::function<void()>([fn] { PlaceTab t(1); fn(); });
+                sp.on_right = both ? in(1) : std::function<void()>();
                 sp.right_title.clear();                    // no folded corner on the path buttons
                 sp.right_label.clear();
-                sp.tooltip = "Left click: left lister   Right click: right lister";
-                if (g_state.buttons.path_arrows != "0") {  // [▌][name][▐]: the lister icons do the same with a left click
+                sp.tooltip = both ? "Left click: left lister   Right click: right lister" : "Click: the active lister";
+                if (g_state.buttons.path_arrows != "0") {  // [▌][name][▐]: the lister icons open in their lister
                     sp.arrows = true;
-                    sp.on_arrow_left = sp.on_left;
-                    sp.on_arrow_right = sp.on_right;
+                    sp.on_arrow_left = in(0);
+                    sp.on_arrow_right = in(1);
                 }
             }
             specs.push_back(sp);

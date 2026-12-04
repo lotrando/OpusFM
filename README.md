@@ -586,7 +586,11 @@ On the **first start** (no `buttons.conf` yet) the path buttons take the user's 
 from then on the configuration is yours and nothing is read again. A button whose folder does not exist (set
 for another computer, a renamed folder) says so and where to change it, instead of showing an empty list.
 Every path button has a **lister icon** on each side: the left one opens the folder in the left lister, the right
-one in the right lister; the name itself does the same with the left / right mouse button.
+one in the right lister; the name itself does the same with the left / right mouse button (Settings → Path column
+→ *Right click opens in the right lister* off: a click opens it in the active lister only). A folder, disk or
+connection button opens its place in a **new tab**, so the folder open now is never replaced; when the place is open
+in a tab already, that tab is shown (*Open places in a new tab* off: the current tab). The Permissions dialog has
+presets 600 … 775, 666 and 777.
 
 ### How a button works
 
@@ -602,8 +606,9 @@ one in the right lister; the name itself does the same with the left / right mou
 
 Click a button in the preview and edit its **left** and **right** function: label, text and background color,
 function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
-*Restore original* resets a button. **Find** looks for a label or a function in all banks and the path column:
-the buttons found are framed green, the list under it shows where (a click goes there). **Check duplicates**
+*Restore original* resets a button. The function `buttons_editor` opens this page in its own window from a button
+(parameter: its size, e.g. `1400x1000`). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
+the buttons found are framed green, the list under it shows where (a click goes there). **Duplicates**
 frames red the buttons that have the same function as another one (labels and colors may differ) and lists them.
 
 | Function type | What it does | Example |

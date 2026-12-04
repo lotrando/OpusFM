@@ -228,6 +228,22 @@ bool Lister::select_chat_tab(const std::function<bool(const std::string &pk)> &m
     return false;
 }
 
+bool Lister::select_dir_tab(GFile *dir, bool inside) {
+    auto shows = [&](const Tab &t) {
+        if (!t.panel || t.panel->is_chat()) return false;
+        GFile *cur = t.panel->current_dir();
+        return cur && (g_file_equal(cur, dir) || (inside && g_file_has_prefix(cur, dir)));
+    };
+    int now = index_of(&current());
+    if (now >= 0 && shows(tabs_[now])) return true;
+    for (size_t i = 0; i < tabs_.size(); ++i)
+        if (shows(tabs_[i])) {
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), static_cast<int>(i));
+            return true;
+        }
+    return false;
+}
+
 bool Lister::close_chat_tab(const std::string &pk) {
     for (const Tab &t : tabs_)
         if (t.panel && t.panel->is_chat() && t.panel->chat_pk() == pk) {

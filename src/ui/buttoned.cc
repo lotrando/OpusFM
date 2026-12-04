@@ -839,37 +839,35 @@ GtkWidget *build(const Host &host) {
     ed->cols_spin = gtk_spin_button_new_with_range(1, 24, 1);
     g_signal_connect(ed->rows_spin, "value-changed", G_CALLBACK(on_size), nullptr);
     g_signal_connect(ed->cols_spin, "value-changed", G_CALLBACK(on_size), nullptr);
-    GtkWidget *spacer = gtk_label_new("");
-    gtk_widget_set_hexpand(spacer, TRUE);
-    gtk_box_append(GTK_BOX(nav), spacer);
-    gtk_box_append(GTK_BOX(nav), gtk_label_new("Rows"));
+    // find a button / check duplicates: in the same row, between the banks and the size of the grid
+    // (one card less, so the grids fit on the screen without scrolling)
+    ed->search = gtk_search_entry_new();
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(ed->search), "Find a button (all banks)");
+    gtk_widget_set_tooltip_text(ed->search, "Its label or function, in every bank and the path column");
+    gtk_widget_set_hexpand(ed->search, TRUE);
+    gtk_widget_set_margin_start(ed->search, 8);
+    g_signal_connect(ed->search, "search-changed", G_CALLBACK(on_search), nullptr);
+    GtkWidget *dupb = gtk_button_new_with_label("Duplicates");
+    gtk_widget_set_tooltip_text(dupb, "Buttons with the same function (in any bank, labels and colors may differ)");
+    g_signal_connect(dupb, "clicked", G_CALLBACK(on_dups), nullptr);
+    gtk_box_append(GTK_BOX(nav), ed->search);
+    gtk_box_append(GTK_BOX(nav), dupb);
+    gtk_widget_set_margin_start(dupb, 0);
+    GtkWidget *rows_lbl = gtk_label_new("Rows");
+    gtk_widget_set_margin_start(rows_lbl, 8);
+    gtk_box_append(GTK_BOX(nav), rows_lbl);
     gtk_box_append(GTK_BOX(nav), ed->rows_spin);
     gtk_box_append(GTK_BOX(nav), gtk_label_new("Columns"));
     gtk_box_append(GTK_BOX(nav), ed->cols_spin);
     ed->copy_check = gtk_check_button_new_with_label("Drag copies");
     gtk_widget_set_tooltip_text(ed->copy_check, "Dropping a button on another one copies it instead of swapping (same as holding Ctrl)");
     gtk_box_append(GTK_BOX(nav), ed->copy_check);
-    gtk_box_append(GTK_BOX(root), settingsui::card("Bank", nav));
-
-    // find a button / check duplicates
-    {
-        GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-        GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        ed->search = gtk_search_entry_new();
-        gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(ed->search), "Find a button: its label or function (all banks)");
-        gtk_widget_set_hexpand(ed->search, TRUE);
-        g_signal_connect(ed->search, "search-changed", G_CALLBACK(on_search), nullptr);
-        GtkWidget *dupb = gtk_button_new_with_label("Check duplicates");
-        gtk_widget_set_tooltip_text(dupb, "Buttons with the same function (in any bank, labels and colors may differ)");
-        g_signal_connect(dupb, "clicked", G_CALLBACK(on_dups), nullptr);
-        gtk_box_append(GTK_BOX(srow), ed->search);
-        gtk_box_append(GTK_BOX(srow), dupb);
-        gtk_box_append(GTK_BOX(col), srow);
-        ed->results = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_set_visible(ed->results, FALSE);
-        gtk_box_append(GTK_BOX(col), ed->results);
-        gtk_box_append(GTK_BOX(root), settingsui::card("Find", col));
-    }
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_box_append(GTK_BOX(top), nav);
+    ed->results = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);     // the buttons found, under the row
+    gtk_widget_set_visible(ed->results, FALSE);
+    gtk_box_append(GTK_BOX(top), ed->results);
+    gtk_box_append(GTK_BOX(root), settingsui::card("Banks, search and size of the grid", top));
 
     // the two grids: look and function of the left click, below it the right click (one above the other,
     // side by side they don't fit on the screen)

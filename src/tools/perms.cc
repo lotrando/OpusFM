@@ -307,7 +307,8 @@ void open(GtkWindow *parent, const std::vector<std::string> &paths, std::functio
     struct Preset { const char *label; unsigned mode; const char *tip; };
     for (Preset p : {Preset{"600", 0600, "Private file"}, Preset{"644", 0644, "File: everyone reads"},
                      Preset{"664", 0664, "File: group writes"}, Preset{"700", 0700, "Private program / folder"},
-                     Preset{"755", 0755, "Program / folder: everyone reads"}, Preset{"775", 0775, "Folder: group writes"}}) {
+                     Preset{"755", 0755, "Program / folder: everyone reads"}, Preset{"775", 0775, "Folder: group writes"},
+                     Preset{"666", 0666, "File: everyone writes"}, Preset{"777", 0777, "Everyone reads, writes and runs (e.g. a web app's storage on a hosting)"}}) {
         GtkWidget *b = gtk_button_new_with_label(p.label);
         gtk_widget_add_css_class(b, "perm-preset");
         gtk_widget_set_tooltip_text(b, p.tip);

@@ -616,6 +616,11 @@ Při **prvním spuštění** (ještě bez `buttons.conf`) si tlačítka cest vez
 z `~/.config/user-dirs.dirs`: na českém systému *Dokumenty*, *Stažené*… s popisky DOKUMENTY, STAŽENÉ…;
 od té chvíle platí tvoje konfigurace a nic se znovu nenačítá. Tlačítko, jehož složka neexistuje (nastavené pro
 jiný počítač, přejmenovaná složka), to řekne i kde cestu změnit, místo aby ukázalo prázdný seznam.
+Levé tlačítko myši otevře složku v levém listeru, pravé v pravém; po vypnutí *Right click opens in the right lister*
+(Settings → Path column) otevře klik složku jen v aktivním listeru. Tlačítko složky, disku nebo připojení otevře
+místo v **nové záložce**, takže otevřená složka se nikdy nepřepíše; když už je místo v některé záložce otevřené,
+jen se na ni přepne (*Open places in a new tab* vypnuto: v aktuální záložce). Dialog práv má předvolby 600 … 775,
+666 a 777.
 
 ### Jak tlačítko funguje
 
@@ -637,9 +642,10 @@ jiný počítač, přejmenovaná složka), to řekne i kde cestu změnit, místo
 - Pravá funkce bez popisku má popisek levé.
 - **Přetažení** tlačítka na jiné místo je prohodí, **s Ctrl** se tlačítko zkopíruje.
 - Nahoře se nastaví počet **řádků, sloupců a bank**.
-- **Find**: hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený
+- Funkce `buttons_editor` otevře tuhle stránku z tlačítka ve vlastním okně (parametr: velikost, např. `1400x1000`).
+- **Find** (v horním řádku vedle bank): hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený
   rámeček, seznam pod polem ukazuje, kde jsou (klik tam skočí).
-- **Check duplicates**: červeně orámuje tlačítka se stejnou funkcí jako jiné tlačítko (popisky a barvy se můžou
+- **Duplicates**: červeně orámuje tlačítka se stejnou funkcí jako jiné tlačítko (popisky a barvy se můžou
   lišit) a vypíše, kde jsou.
 - *Restore original* vrátí tlačítko do výchozího stavu.
 

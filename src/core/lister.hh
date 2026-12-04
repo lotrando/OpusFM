@@ -27,6 +27,9 @@ public:
     bool has_chat_tab(const std::string &pk) const;
     // Selects the first tab whose special tab (module) `match` accepts; false = none here.
     bool select_chat_tab(const std::function<bool(const std::string &pk)> &match);  // a special tab with this pk is open here  // closes the special tab with this pk (e.g. "@preview"); false = none
+    // Selects the tab (not a module) showing `dir` (`inside`: or a folder inside it, e.g. on a disk or a server);
+    // the current tab first. false = none here.
+    bool select_dir_tab(GFile *dir, bool inside);
     static inline bool tabs_expand_ = true;      // tabs share the width of the lister
     void apply_tabs_expand();                   // after a change of tabs_expand_
     void next_tab();
