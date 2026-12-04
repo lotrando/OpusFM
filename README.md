@@ -191,8 +191,10 @@ be set like a button's (Settings → Colors → Bottom bar).
 
 Operations run in the background with a progress window and Cancel; several copies wait in a queue.
 **Minimize** puts the window into a strip of the main window (where the docked player is): a small chip with the name,
-a little bar and the percentage; several chips stand side by side like tabs, a click on one brings its window back.
-A question (overwrite?) brings the window back by itself; when the job ends its chip goes away.
+a little bar and the percentage; several chips share the width equally (one: the left half, two: a half each), the
+name gets as much room as it needs, the bar the rest; a click on one brings its window back. Their smallest width:
+Settings → Button bar (`chip_width=`). A question (overwrite?) brings the window back by itself; when the job ends its
+chip goes away. The speed and the time left are smoothed and change twice a second.
 On a conflict you are asked (Overwrite / Skip / Overwrite all / Skip all / Cancel). Folders are copied
 recursively, symlinks stay symlinks, attributes are kept. Afterwards the listers read their folders again and
 the cursor stays where it was. A right click on an operation's button does the opposite direction.
@@ -416,6 +418,9 @@ categories as folders on top, then all applications. Typing jumps, **Enter** sta
 
 **F5 into the Apps tab** opens the files selected in the other lister **in the application under the cursor**:
 select photos, put the cursor on GIMP, F5, and they open in GIMP.
+
+A **right click** on an application → **Hide**: it is not shown any more (nothing is uninstalled; saved in
+`~/.config/opusfm/apps-hidden`). **Hidden (n)** in the head shows the hidden ones dimmed; a right click → **Show again**.
 
 ## Torrents (Torrents tab)
 

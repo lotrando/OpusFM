@@ -428,9 +428,17 @@ void op_rename(FilePanel &p) {
     if (archive_blocks(p, "renaming")) return;
     auto files = p.selected_files();
     if (files.size() == 1)
-        fileops::rename_file(files[0], p.window(), [pp = &p] { touched(pp); refocus(); });   // servers: read again
+        fileops::rename_file(files[0], p.window(), [pp = &p](const std::string &name) {
+            touched(pp);                                 // servers: read again
+            pp->follow_name(name);                       // the cursor onto the renamed entry, wherever it is sorted to
+            refocus();
+        });
     else if (files.size() > 1)                       // several: one after another (the batch rename: Shift+F6)
-        fileops::rename_files(files, p.window(), [pp = &p] { touched(pp); refocus(); });
+        fileops::rename_files(files, p.window(), [pp = &p](const std::string &name) {
+            touched(pp);
+            pp->follow_name(name);
+            refocus();
+        });
     else
         fileops::show_message(p.window(), "Rename", "Select an entry to rename.");
     for (GFile *f : files) g_object_unref(f);
@@ -750,10 +758,13 @@ void paned_width_changed(GtkDrawingArea *, int w, int, gpointer) {
     g_pratio.setting = false;
 }
 
+void ratio_osd_update();
+
 void paned_moved(GObject *o, GParamSpec *, gpointer) {
     // only a drag of the divider by the user sets the ratio: while the window gets narrower GTK moves the divider
     // itself (the listers must fit), and that must not become the new ratio
     if (g_pratio.setting || !g_pratio.dragging) return;
+    ratio_osd_update();                                      // the percentages follow the drag
     int w = gtk_widget_get_width(GTK_WIDGET(o));
     if (w <= 0) return;
     g_pratio.ratio = std::clamp(static_cast<double>(gtk_paned_get_position(GTK_PANED(o))) / w, 0.1, 0.9);
@@ -761,6 +772,17 @@ void paned_moved(GObject *o, GParamSpec *, gpointer) {
 
 // A press on the divider (the paned's "separator"): from now until the release the moves are the user's. A legacy
 // controller only watches the events: the paned's own drag takes the press, a gesture here would be cancelled.
+// While the divider is dragged: each lister's share of the width in its status line ("Width 52 %"); the usual
+// status again on release.
+void ratio_osd_update() {
+    if (!g_state.paned || !g_state.lister[0] || !g_state.lister[1]) return;
+    int pos = gtk_paned_get_position(GTK_PANED(g_state.paned));
+    int width = gtk_widget_get_width(g_state.paned);
+    int left = width > 0 ? static_cast<int>(std::lround(100.0 * pos / width)) : 50;
+    g_state.lister[0]->current().show_width_share(g_pratio.dragging ? left : -1);
+    g_state.lister[1]->current().show_width_share(g_pratio.dragging ? 100 - left : -1);
+}
+
 gboolean paned_event(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer) {
     GdkEventType t = gdk_event_get_event_type(ev);
     if (t == GDK_BUTTON_PRESS && gdk_button_event_get_button(ev) == GDK_BUTTON_PRIMARY) {
@@ -776,8 +798,10 @@ gboolean paned_event(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer) {
         GtkWidget *hit = nullptr;
         if (gtk_widget_compute_point(root, paned, &in, &out)) hit = gtk_widget_pick(paned, out.x, out.y, GTK_PICK_DEFAULT);
         g_pratio.dragging = hit && gtk_widget_get_css_name(hit) && std::strcmp(gtk_widget_get_css_name(hit), "separator") == 0;
+        ratio_osd_update();
     } else if (t == GDK_BUTTON_RELEASE) {
         g_pratio.dragging = false;
+        ratio_osd_update();
     }
     return FALSE;                                            // only watching
 }
@@ -3141,6 +3165,26 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         gtk_box_append(GTK_BOX(row), sp);
         gen_add(bbar, tip(row, "Pixels added to the height of the buttons (0 = the theme's)"));
     }
+    {   // the chips of minimised copy / move / delete / command windows in the strip above the buttons
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *lbl = gtk_label_new("Minimized window: minimal width (px)");
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        gtk_widget_set_hexpand(lbl, TRUE);
+        GtkWidget *sp = gtk_spin_button_new_with_range(150, 900, 10);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), g_state.buttons.chip_width.empty() ? 250 : std::atoi(g_state.buttons.chip_width.c_str()));
+        g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
+            int v = gtk_spin_button_get_value_as_int(s);
+            g_state.buttons.chip_width = v == 250 ? "" : std::to_string(v);
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            taskbar::set_chip_width(v);                  // at once, the chips shown too
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), lbl);
+        gtk_box_append(GTK_BOX(row), sp);
+        gen_add(bbar, tip(row, "The chips of minimized copy, move, delete or command windows above the buttons share the width "
+                               "of the window equally (one: the left half, two: a half each); this is the least a chip "
+                               "gets. The name gets as much of it as it needs, the progress bar the rest"));
+    }
 
     GenCard pc = card(P[0], "Player");
     gen_add(pc, tip(hwdec_row(), "Videos decoded by the graphics card (faster, cooler) or by the processor (when the GPU makes trouble)"));
@@ -4276,11 +4320,11 @@ void apply_ui_css() {
     // (min-height 24 px, 4 px inside at the top and bottom): both move, so one step is about one pixel
     if (int dh = std::clamp(c.button_height.empty() ? 0 : std::atoi(c.button_height.c_str()), -6, 10); dh != 0) {
         int top = std::max(0, 4 + dh / 2), bottom = std::max(0, 4 + dh - dh / 2);
-        css += ".button-bar button { min-height: " + std::to_string(std::max(0, 24 + dh)) + "px; padding-top: " +
+        css += ".button-bar button, .task-bar .task-chip { min-height: " + std::to_string(std::max(0, 24 + dh)) + "px; padding-top: " +
                std::to_string(top) + "px; padding-bottom: " + std::to_string(bottom) + "px; }\n";
     }
     if (std::string f = font_css(c.font_buttons); !f.empty())
-        css += ".button-bar button, .button-bar button label { " + f + " }\n";
+        css += ".button-bar button, .button-bar button label, .task-chip, .task-chip label { " + f + " }\n";   // the chips of minimised windows alike
     if (std::string f = font_css(c.font_tabs); !f.empty())
         css += "notebook > header > tabs > tab label { " + f + " }\n";
     if (std::string f = font_css(c.font_status); !f.empty())
@@ -6828,6 +6872,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         bcfg::load(early);
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         calc::set_digital(early.calc_font == "digital");
+        taskbar::set_chip_width(std::atoi(early.chip_width.c_str()));
         toxpane::set_call_bar_shown(early.tox_call_bar != "0");
         toxpane::set_received(early.tox_received, early.tox_per_contact == "1");
         toxpane::set_profile_opener([] {                 // the own avatar / name in the Tox head: the profile

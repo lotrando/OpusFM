@@ -27,9 +27,9 @@ void copy_as(GFile *src, const std::string &new_name, GFile *dest_dir, GtkWindow
 
 // Both borrow their GFile arguments.
 void make_directory(GFile *parent_dir, GtkWindow *parent, std::function<void()> on_done = {});
-void rename_file(GFile *file, GtkWindow *parent, std::function<void()> on_done = {});
+void rename_file(GFile *file, GtkWindow *parent, std::function<void(const std::string &new_name)> on_done = {});
 // Several files one by one ("Rename (2 of 3)"): Enter renames and goes on, Cancel ends; `on_done` after each.
-void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::function<void()> on_done = {});
+void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::function<void(const std::string &new_name)> on_done = {});
 
 // Called (from an idle callback) after any dialog of this module has closed,
 // so the application can put keyboard focus back where it belongs.

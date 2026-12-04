@@ -193,7 +193,7 @@ void insert(Calc *c, const std::string &t) {
     int pos = gtk_editable_get_position(GTK_EDITABLE(c->entry));
     gtk_editable_insert_text(GTK_EDITABLE(c->entry), t.c_str(), -1, &pos);
     gtk_editable_set_position(GTK_EDITABLE(c->entry), pos);
-    gtk_widget_grab_focus(c->entry);
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
 }
 
 // what a key does: text to insert, or a command (starting with "@")
@@ -219,7 +219,7 @@ void press(Calc *c, const std::string &what) {
         insert(c, what);
         return;
     }
-    gtk_widget_grab_focus(c->entry);
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
 }
 
 GtkWidget *key(Calc *c, const char *label, const char *what, const char *css, const char *tip = nullptr) {
@@ -258,7 +258,8 @@ void ensure_css() {
         ".calc-preview { opacity: 0.6; font-family: \"JetBrains Mono\", monospace; font-size: 13pt; min-height: 26px; }"
         /* the display keeps one height (empty lines and the digital font made it jump) */
         ".calc-entry { min-height: 48px; }"
-        ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text { font-size: 20pt; }"
+        ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text { font-size: 30pt; }"
+        ".calc-display.digital .calc-entry { min-height: 64px; }"
         ".calc-display.digital .calc-preview { font-size: 12pt; }"
         ".calc-display.digital .calc-history { font-size: 10pt; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
@@ -362,6 +363,13 @@ void open(GtkWindow *parent) {
 
     // the head: Scientific, DEG / RAD, Copy
     GtkWidget *hb = gtk_header_bar_new();
+    // the title on the left, the buttons right after it (not centred); the close stays on the right
+    GtkWidget *title = gtk_label_new("Calculator");
+    gtk_widget_add_css_class(title, "title");
+    gtk_widget_set_margin_start(title, 4);
+    gtk_widget_set_margin_end(title, 6);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), title);
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hb), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0));
     GtkWidget *sci = gtk_toggle_button_new_with_label("Scientific");
     gtk_widget_set_tooltip_text(sci, "sin, cos, tan, ln, log, √, powers, n!, π, e, brackets");
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), sci);
@@ -372,7 +380,7 @@ void open(GtkWindow *parent) {
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), c->degbtn);
     GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
     gtk_widget_set_tooltip_text(copy, "Copy the result");
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(hb), copy);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), copy);   // on the left with Scientific / DEG, the close alone
     gtk_window_set_titlebar(GTK_WINDOW(c->win), hb);
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
@@ -459,7 +467,7 @@ void open(GtkWindow *parent) {
         if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) remember_centre(c);
         gtk_widget_set_visible(c->sci, on);
         gtk_widget_set_visible(c->degbtn, on);
-        gtk_widget_grab_focus(c->entry);
+        gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
         if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) keep_centre(c);
     }), c);
     g_signal_connect(c->degbtn, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
@@ -467,7 +475,7 @@ void open(GtkWindow *parent) {
         c->deg = gtk_toggle_button_get_active(t);
         gtk_button_set_label(GTK_BUTTON(t), c->deg ? "DEG" : "RAD");
         update_preview(c);
-        gtk_widget_grab_focus(c->entry);
+        gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
     }), c);
     g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
         auto *c = static_cast<Calc *>(p);
@@ -497,7 +505,7 @@ void open(GtkWindow *parent) {
     gtk_widget_add_controller(c->win, k);
     g_signal_connect(c->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<Calc *>(p); }), c);
     gtk_window_present(GTK_WINDOW(c->win));
-    gtk_widget_grab_focus(c->entry);
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
 }
 
 }  // namespace calc

@@ -3,6 +3,7 @@
 #include "stripes.hh"
 #include "sizefmt.hh"
 #include "filepanel.hh"
+#include <cmath>
 #include <utility>
 #include "dlgframe.hh"
 #include "taskbar.hh"
@@ -648,6 +649,9 @@ struct Job {
     std::atomic<guint64> items_done{0}, items_total{0}, file_done{0}, file_total{0};   // item counter and current file (bytes)
     std::vector<guint64> item_cnt;
     gint64 t0 = 0;                                  // start of the transfer (after scanning), main thread
+    gint64 line_at = 0;                             // the speed line written last (it changes twice a second)
+    guint64 line_done = 0;                          // … the bytes done then
+    double speed = 0;                               // smoothed bytes per second (main thread)
     std::atomic<bool> scanning{true}, finished{false};
     std::vector<guint64> item_size;
     std::string target_name;       // Copy As: the name of the (single) copy; empty = keep the names
@@ -1121,7 +1125,8 @@ void Job::launch() {
             ".job-pct { color: white; font-weight: 700;"
             "  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 1px rgba(0, 0, 0, 0.9); }"
             ".job-bar trough, .job-bar progress { min-height: 26px; border-radius: 6px; }"
-            ".job-small { opacity: 0.75; }");
+            ".job-small { opacity: 0.75; font-feature-settings: \"tnum\"; }"   /* digits of one width: the text does not shake */
+            "progressbar text { font-feature-settings: \"tnum\"; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(cp);
@@ -1253,28 +1258,42 @@ gboolean Job::tick(gpointer self) {
             g_free(pf);
         }
 
-        double secs = static_cast<double>(g_get_monotonic_time() - j->t0) / 1e6;
+        gint64 now = g_get_monotonic_time();
+        double secs = static_cast<double>(now - j->t0) / 1e6;
         std::string line;
+        bool write_line = true;
         if (j->bytes_mode()) {
-            char *a = fmt_size(d), *b = fmt_size(t);
-            line = std::string(a) + " of " + b;
-            g_free(a);
-            g_free(b);
-            if (secs > 1.0 && d > 0) {
-                double speed = static_cast<double>(d) / secs;
-                char *sp = fmt_size(static_cast<guint64>(speed));
-                int left = t > d ? static_cast<int>(static_cast<double>(t - d) / speed + 0.5) : 0;
-                char *tl = g_strdup_printf("   %s/s   %d:%02d left", sp, left / 60, left % 60);
-                line += tl;
-                g_free(sp);
-                g_free(tl);
+            // Twice a second, not at every tick (12 times): the numbers stay readable. The speed is smoothed over
+            // the last seconds (an FTP sends in bursts), the time left comes from it, rounded above a minute.
+            double dt = static_cast<double>(now - j->line_at) / 1e6;
+            write_line = !j->line_at || dt >= 0.5;
+            if (write_line) {
+                if (j->line_at && d >= j->line_done) {
+                    double inst = static_cast<double>(d - j->line_done) / dt;
+                    j->speed = j->speed > 0 ? j->speed + (inst - j->speed) * (1.0 - std::exp(-dt / 3.0)) : inst;
+                }
+                j->line_at = now;
+                j->line_done = d;
+                char *a = fmt_size(d), *b = fmt_size(t);
+                line = std::string(a) + " of " + b;
+                g_free(a);
+                g_free(b);
+                if (secs > 1.0 && d > 0 && j->speed > 0) {
+                    char *sp = fmt_size(static_cast<guint64>(j->speed));
+                    int left = t > d ? static_cast<int>(static_cast<double>(t - d) / j->speed + 0.5) : 0;
+                    if (left > 60) left = (left + 2) / 5 * 5;        // 1:05, 1:10 … instead of every second
+                    char *tl = g_strdup_printf("   %s/s   %d:%02d left", sp, left / 60, left % 60);
+                    line += tl;
+                    g_free(sp);
+                    g_free(tl);
+                }
             }
         } else {
             char *tl = g_strdup_printf("%" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT " items", d, t);
             line = tl;
             g_free(tl);
         }
-        gtk_label_set_text(GTK_LABEL(j->label2), line.c_str());
+        if (write_line) gtk_label_set_text(GTK_LABEL(j->label2), line.c_str());
         if (j->bytes_mode()) {
             char *fl = g_strdup_printf("Item %" G_GUINT64_FORMAT " of %" G_GUINT64_FORMAT,
                                        std::min<guint64>(j->items_done, j->items_total), static_cast<guint64>(j->items_total));
@@ -1484,13 +1503,13 @@ bool do_rename(GFile *file, const std::string &name, GtkWindow *parent) {
     return ok;
 }
 
-void rename_file(GFile *file, GtkWindow *parent, std::function<void()> on_done) {
+void rename_file(GFile *file, GtkWindow *parent, std::function<void(const std::string &)> on_done) {
     std::shared_ptr<GFile> hold(G_FILE(g_object_ref(file)), g_object_unref);
     char *base = g_file_get_basename(file);
     ask_text(parent, "Rename", "New name:", base ? base : "",
              [hold, parent, on_done](const std::string &name) {
-        do_rename(hold.get(), name, parent);
-        if (on_done) on_done();
+        bool ok = do_rename(hold.get(), name, parent);
+        if (on_done) on_done(ok ? name : std::string());   // the new name: the lister's cursor goes onto it
     });
     g_free(base);
 }
@@ -1501,7 +1520,7 @@ struct RenameRow {
     std::vector<GFile *> files;
     size_t at = 0;
     GtkWindow *parent = nullptr;
-    std::function<void()> done;
+    std::function<void(const std::string &)> done;
     ~RenameRow() { for (GFile *f : files) g_object_unref(f); }
 };
 
@@ -1512,7 +1531,7 @@ void rename_next(const std::shared_ptr<RenameRow> &row) {
     std::string title = "Rename (" + std::to_string(row->at + 1) + " of " + std::to_string(row->files.size()) + ")";
     ask_text(row->parent, title.c_str(), "New name:", base ? base : "", [row, f](const std::string &name) {
         bool ok = do_rename(f, name, row->parent);
-        if (row->done) row->done();                      // the lister shows the new name at once
+        if (row->done) row->done(ok ? name : std::string());   // the lister shows the new name at once
         if (!ok) return;                                 // a message said why: the row ends there
         ++row->at;
         // the next one when this dialog has gone
@@ -1524,7 +1543,7 @@ void rename_next(const std::shared_ptr<RenameRow> &row) {
     g_free(base);
 }
 
-void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::function<void()> on_done) {
+void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::function<void(const std::string &)> on_done) {
     auto row = std::make_shared<RenameRow>();
     for (GFile *f : files) row->files.push_back(G_FILE(g_object_ref(f)));
     row->parent = parent;

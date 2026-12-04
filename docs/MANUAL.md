@@ -32,7 +32,8 @@ configuration files see [CONFIG.md](CONFIG.md).
 
 - **Two listers.** OpusFM always shows two folders side by side. The **active** lister has a colored frame;
   most functions work on it, and the **other** lister is the target (copy, move …). **Tab** switches between them,
-  a click into a lister makes it active.
+  a click into a lister makes it active. While you **drag the divider** between them, each lister's status line shows
+  its share of the width (`Width 50 %`).
 - **Tabs.** Every lister has its own tabs (folders, or modules such as Torrents). **+** adds one, **✕** closes one,
   tabs can be dragged; **Ctrl + drag** of a tab onto a lister makes a copy of it.
 - **The path line** shows the folder; you can type into it (**Ctrl+L**). **◀ ▶** go back and forward through the
@@ -76,7 +77,8 @@ configuration files see [CONFIG.md](CONFIG.md).
   left lister, the right one in the right lister. A click on the name: left button = left lister, right button =
   right lister. The **middle button** anywhere on the column switches between your labels (DOCUMENTS) and the
   folders' own names (Documents).
-- **Column titles:** a click sorts (folders stay on top), a **right click** chooses the columns of **this tab**
+- **Column titles:** a click sorts (folders stay on top; the entry under the cursor stays where it was on the
+  screen), a **right click** chooses the columns of **this tab**
   only (*As in Settings* goes back to the default).
 
 ### Tabs and listers
@@ -114,8 +116,9 @@ With **nothing selected**, most functions take the file **under the cursor**.
   **Cancel**. Several copies wait in a queue.
 - On a conflict OpusFM asks: Overwrite / Skip / Overwrite all / Skip all / Cancel.
 - **Minimize** puts the progress window into a **strip of the main window** (where the docked player is): a small
-  chip with the name, a little bar and the percentage. Several chips stand side by side; a click on one brings its
-  window back. A question (overwrite?) brings the window back by itself.
+  chip with the name, a little bar and the percentage. The chips share the width equally (one: the left half, two:
+  a half each; their smallest width in Settings → Button bar); a click on one brings its window back. A question
+  (overwrite?) brings the window back by itself.
 - A **right click** on the Copy / Move button does the opposite direction (from the other lister here).
 
 ## 5. Renaming
@@ -297,7 +300,9 @@ shows its tab; a folder opened over a module (a path button, a disk) opens in a 
 ### Apps
 
 The installed applications by category; typing jumps, **Enter** starts one. **F5 into the Apps tab** opens the
-files selected in the other lister **with the application under the cursor** (photos → GIMP).
+files selected in the other lister **with the application under the cursor** (photos → GIMP). A **right click →
+Hide** takes an application out of the tab (nothing is uninstalled); **Hidden (n)** in the head shows them dimmed,
+a right click → **Show again** brings one back.
 
 ### Torrents
 

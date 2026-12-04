@@ -124,6 +124,7 @@ button) writes all of this for you.
 | `palette` | a palette name | the palette of the whole look (Settings → Look → Palette); empty = your own colors |
 | `settings_tab` | `1` | Settings open in a tab of the lister (Buttons then in a window of its own) |
 | `button_height` | −6 … +10 | pixels added to the height of the bar's buttons (0 = the theme's) |
+| `chip_width` | 150 … 900 | the smallest width of a chip of a minimized window in px (250 when not set) |
 
 **The path column** (beside the buttons; Settings → Tabs & Window)
 

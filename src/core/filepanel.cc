@@ -7,6 +7,7 @@
 #include "avfs.hh"
 
 #include <cstdlib>
+#include <cmath>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -722,6 +723,22 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     filter_ = GTK_FILTER(gtk_custom_filter_new(filter_visible, this, nullptr));
     GtkFilterListModel *filtered = gtk_filter_list_model_new(G_LIST_MODEL(dir_list_), filter_);
 
+    // Before the list is sorted anew (this handler runs before the sort model's): remember the cursor's entry.
+    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_)), "changed",
+        G_CALLBACK(+[](GtkSorter *, GtkSorterChange, gpointer self) {
+            auto *p = static_cast<FilePanel *>(self);
+            p->sort_keep_.clear();
+            p->sort_y_ = -1;
+            if (GFileInfo *info = p->info_at(p->cursor_)) {
+                if (!is_dotdot(info)) { const char *n = g_file_info_get_name(info); p->sort_keep_ = n ? n : ""; }
+                g_object_unref(info);
+            }
+            // where its row is on the screen: it stays there after the sort (the rows around it change)
+            GtkAdjustment *a = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(p->list_));
+            p->sort_rh_ = p->row_height();
+            if (a && p->sort_rh_ > 0 && !p->grid_mode_)
+                p->sort_y_ = p->cursor_ * p->sort_rh_ - gtk_adjustment_get_value(a);
+        }), this);
     GtkMultiSorter *sorter = gtk_multi_sorter_new();
     gtk_multi_sorter_append(sorter, GTK_SORTER(gtk_custom_sorter_new(cmp_dirs_first, nullptr, nullptr)));
     gtk_multi_sorter_append(sorter, GTK_SORTER(g_object_ref(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_)))));
@@ -749,15 +766,52 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     gtk_column_view_set_model(GTK_COLUMN_VIEW(list_), selection_);
     g_object_unref(sel);  // the column view keeps it alive
 
-    // A click on a column header sorts: the list scrolls to the top (otherwise it stays somewhere in the middle).
+    // A click on a column header sorts (the list is sorted by now): the cursor stays on its entry and the list scrolls
+    // to it; without a cursor entry the list goes to the top.
     g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_)), "changed",
         G_CALLBACK(+[](GtkSorter *, GtkSorterChange, gpointer self) {
             auto *p = static_cast<FilePanel *>(self);
+            int pos = p->sort_keep_.empty() ? -1 : p->find_position(p->sort_keep_.c_str());
+            p->sort_keep_.clear();
+            if (pos >= 0) p->cursor_ = static_cast<guint>(pos);
             if (!gtk_widget_get_mapped(p->list_)) return;
             g_idle_add(+[](gpointer s) -> gboolean {
                 auto *q = static_cast<FilePanel *>(s);
-                if (!closing_ && all_panels_.count(q))
+                if (closing_ || !all_panels_.count(q)) return G_SOURCE_REMOVE;
+                bool keep = q->cursor_ > 0 && q->cursor_ < q->n_items();
+                if (!keep) {
+                    q->sort_y_ = -1;
                     gtk_column_view_scroll_to(GTK_COLUMN_VIEW(q->list_), 0, nullptr, GTK_LIST_SCROLL_NONE, nullptr);
+                    return G_SOURCE_REMOVE;
+                }
+                q->scroll_view(q->cursor_, GTK_LIST_SCROLL_FOCUS);   // the row is built and focused (seen somewhere)
+                if (q->sort_y_ < 0 || q->grid_mode_) return G_SOURCE_REMOVE;
+                // Then, frame by frame once the list is laid out: where the focused row really is, the list moved by
+                // the difference until it stands where it stood before the sort (the list view itself keeps its old
+                // top row in place after a change, so a position set right away is taken back).
+                q->sort_ticks_ = 0;
+                gtk_widget_add_tick_callback(q->list_, [](GtkWidget *, GdkFrameClock *, gpointer d) -> gboolean {
+                    auto *p = static_cast<FilePanel *>(d);
+                    if (closing_ || !all_panels_.count(p) || ++p->sort_ticks_ > 12) { if (all_panels_.count(p)) p->sort_y_ = -1; return G_SOURCE_REMOVE; }
+                    if (p->sort_ticks_ < 2) return G_SOURCE_CONTINUE;      // the first frame: not laid out yet
+                    GtkRoot *root = gtk_widget_get_root(p->list_);
+                    GtkWidget *f = root ? gtk_root_get_focus(root) : nullptr;
+                    while (f && f != p->list_ && g_strcmp0(gtk_widget_get_css_name(f), "row") != 0) f = gtk_widget_get_parent(f);
+                    GtkAdjustment *a = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(p->list_));
+                    graphene_point_t in{0, 0}, out;
+                    if (!f || f == p->list_ || !a || !gtk_widget_compute_point(f, p->list_, &in, &out)) return G_SOURCE_CONTINUE;
+                    GtkWidget *header = gtk_widget_get_first_child(p->list_);
+                    double head = header ? gtk_widget_get_height(header) : 0;
+                    double delta = (out.y - head) - p->sort_y_;
+                    double max = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
+                    double v = std::clamp(gtk_adjustment_get_value(a) + delta, 0.0, std::max(0.0, max));
+                    if (std::fabs(v - gtk_adjustment_get_value(a)) < 1) {   // there (or as near as the list allows)
+                        p->sort_y_ = -1;
+                        return G_SOURCE_REMOVE;
+                    }
+                    gtk_adjustment_set_value(a, v);
+                    return G_SOURCE_CONTINUE;
+                }, q, nullptr);
                 return G_SOURCE_REMOVE;
             }, self);
         }), this);
@@ -934,6 +988,8 @@ FilePanel::~FilePanel() {
     if (restore_idle_) g_source_remove(restore_idle_);
     if (unsel_idle_) g_source_remove(unsel_idle_);
     if (git_timer_) g_source_remove(git_timer_);
+    if (mon_timer_) g_source_remove(mon_timer_);
+    if (mon_) { g_signal_handlers_disconnect_by_data(mon_, this); g_file_monitor_cancel(mon_); g_object_unref(mon_); }
     if (git_cancel_) { g_cancellable_cancel(git_cancel_); g_object_unref(git_cancel_); }
     g_clear_object(&cur_);
     g_clear_object(&dotdot_store_);
@@ -1623,6 +1679,7 @@ void FilePanel::load(GFile *dir) {
     else             gtk_widget_remove_css_class(path_entry_, "archive");
 
     update_dotdot();
+    watch_dir();
     // The same folder again (GTK then does not read it again and sends no "loaded"): the status line is updated
     // at once instead of staying at "Loading…" until the next click.
     GFile *had = gtk_directory_list_get_file(dir_list_);
@@ -1861,6 +1918,7 @@ std::vector<int> FilePanel::reset_columns() {
 
 gboolean FilePanel::filter_visible(gpointer item, gpointer self) {
     auto *p = static_cast<FilePanel *>(self);
+    if (!p->refilter_hide_.empty() && p->refilter_hide_.count(item)) return FALSE;
     return p->show_hidden_ || !g_file_info_get_is_hidden(G_FILE_INFO(item));
 }
 
@@ -2188,6 +2246,7 @@ void FilePanel::on_model_changed(GListModel *, guint, guint, guint, gpointer sel
     auto *p = static_cast<FilePanel *>(self);
     if (gtk_directory_list_is_loading(p->dir_list_)) return;
     p->update_status();
+    p->try_follow();                                     // a renamed entry has appeared under its new name
     p->schedule_git();                                   // a file changed: its Git status may have changed too
 
     // Rows are rebuilt when the directory changes (a file appears, ...), which drops
@@ -2201,6 +2260,115 @@ void FilePanel::on_model_changed(GListModel *, guint, guint, guint, gpointer sel
     }
 }
 
+// The height of one row of the list: a row widget of its list view (the rows are equally high).
+double FilePanel::row_height() const {
+    if (!list_) return 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(list_); c; c = gtk_widget_get_next_sibling(c)) {
+        if (g_strcmp0(gtk_widget_get_css_name(c), "listview") != 0) continue;
+        for (GtkWidget *r = gtk_widget_get_first_child(c); r; r = gtk_widget_get_next_sibling(r))
+            if (g_strcmp0(gtk_widget_get_css_name(r), "row") == 0 && gtk_widget_get_visible(r)) {
+                int h = gtk_widget_get_height(r);
+                if (h > 0) return h;
+            }
+    }
+    return 0;
+}
+
+// A local folder: files changed in it (written to the end, attributes) are read again a moment later.
+void FilePanel::watch_dir() {
+    if (mon_) { g_signal_handlers_disconnect_by_data(mon_, this); g_file_monitor_cancel(mon_); g_clear_object(&mon_); }
+    if (mon_timer_) { g_source_remove(mon_timer_); mon_timer_ = 0; }
+    mon_names_.clear();
+    if (!cur_ || !g_file_is_native(cur_) || in_archive_) return;
+    mon_ = g_file_monitor_directory(cur_, G_FILE_MONITOR_NONE, nullptr, nullptr);
+    if (!mon_) return;
+    g_signal_connect(mon_, "changed", G_CALLBACK(+[](GFileMonitor *, GFile *f, GFile *, GFileMonitorEvent ev, gpointer self) {
+        // only a finished write (and changed permissions …): not every piece of a file being written, which would
+        // read it and make its thumbnail again and again (a big video copied into the folder)
+        if (ev != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && ev != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED) return;
+        auto *p = static_cast<FilePanel *>(self);
+        char *base = g_file_get_basename(f);
+        if (base) p->mon_names_.insert(base);
+        g_free(base);
+        if (!p->mon_timer_)                               // a file written in many pieces: once, a moment later
+            p->mon_timer_ = g_timeout_add_once(300, [](gpointer d) {
+                auto *q = static_cast<FilePanel *>(d);
+                q->mon_timer_ = 0;
+                q->refresh_written();
+            }, p);
+    }), this);
+}
+
+// The files written meanwhile: their information (size, time …) read again and their rows shown anew.
+void FilePanel::refresh_written() {
+    std::set<std::string> names;
+    names.swap(mon_names_);
+    if (closing_ || !cur_ || gtk_directory_list_is_loading(dir_list_)) return;
+    GListModel *m = G_LIST_MODEL(selection_);
+    std::string at;                                       // the cursor's entry (rows may move: sorted by size …)
+    if (GFileInfo *ci = info_at(cursor_)) {
+        if (!is_dotdot(ci)) { const char *n = g_file_info_get_name(ci); at = n ? n : ""; }
+        g_object_unref(ci);
+    }
+    std::set<std::string> selected;
+    for (const std::string &name : names) {
+        int pos = find_position(name.c_str());
+        if (pos < 0) continue;                            // not shown (hidden, or gone again)
+        GFile *f = g_file_get_child(cur_, name.c_str());
+        GFileInfo *fresh = g_file_query_info(f, kAttributes, G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+        g_object_unref(f);
+        if (!fresh) continue;
+        auto *info = G_FILE_INFO(g_list_model_get_item(m, static_cast<guint>(pos)));
+        // attribute by attribute into the list's own object (it keeps what GTK and we added, e.g. standard::file)
+        char **attrs = g_file_info_list_attributes(fresh, nullptr);
+        for (char **a = attrs; a && *a; ++a) {
+            GFileAttributeType type;
+            gpointer value = nullptr;
+            if (g_file_info_get_attribute_data(fresh, *a, &type, &value, nullptr))
+                g_file_info_set_attribute(info, *a, type, value);
+        }
+        g_strfreev(attrs);
+        g_object_unref(fresh);
+        if (gtk_selection_model_is_selected(selection_, static_cast<guint>(pos))) selected.insert(name);
+        refilter_hide_.insert(info);
+        g_object_unref(info);                             // the directory list still holds it
+    }
+    if (refilter_hide_.empty()) return;
+    // GTK reuses a row for the same object, so its cells would not be filled again: the changed entries leave the
+    // list for a moment and come back (new rows, and in their sorted place, e.g. by size)
+    gtk_filter_changed(filter_, GTK_FILTER_CHANGE_MORE_STRICT);
+    refilter_hide_.clear();
+    gtk_filter_changed(filter_, GTK_FILTER_CHANGE_LESS_STRICT);
+    for (const std::string &name : selected)              // the selection as it was
+        if (int pos = find_position(name.c_str()); pos >= 0) gtk_selection_model_select_item(selection_, static_cast<guint>(pos), FALSE);
+    if (!at.empty())
+        if (int pos = find_position(at.c_str()); pos >= 0) cursor_ = static_cast<guint>(pos);
+    update_status();                                      // the sum of the sizes
+}
+
+void FilePanel::follow_name(const std::string &name) {
+    if (name.empty()) return;
+    follow_ = name;
+    follow_until_ = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;   // the file monitor tells within a moment
+    pending_select_ = name;                              // a folder read again (servers): after its load
+    try_follow();                                        // already there (e.g. the monitor was quicker)
+}
+
+// The awaited entry is in the list: the cursor (and the selection) onto it, the list scrolled to it.
+void FilePanel::try_follow() {
+    if (follow_.empty()) return;
+    if (g_get_monotonic_time() > follow_until_) { follow_.clear(); return; }
+    int pos = find_position(follow_.c_str());
+    if (pos < 0) return;
+    follow_.clear();
+    cursor_ = static_cast<guint>(pos);                   // the cursor restored after the change (on_model_changed) too
+    g_idle_add_once([](gpointer s) {                     // not inside the model's change: the rows are rebuilt first
+        auto *q = static_cast<FilePanel *>(s);
+        if (closing_ || !all_panels_.count(q) || q->cursor_ >= q->n_items()) return;
+        q->select_position(q->cursor_);
+    }, this);
+}
+
 void FilePanel::on_selection_changed(GtkSelectionModel *m, guint position, guint n, gpointer self) {
     auto *p = static_cast<FilePanel *>(self);
     if (n == 1 && gtk_selection_model_is_selected(m, position)) p->cursor_ = position;   // a click
@@ -2212,8 +2380,18 @@ void FilePanel::on_selection_changed(GtkSelectionModel *m, guint position, guint
     p->update_status();
 }
 
+void FilePanel::show_width_share(int pct) {
+    width_share_ = pct;
+    update_status();
+}
+
 void FilePanel::update_status() {
     if (closing_) return;                                // the window is going: its labels and lists may be gone
+    if (width_share_ >= 0) {                             // the divider is being dragged: this lister's share only
+        std::string t = "Width " + std::to_string(width_share_) + " %";
+        gtk_label_set_text(GTK_LABEL(status_), t.c_str());
+        return;
+    }
     GListModel *m = G_LIST_MODEL(selection_);
     guint n = g_list_model_get_n_items(m);
     guint first = (has_dotdot_ && n > 0) ? 1 : 0;       // the ".." row is not an entry

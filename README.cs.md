@@ -183,8 +183,10 @@ Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colors → Bo
 | Delete | do koše (ptá se) |
 
 Operace běží na pozadí, s oknem průběhu a tlačítkem Cancel. Tlačítko **Minimize** okno schová do lišty v hlavním
-okně (tam, kde je zadokovaný přehrávač): malý čip s názvem, proužkem a procenty; víc čipů stojí vedle sebe jako
-záložky, klik na čip okno vrátí. Když se kopírování na něco ptá (přepsat?), okno se vrátí samo; po skončení čip zmizí. Při konfliktu se program zeptá
+okně (tam, kde je zadokovaný přehrávač): malý čip s názvem, proužkem a procenty; čipy se dělí o šířku rovným
+dílem (jeden: levá polovina, dva: každý polovina), název dostane tolik místa, kolik potřebuje, proužek zbytek; klik
+na čip okno vrátí. Nejmenší šířku čipu nastavíš v Settings → Button bar (`chip_width=`). Rychlost a zbývající čas
+jsou vyhlazené a mění se dvakrát za sekundu. Když se kopírování na něco ptá (přepsat?), okno se vrátí samo; po skončení čip zmizí. Při konfliktu se program zeptá
 (Overwrite / Skip / Overwrite all / Skip all / Cancel). Složky se kopírují rekurzivně, symlinky zůstávají
 symlinky, atributy se zachovají. Po dokončení se oba panely hned znovu načtou a kurzor zůstane, kde byl.
 Pravý klik na tlačítko operace dělá opačný směr (druhý panel → aktivní).
@@ -427,6 +429,9 @@ aplikace abecedně. Psaním skočíš na aplikaci („gim“ → GIMP), **Enter 
 
 **F5 do záložky Apps** otevře soubory vybrané ve druhém listeru **v aplikaci pod kurzorem** – vybereš fotky, kurzor
 v Apps stojí na GIMPu, F5 a fotky se otevřou v GIMPu. Velikost ikon se řídí volbou *Size of the grid*.
+
+**Pravý klik** na aplikaci → **Hide**: aplikace se přestane ukazovat (nic se neodinstaluje; uloženo v
+`~/.config/opusfm/apps-hidden`). **Hidden (n)** v hlavičce ukáže skryté zešedle; pravý klik → **Show again** ji vrátí.
 
 ## Torrenty (záložka Torrents)
 

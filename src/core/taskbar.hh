@@ -28,4 +28,8 @@ GtkWidget *button(GtkWindow *win, const std::string &title, GtkWidget *bar);
 // the window is minimised later.
 void set_title(GtkWindow *win, const std::string &title);
 
+// The smallest width of a chip in px (Settings → Button bar; 0 = the default 250); the chips share the strip
+// equally and are never narrower. The chips shown change at once.
+void set_chip_width(int px);
+
 }  // namespace taskbar

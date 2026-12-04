@@ -32,6 +32,8 @@ public:
     void set_directory(GFile *dir);   // does not take ownership
     void reload();                    // re-read the current directory
     void reveal(GFile *file);         // show the directory of `file` and put the cursor / selection on it
+    void show_width_share(int pct);   // while the divider is dragged: "52 %" in the status line (-1 = the status again)
+    void follow_name(const std::string &name);   // the cursor onto this entry when it appears (a rename: its new name)
     GFile *current_dir() const { return cur_; }  // not owned
     bool in_archive() const { return in_archive_; }   // browsing inside an AVFS archive
     GtkWindow *window() const { return root_ ? GTK_WINDOW(gtk_widget_get_root(root_)) : nullptr; }
@@ -297,5 +299,22 @@ private:
     GFile       *cur_ = nullptr;
     bool         show_hidden_ = false;
     std::string  pending_select_;      // name to select after the next load
+    std::string  follow_;              // follow_name: the entry still awaited
+    gint64       follow_until_ = 0;    // … until then (monotonic µs)
+    std::string  sort_keep_;           // the cursor's entry while the list is sorted anew
+    double       sort_y_ = -1;         // … its row's place in the view (px from the top of the list; -1 = unknown)
+    double       sort_rh_ = 0;         // … the height of a row
+    int          sort_ticks_ = 0;      // frames waited for the sorted list
+    double       row_height() const;   // of the list's rows (0 = none shown)
+    void try_follow();
+    // GTK's directory list adds a new file at once but never reads it again: a file written after it appeared
+    // (a screenshot, a download) kept the size 0. A monitor of our own reads such files again (watch_dir).
+    GFileMonitor *mon_ = nullptr;
+    guint         mon_timer_ = 0;
+    std::set<std::string> mon_names_;    // files written meanwhile (read again by refresh_written)
+    std::set<gpointer> refilter_hide_;   // refresh_written: out of the list for a moment (their rows are built anew)
+    void watch_dir();
+    void refresh_written();
+    int          width_share_ = -1;    // show_width_share
     std::function<void(FilePanel *)> on_focus_;
 };

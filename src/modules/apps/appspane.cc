@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <fstream>
 #include <map>
+#include <set>
 
 namespace appspane {
 
@@ -46,8 +48,29 @@ std::string category_of(GAppInfo *a) {
     return "Other";
 }
 
+// Applications hidden by a right click ("Hide"): their desktop ids, one per line, in ~/.config/opusfm/apps-hidden.
+std::string hidden_file() { return std::string(g_get_user_config_dir()) + "/opusfm/apps-hidden"; }
+
+std::set<std::string> load_hidden() {
+    std::set<std::string> out;
+    std::ifstream in(hidden_file());
+    for (std::string line; std::getline(in, line);)
+        if (!line.empty()) out.insert(line);
+    return out;
+}
+
+void save_hidden(const std::set<std::string> &ids) {
+    g_mkdir_with_parents((std::string(g_get_user_config_dir()) + "/opusfm").c_str(), 0700);
+    std::ofstream out(hidden_file(), std::ios::trunc);
+    for (const auto &id : ids) out << id << "\n";
+}
+
+std::string app_id(GAppInfo *a) { const char *id = g_app_info_get_id(a); return id ? id : ""; }
+
 struct View {
     FilePanel *panel = nullptr;
+    bool show_hidden = false;              // "Hidden (n)" in the head: the hidden ones shown too (dimmed), to bring back
+    GtkWidget *hidden_btn = nullptr;
     std::string category;                  // "" = the top (categories + all applications)
     GtkWidget *root = nullptr, *flow = nullptr, *title = nullptr;
     std::string typed;
@@ -169,8 +192,25 @@ void add_child(View *v, GtkWidget *content, const char *kind, const std::string 
 void fill(View *v) {
     while (GtkWidget *c = gtk_widget_get_first_child(v->flow)) gtk_flow_box_remove(GTK_FLOW_BOX(v->flow), c);
     std::vector<GAppInfo *> apps = all_apps();
+    std::set<std::string> hidden = load_hidden();
+    size_t n_hidden = 0;
+    if (!hidden.empty()) {                          // the hidden ones out (or only marked, while they are shown)
+        std::vector<GAppInfo *> keep;
+        for (GAppInfo *a : apps) {
+            bool h = hidden.count(app_id(a)) > 0;
+            if (h) ++n_hidden;
+            if (h && !v->show_hidden) g_object_unref(a);
+            else keep.push_back(a);
+        }
+        apps.swap(keep);
+    }
+    if (n_hidden == 0) v->show_hidden = false;
+    gtk_widget_set_visible(v->hidden_btn, n_hidden > 0);
+    gtk_button_set_label(GTK_BUTTON(v->hidden_btn),
+                         ((v->show_hidden ? "Hide again (" : "Hidden (") + std::to_string(n_hidden) + ")").c_str());
     std::string title = v->category.empty() ? "Applications" : "Applications: " + v->category;
-    gtk_label_set_text(GTK_LABEL(v->title), (title + "  ·  " + std::to_string(apps.size()) + " installed").c_str());
+    gtk_label_set_text(GTK_LABEL(v->title), (title + "  ·  " + std::to_string(apps.size() - (v->show_hidden ? n_hidden : 0)) +
+                                             " shown").c_str());
     v->panel->set_chat_title(v->category.empty() ? "Apps" : "Apps: " + v->category);
     if (!v->category.empty()) {
         add_child(v, tile("..", nullptr, "go-up", "Back to all applications (BackSpace)"), "up", "..");
@@ -190,10 +230,58 @@ void fill(View *v) {
                   g_app_info_get_display_name(a));
         GtkWidget *last = gtk_widget_get_last_child(v->flow);
         g_object_set_data_full(G_OBJECT(last), "app", g_object_ref(a), g_object_unref);
+        if (hidden.count(app_id(a))) gtk_widget_add_css_class(last, "apps-hidden");
     }
     for (GAppInfo *a : apps) g_object_unref(a);
     if (GtkFlowBoxChild *first = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(v->flow), 0))
         gtk_flow_box_select_child(GTK_FLOW_BOX(v->flow), first);
+}
+
+// A right click on an application: "Hide" (or "Show again" for a hidden one shown now); saved at once.
+void app_menu(View *v, GtkFlowBoxChild *child, double x, double y) {
+    auto *a = static_cast<GAppInfo *>(g_object_get_data(G_OBJECT(child), "app"));
+    if (!a) return;
+    gtk_flow_box_select_child(GTK_FLOW_BOX(v->flow), child);
+    std::string id = app_id(a);
+    if (id.empty()) return;
+    bool is_hidden = load_hidden().count(id) > 0;
+    graphene_point_t in{static_cast<float>(x), static_cast<float>(y)}, out;
+    if (!gtk_widget_compute_point(v->flow, v->root, &in, &out)) return;
+    GtkWidget *pop = gtk_popover_new();
+    gtk_widget_set_parent(pop, v->root);                 // not the flow box: fill() empties it
+    gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+    GdkRectangle r = {static_cast<int>(out.x), static_cast<int>(out.y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(pop), &r);
+    gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
+    GtkWidget *b = gtk_button_new_with_label(is_hidden ? "Show again" : "Hide");
+    gtk_widget_add_css_class(b, "flat");
+    gtk_widget_set_tooltip_text(b, is_hidden ? "It is shown in the Apps tab again"
+                                             : "Not shown in the Apps tab any more (nothing is uninstalled); "
+                                               "\"Hidden\" in the head shows it again");
+    g_object_set_data_full(G_OBJECT(b), "id", g_strdup(id.c_str()), g_free);
+    g_object_set_data(G_OBJECT(b), "pop", pop);
+    g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer) {
+        std::string id = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "id"));
+        std::set<std::string> h = load_hidden();
+        if (!h.erase(id)) h.insert(id);
+        save_hidden(h);
+        auto *pop = GTK_WIDGET(g_object_get_data(G_OBJECT(btn), "pop"));
+        g_object_set_data(G_OBJECT(pop), "refill", GINT_TO_POINTER(1));
+        gtk_popover_popdown(GTK_POPOVER(pop));
+    }), v);
+    gtk_popover_set_child(GTK_POPOVER(pop), b);
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer vp) {
+        g_object_set_data(G_OBJECT(pp), "view", vp);
+        g_idle_add_once([](gpointer w) {
+            bool refill = g_object_get_data(G_OBJECT(w), "refill") != nullptr;
+            auto *v = static_cast<View *>(g_object_get_data(G_OBJECT(w), "view"));
+            GtkWidget *parent = gtk_widget_get_parent(GTK_WIDGET(w));
+            if (parent) gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+            if (refill && parent) fill(v);                // the tab is still there (its root was the parent)
+        }, g_object_ref(pp));
+    }), v);
+    gtk_popover_popup(GTK_POPOVER(pop));
 }
 
 void on_folder(GtkButton *, gpointer vp) { static_cast<View *>(vp)->panel->close_chat(); }
@@ -211,7 +299,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
             ".apps-head { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.15); }"
             ".apps-head .title { font-weight: 700; }"
             ".apps-tile { padding: 6px; }"
-            ".apps-flow > flowboxchild { border-radius: 8px; padding: 2px; }");
+            ".apps-flow > flowboxchild { border-radius: 8px; padding: 2px; }"
+            ".apps-flow > flowboxchild.apps-hidden { opacity: 0.4; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(cp);
@@ -231,6 +320,16 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     GtkWidget *hint = gtk_label_new("Enter starts · F5 in the other lister opens its selected files in the application here");
     gtk_widget_add_css_class(hint, "dim-label");
     gtk_box_append(GTK_BOX(head), hint);
+    v->hidden_btn = gtk_button_new_with_label("Hidden");
+    gtk_widget_add_css_class(v->hidden_btn, "flat");
+    gtk_widget_set_tooltip_text(v->hidden_btn, "The applications hidden by a right click: shown dimmed, a right click "
+                                               "on one shows it again");
+    g_signal_connect(v->hidden_btn, "clicked", G_CALLBACK(+[](GtkButton *, gpointer vp) {
+        auto *v = static_cast<View *>(vp);
+        v->show_hidden = !v->show_hidden;
+        fill(v);
+    }), v);
+    gtk_box_append(GTK_BOX(head), v->hidden_btn);
     GtkWidget *fold = gtk_button_new_from_icon_name("opusfm-folder-symbolic");
     gtk_widget_add_css_class(fold, "flat");
     gtk_widget_set_tooltip_text(fold, "Close: this tab shows a folder again");
@@ -251,6 +350,16 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
     g_signal_connect(k, "key-pressed", G_CALLBACK(on_key), v);
     gtk_widget_add_controller(v->flow, k);
+    GtkGesture *rc = gtk_gesture_click_new();                    // right click: Hide / Show again
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
+    g_signal_connect(rc, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double x, double y, gpointer vp) {
+        auto *v = static_cast<View *>(vp);
+        if (GtkFlowBoxChild *c = gtk_flow_box_get_child_at_pos(GTK_FLOW_BOX(v->flow), static_cast<int>(x), static_cast<int>(y))) {
+            gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+            app_menu(v, c, x, y);
+        }
+    }), v);
+    gtk_widget_add_controller(v->flow, GTK_EVENT_CONTROLLER(rc));
     GtkWidget *sw = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), v->flow);

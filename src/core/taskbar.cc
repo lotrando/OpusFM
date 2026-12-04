@@ -1,6 +1,7 @@
 // taskbar – see taskbar.hh.
 #include "taskbar.hh"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -9,6 +10,12 @@ namespace taskbar {
 namespace {
 
 GtkWidget *g_host = nullptr;
+GtkWidget *g_filler = nullptr;                          // the empty second half beside a single chip
+int g_chip_w = 250;                                     // set_chip_width: the smallest width of a chip
+
+// The chips share the strip equally (one chip: the left half, two: a half each, split in the middle of the window);
+// a chip is never narrower than the setting. Inside it the name gets as much as it needs, the bar the rest.
+void size_chip(GtkWidget *chip) { gtk_widget_set_size_request(chip, g_chip_w, -1); }
 
 void ensure_css() {
     static bool done = false;
@@ -16,8 +23,8 @@ void ensure_css() {
     done = true;
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
-        ".task-bar { padding: 3px 6px; }"
-        ".task-chip { padding: 2px 10px; min-height: 0; }"
+        ".task-bar { padding: 7px 4px 0 4px; }"   /* the same edge as the buttons below; as far from the listers as from the buttons */
+        ".task-chip { padding: 4px 12px; }"   /* the theme's button (as the buttons of the bar); main.cc adds their height and font */
         ".task-chip progressbar trough, .task-chip progressbar progress { min-height: 6px; border-radius: 3px; }"
         ".task-chip .task-pct { font-feature-settings: \"tnum\"; opacity: 0.8; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
@@ -26,7 +33,20 @@ void ensure_css() {
 }
 
 void update_visible() {
-    if (g_host) gtk_widget_set_visible(g_host, gtk_widget_get_first_child(g_host) != nullptr);
+    if (!g_host) return;
+    int n = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(g_host); c; c = gtk_widget_get_next_sibling(c))
+        if (c != g_filler) ++n;
+    if (!g_filler) {
+        g_filler = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        g_object_ref_sink(g_filler);
+    }
+    bool want = n == 1;
+    if (want != (gtk_widget_get_parent(g_filler) == g_host)) {
+        if (want) gtk_box_append(GTK_BOX(g_host), g_filler);
+        else gtk_box_remove(GTK_BOX(g_host), g_filler);
+    }
+    gtk_widget_set_visible(g_host, n > 0);
 }
 
 // The chip of a window (or null).
@@ -58,6 +78,7 @@ void set_host(GtkWidget *box) {
     g_host = box;
     gtk_widget_add_css_class(box, "task-bar");
     gtk_box_set_spacing(GTK_BOX(box), 6);
+    gtk_box_set_homogeneous(GTK_BOX(box), TRUE);          // equal parts
     update_visible();
 }
 
@@ -80,10 +101,16 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *name = gtk_label_new(title.c_str());
     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_MIDDLE);
-    gtk_label_set_max_width_chars(GTK_LABEL(name), 28);
+    // the name first: as much of it as fits (up to 34 letters); the bar takes the rest of the chip, at least 40 px.
+    // The chip keeps one width, so a short name gets a long bar.
+    gtk_label_set_xalign(GTK_LABEL(name), 0.0f);
+    gtk_label_set_max_width_chars(GTK_LABEL(name), 200);  // the whole name when there is room (ellipsized when not)
     g_object_set_data(G_OBJECT(chip), "name", name);
+    gtk_widget_set_hexpand(chip, TRUE);
+    size_chip(chip);
     GtkWidget *mini = gtk_progress_bar_new();
-    gtk_widget_set_size_request(mini, 70, -1);
+    gtk_widget_set_size_request(mini, 40, -1);
+    gtk_widget_set_hexpand(mini, TRUE);
     gtk_widget_set_valign(mini, GTK_ALIGN_CENTER);
     GtkWidget *pct = gtk_label_new("…");
     gtk_widget_add_css_class(pct, "task-pct");
@@ -111,6 +138,7 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     // a hidden modal window must not keep the main window blocked
     g_object_set_data(G_OBJECT(win), "task-modal", GINT_TO_POINTER(gtk_window_get_modal(win) ? 1 : 0));
     gtk_window_set_modal(win, FALSE);
+    if (g_filler && gtk_widget_get_parent(g_filler) == g_host) gtk_box_remove(GTK_BOX(g_host), g_filler);
     gtk_box_append(GTK_BOX(g_host), chip);
     update_visible();
     gtk_widget_set_visible(GTK_WIDGET(win), FALSE);
@@ -124,6 +152,13 @@ void set_title(GtkWindow *win, const std::string &title) {
             gtk_label_set_text(GTK_LABEL(name), title.c_str());
         gtk_widget_set_tooltip_text(chip, (title + "\nClick: show the window again").c_str());
     }
+}
+
+void set_chip_width(int px) {
+    g_chip_w = px > 0 ? std::clamp(px, 150, 900) : 250;
+    if (!g_host) return;
+    for (GtkWidget *c = gtk_widget_get_first_child(g_host); c; c = gtk_widget_get_next_sibling(c))
+        if (c != g_filler) size_chip(c);
 }
 
 GtkWidget *button(GtkWindow *win, const std::string &title, GtkWidget *bar) {
