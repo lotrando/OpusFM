@@ -109,6 +109,7 @@ struct Config {
     std::string path_icon_dev;                     // "1" = icons of the devices on the path column (USB, CD, disk, FTP …)
     std::string path_icon_dir;                     // "1" = folder icons on the directory buttons of the path column
     std::string place_tab;                         // "0" = the path column buttons open in the current tab (default: a new tab)
+    std::string apps_icon;                         // the icons of the Apps tab in px (Ctrl + wheel there; "" = by the grid size)
     std::string path_click;                        // "active" = a path button opens in the active lister only (default: left click = left lister, right click = right)
     std::string path_arrows;                       // "0" = path buttons without the ◀ ▶ parts (default on)
     std::string path_names;                        // "1" = directory buttons show the folder's own name ("Documents")

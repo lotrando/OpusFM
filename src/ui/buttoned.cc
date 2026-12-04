@@ -32,6 +32,9 @@ struct Editor {
     // search and duplicates: the buttons found (bank key, slot, side) are marked in the grids; results lists them
     GtkWidget *search = nullptr, *results = nullptr;
     std::set<std::tuple<int, int, int>> found, dups;
+    // Undo: the whole configuration as it was before each change (a drop, Apply, Restore, banks, size)
+    std::vector<bcfg::Config> undo, redo;          // redo: what Undo took back (a new change empties it)
+    GtkWidget *undo_btn = nullptr, *redo_btn = nullptr;
 };
 Editor *ed = nullptr;
 
@@ -139,6 +142,39 @@ GtkWidget *command_dropdown() {
 
 void say(const std::string &text) { gtk_label_set_text(GTK_LABEL(ed->status), text.c_str()); }
 
+// Before a change: keep the configuration as it is now, for Undo (the last 50 changes).
+void undo_buttons() {
+    if (ed->undo_btn) gtk_widget_set_sensitive(ed->undo_btn, !ed->undo.empty());
+    if (ed->redo_btn) gtk_widget_set_sensitive(ed->redo_btn, !ed->redo.empty());
+}
+
+void remember() {
+    ed->undo.push_back(*ed->host.config);
+    if (ed->undo.size() > 50) ed->undo.erase(ed->undo.begin());
+    ed->redo.clear();                                  // a new change: the steps taken back are gone
+    undo_buttons();
+}
+
+void refresh_grids();
+void select_slot(int slot);
+
+// Undo: the configuration before the last change comes back, is saved and the bar rebuilt.
+// Undo (back = true) / Redo: the configuration of the other list comes back, is saved and the bar rebuilt.
+void step(bool back) {
+    if (!ed) return;
+    auto &from = back ? ed->undo : ed->redo, &to = back ? ed->redo : ed->undo;
+    if (from.empty()) return;
+    to.push_back(*ed->host.config);
+    *ed->host.config = from.back();
+    from.pop_back();
+    undo_buttons();
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    if (ed->bank > ed->host.banks()) ed->bank = 0;     // a bank that came back / went away
+    select_slot(ed->slot);
+    say(ok ? (back ? "Undone." : "Redone.") : "Cannot save: " + err);
+}
+
 // The last "bank" of the selector is the column of path buttons.
 bool is_path() { return ed->bank >= ed->host.banks(); }
 int key() { return is_path() ? bcfg::kPathBank : ed->bank; }
@@ -179,6 +215,7 @@ void spring_stop() {
 struct Drop { int from, fside, to, tside; bool copy; int fbank = -1, tbank = -1; };
 
 void do_drop(const Drop &d) {
+    if (!(d.from == d.to && d.fside == d.tside && d.fbank == d.tbank)) remember();
     if (d.fbank >= 0 && d.tbank >= 0 && d.fbank != d.tbank) {   // into another bank (turned while dragging)
         ed->host.make_owned();
         if (d.copy) ed->host.config->copy_across(d.fbank, d.from, d.tbank, d.to);
@@ -617,6 +654,7 @@ void on_apply(GtkButton *apply_btn, gpointer) {
     bcfg::Override n = cur ? *cur : bcfg::Override{};
     ButtonSpec base = ed->host.base(key(), ed->slot);
     if (!read_side(0, base, n.side[0]) || !read_side(1, base, n.side[1])) return;
+    remember();
 
     if (n.any() || ed->host.config->owned) ed->host.config->get(key(), ed->slot) = n;
     else ed->host.config->drop(key(), ed->slot);
@@ -631,6 +669,7 @@ void on_apply(GtkButton *apply_btn, gpointer) {
 
 void on_reset(GtkButton *, gpointer) {
     if (ed->slot < 0) { say("Select a button first."); return; }
+    remember();
     if (ed->host.config->owned) {
         // The button as it is in the built-in default set (same row and column); empty where the default has none.
         bcfg::Override o{};
@@ -671,6 +710,7 @@ void on_size(GtkSpinButton *, gpointer) {
     int r = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ed->rows_spin));
     int c = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ed->cols_spin));
     if (r == ed->host.rows() && c == ed->host.cols()) return;
+    remember();
     ed->host.make_owned();
     ed->host.config->resize(r, c);
     std::string err;
@@ -680,6 +720,7 @@ void on_size(GtkSpinButton *, gpointer) {
 }
 
 void on_add_bank(GtkButton *, gpointer) {
+    remember();
     ed->host.make_owned();
     ed->host.config->set_banks(ed->host.config->banks + 1);
     ed->bank = ed->host.config->banks - 1;
@@ -692,6 +733,7 @@ void on_add_bank(GtkButton *, gpointer) {
 void on_remove_bank(GtkButton *, gpointer) {
     if (is_path()) { say("The column of path buttons cannot be removed."); return; }
     if (ed->host.banks() <= 1) { say("At least one bank is needed."); return; }
+    remember();
     ed->host.make_owned();
     ed->host.config->remove_bank(ed->bank);
     ed->bank = std::min(ed->bank, ed->host.config->banks - 1);
@@ -907,12 +949,44 @@ GtkWidget *build(const Host &host) {
     ed->status = gtk_label_new("");
     gtk_widget_set_hexpand(ed->status, TRUE);
     gtk_widget_set_halign(ed->status, GTK_ALIGN_START);
-    GtkWidget *apply = gtk_button_new_with_label("Apply");
+    GtkWidget *apply = gtk_button_new_with_label("Apply both");
+    gtk_widget_set_tooltip_text(apply, "Saves both forms of the selected button: its left click and its right click. "
+                                       "Changes in the forms not applied are lost when another button is selected; "
+                                       "dragging, banks and the grid size are saved at once");
     GtkWidget *reset = gtk_button_new_with_label("Restore original");
+    ed->undo_btn = gtk_button_new_with_label("Undo");
+    gtk_widget_set_tooltip_text(ed->undo_btn, "Takes back the last change: a dragged button, Apply, Restore original, "
+                                              "a bank or the size of the grid (Ctrl+Z; each change is saved at once)");
+    gtk_widget_set_sensitive(ed->undo_btn, FALSE);
+    g_signal_connect(ed->undo_btn, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) { step(true); }), nullptr);
+    ed->redo_btn = gtk_button_new_with_label("Redo");
+    gtk_widget_set_tooltip_text(ed->redo_btn, "Does again what Undo took back (Ctrl+Shift+Z)");
+    gtk_widget_set_sensitive(ed->redo_btn, FALSE);
+    g_signal_connect(ed->redo_btn, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) { step(false); }), nullptr);
+    {   // Ctrl+Z anywhere in the editor (a text field keeps its own Ctrl+Z for its text)
+        GtkEventController *sc = gtk_shortcut_controller_new();
+        gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(sc),
+            gtk_shortcut_new(gtk_shortcut_trigger_parse_string("<Control>z"),
+                             gtk_callback_action_new(+[](GtkWidget *, GVariant *, gpointer) -> gboolean {
+                                 if (!ed || ed->undo.empty()) return FALSE;
+                                 step(true);
+                                 return TRUE;
+                             }, nullptr, nullptr)));
+        gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(sc),
+            gtk_shortcut_new(gtk_shortcut_trigger_parse_string("<Control><Shift>z"),
+                             gtk_callback_action_new(+[](GtkWidget *, GVariant *, gpointer) -> gboolean {
+                                 if (!ed || ed->redo.empty()) return FALSE;
+                                 step(false);
+                                 return TRUE;
+                             }, nullptr, nullptr)));
+        gtk_widget_add_controller(root, sc);
+    }
     gtk_widget_add_css_class(apply, "suggested-action");
     g_signal_connect(apply, "clicked", G_CALLBACK(on_apply), nullptr);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_reset), nullptr);
     gtk_box_append(GTK_BOX(row), ed->status);
+    gtk_box_append(GTK_BOX(row), ed->undo_btn);
+    gtk_box_append(GTK_BOX(row), ed->redo_btn);
     gtk_box_append(GTK_BOX(row), reset);
     if (host.close) {                            // dialog style: Close first, the main action (Apply) last
         GtkWidget *cl = gtk_button_new_with_label("Close");
@@ -921,7 +995,7 @@ GtkWidget *build(const Host &host) {
         gtk_box_append(GTK_BOX(row), cl);
     }
     gtk_box_append(GTK_BOX(row), apply);
-    for (GtkWidget *b : {reset, apply}) gtk_widget_set_size_request(b, 88, -1);
+    for (GtkWidget *b : {ed->undo_btn, ed->redo_btn, reset, apply}) gtk_widget_set_size_request(b, 88, -1);
     gtk_box_append(GTK_BOX(root), row);
 
     g_signal_connect(root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {

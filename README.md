@@ -414,7 +414,9 @@ alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the
 ## Applications (Apps tab)
 
 **`apps`** opens a tab with the **installed applications** (from the same `.desktop` files as your menu):
-categories as folders on top, then all applications. Typing jumps, **Enter** starts one.
+the categories as buttons in a bar on top (All, Accessories, Development …; a click shows one), the applications under it. Typing jumps, **Enter** starts one. The **status line** (as in the lister) shows the
+selected application: its command and its `.desktop` file. **Ctrl + wheel** makes the
+icons bigger or smaller (the size is kept; `apps_icon=` in `[ui]`).
 
 **F5 into the Apps tab** opens the files selected in the other lister **in the application under the cursor**:
 select photos, put the cursor on GIMP, F5, and they open in GIMP.
@@ -607,9 +609,12 @@ presets 600 … 775, 666 and 777.
 Click a button in the preview and edit its **left** and **right** function: label, text and background color,
 function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
 *Restore original* resets a button. The function `buttons_editor` opens this page in its own window from a button
-(parameter: its size, e.g. `1400x1000`). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
+(parameter: its size, e.g. `1400x1000`; empty = 2100x1310, smaller on a small screen). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
 the buttons found are framed green, the list under it shows where (a click goes there). **Duplicates**
 frames red the buttons that have the same function as another one (labels and colors may differ) and lists them.
+Dragging, banks and the grid size are saved at once; the forms of the selected button (left and right click) are
+saved together with **Apply both**. **Undo** (Ctrl+Z) takes the changes back one by one (up to 50), **Redo**
+(Ctrl+Shift+Z) does them again.
 
 | Function type | What it does | Example |
 |---|---|---|
@@ -723,9 +728,10 @@ in `[ui]`): closer rows show more files at once. The ".." segments always fill t
 
 **Settings** has the pages General (behavior, modules, bottom bar), Listers (lists, start folders, columns,
 thumbnails), Look (fonts, colors), Tabs & Window (tabs, *3D buttons* of the tabs and the path or flat, button bar, path column, window sizes), Player & YouTube,
-Buttons, File types, Disks and media, Services and About. Each option has a short name and a small muted line under it
-saying what it does; the same help shows when the mouse rests on it. Both can be switched off in General → Behavior
-(*Descriptions under options*, *Help on hover*). **Settings in a tab** (General → Behavior) opens them in a tab of
+Buttons, File types, Disks and media, Services and About. The cards stand below each other; beside each card is an
+**About** card with what the card is for and the help of each of its options (the name in bold, what it does under
+it); the same help shows when the mouse rests on an option. Both can be switched off in General → Behavior
+(*Descriptions of options*, *Help on hover*). **Settings in a tab** (General → Behavior) opens them in a tab of
 the lister instead of a window: the pages are listed on the left, the cards stand below each other, and a change is
 seen at once in the other lister. File types are right in the tab; Buttons need the width of the button bar: there
 they are a button that opens them in a window of their own. The Settings tab is one only and is not kept for the next start.

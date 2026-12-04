@@ -302,19 +302,25 @@ void open(GtkWindow *parent, const std::vector<std::string> &paths, std::functio
     gtk_box_append(GTK_BOX(orow), d->symbolic);
     gtk_box_append(GTK_BOX(card1), orow);
 
-    GtkWidget *presets = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *presets = gtk_grid_new();                         // 8 presets: two rows of four
+    gtk_grid_set_row_spacing(GTK_GRID(presets), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(presets), 6);
+    gtk_grid_set_column_homogeneous(GTK_GRID(presets), TRUE);
     gtk_widget_set_halign(presets, GTK_ALIGN_CENTER);
+    int pi = 0;
     struct Preset { const char *label; unsigned mode; const char *tip; };
     for (Preset p : {Preset{"600", 0600, "Private file"}, Preset{"644", 0644, "File: everyone reads"},
-                     Preset{"664", 0664, "File: group writes"}, Preset{"700", 0700, "Private program / folder"},
-                     Preset{"755", 0755, "Program / folder: everyone reads"}, Preset{"775", 0775, "Folder: group writes"},
-                     Preset{"666", 0666, "File: everyone writes"}, Preset{"777", 0777, "Everyone reads, writes and runs (e.g. a web app's storage on a hosting)"}}) {
+                     Preset{"664", 0664, "File: group writes"}, Preset{"666", 0666, "File: everyone writes"},
+                     Preset{"700", 0700, "Private program / folder"}, Preset{"755", 0755, "Program / folder: everyone reads"},
+                     Preset{"775", 0775, "Folder: group writes"},
+                     Preset{"777", 0777, "Everyone reads, writes and runs (e.g. a web app's storage on a hosting)"}}) {
         GtkWidget *b = gtk_button_new_with_label(p.label);
         gtk_widget_add_css_class(b, "perm-preset");
         gtk_widget_set_tooltip_text(b, p.tip);
         g_object_set_data(G_OBJECT(b), "mode", GUINT_TO_POINTER(p.mode));
         g_signal_connect(b, "clicked", G_CALLBACK(on_preset), d);
-        gtk_box_append(GTK_BOX(presets), b);
+        gtk_grid_attach(GTK_GRID(presets), b, pi % 4, pi / 4, 1, 1);
+        ++pi;
     }
     gtk_box_append(GTK_BOX(card1), presets);
     gtk_box_append(GTK_BOX(box), card1);

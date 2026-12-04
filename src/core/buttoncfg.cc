@@ -1112,6 +1112,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.path_arrows = get(kf, "ui", "path_arrows");
     out.path_click = get(kf, "ui", "path_click");
     out.place_tab = get(kf, "ui", "place_tab");
+    out.apps_icon = get(kf, "ui", "apps_icon");
     out.path_names = get(kf, "ui", "path_names");
     out.path_icon_dev = get(kf, "ui", "path_icon_dev");
     out.path_icon_dir = get(kf, "ui", "path_icon_dir");
@@ -1248,6 +1249,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.path_arrows.empty())   g_key_file_set_string(kf, "ui", "path_arrows", in.path_arrows.c_str());
     if (!in.path_click.empty())    g_key_file_set_string(kf, "ui", "path_click", in.path_click.c_str());
     if (!in.place_tab.empty())     g_key_file_set_string(kf, "ui", "place_tab", in.place_tab.c_str());
+    if (!in.apps_icon.empty())     g_key_file_set_string(kf, "ui", "apps_icon", in.apps_icon.c_str());
     if (!in.path_names.empty())    g_key_file_set_string(kf, "ui", "path_names", in.path_names.c_str());
     if (!in.path_icon_dev.empty()) g_key_file_set_string(kf, "ui", "path_icon_dev", in.path_icon_dev.c_str());
     if (!in.path_icon_dir.empty()) g_key_file_set_string(kf, "ui", "path_icon_dir", in.path_icon_dir.c_str());

@@ -203,8 +203,9 @@ GtkWidget *build(const Host &host) {
     gtk_widget_set_hexpand(root, TRUE);
     gtk_widget_set_vexpand(root, TRUE);
 
-    // Resizable split: the rule list can be dragged wider.
-    GtkWidget *body = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    // Resizable split: the rules on top, the selected rule below (the fields get the whole width); the divider
+    // can be dragged.
+    GtkWidget *body = gtk_paned_new(GTK_ORIENTATION_VERTICAL);
     gtk_paned_set_wide_handle(GTK_PANED(body), TRUE);
     gtk_paned_set_shrink_start_child(GTK_PANED(body), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(body), TRUE);
@@ -213,9 +214,9 @@ GtkWidget *build(const Host &host) {
     gtk_widget_set_vexpand(body, TRUE);
     gtk_box_append(GTK_BOX(root), body);
 
-    // --- left: the rules, tried from the top
+    // --- top: the rules, tried from the top
     GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_size_request(left, 300, -1);
+    gtk_widget_set_size_request(left, -1, 200);
     GtkWidget *hint = gtk_label_new("Rules are tried from the top; the first match wins.");
     gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
     settingsui::note(hint);
@@ -241,11 +242,11 @@ GtkWidget *build(const Host &host) {
     gtk_box_append(GTK_BOX(left), tools);
     gtk_widget_set_vexpand(left, TRUE);
     GtkWidget *left_card = settingsui::card("Rules", left);
-    gtk_widget_set_margin_end(left_card, 6);
+    gtk_widget_set_margin_bottom(left_card, 6);
     gtk_paned_set_start_child(GTK_PANED(body), left_card);
-    gtk_paned_set_position(GTK_PANED(body), 520);
+    gtk_paned_set_position(GTK_PANED(body), 470);          // about 12 rules shown
 
-    // --- right: the selected rule
+    // --- below: the selected rule
     GtkWidget *form = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(form), 8);
     gtk_grid_set_column_spacing(GTK_GRID(form), 10);
@@ -282,12 +283,12 @@ GtkWidget *build(const Host &host) {
     settingsui::note(help);
     gtk_grid_attach(GTK_GRID(form), help, 0, 7, 2, 1);
     GtkWidget *form_card = settingsui::card("Selected rule", form);
-    gtk_widget_set_margin_start(form_card, 6);
+    gtk_widget_set_margin_top(form_card, 6);
     gtk_widget_set_valign(form_card, GTK_ALIGN_START);
     GtkWidget *form_sw = gtk_scrolled_window_new();       // a narrow window scrolls the form instead of cutting it off
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(form_sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(form_sw), form_card);
-    gtk_widget_set_size_request(form_sw, 200, -1);
+    gtk_widget_set_size_request(form_sw, -1, 200);
     gtk_paned_set_end_child(GTK_PANED(body), form_sw);
 
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

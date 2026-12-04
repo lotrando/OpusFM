@@ -424,8 +424,10 @@ Který terminál se použije, určuje `$TERMINAL` (např. `export TERMINAL=kitty
 ## Aplikace (záložka Apps)
 
 Funkce **`apps`** otevře v aktivním listeru záložku s **nainstalovanými aplikacemi** (ze stejných `.desktop` souborů
-jako menu prostředí): nahoře **kategorie jako složky** (Graphics, Internet, Multimedia, Office …), pod nimi všechny
-aplikace abecedně. Psaním skočíš na aplikaci („gim“ → GIMP), **Enter / dvojklik** ji spustí, BackSpace vrátí z kategorie.
+jako menu prostředí): nahoře **kategorie jako tlačítka** (All, Graphics, Internet, Multimedia, Office …; klik
+kategorii přepne), pod nimi aplikace abecedně. Psaním skočíš na aplikaci („gim“ → GIMP), **Enter / dvojklik** ji spustí, BackSpace vrátí z kategorie.
+**Stavová lišta** (jako v listeru) ukazuje vybranou aplikaci: její příkaz a její `.desktop` soubor.
+**Ctrl + kolečko** ikony plynule zvětší / zmenší (velikost se pamatuje; `apps_icon=` v `[ui]`).
 
 **F5 do záložky Apps** otevře soubory vybrané ve druhém listeru **v aplikaci pod kurzorem** – vybereš fotky, kurzor
 v Apps stojí na GIMPu, F5 a fotky se otevřou v GIMPu. Velikost ikon se řídí volbou *Size of the grid*.
@@ -642,12 +644,14 @@ jen se na ni přepne (*Open places in a new tab* vypnuto: v aktuální záložce
 - Pravá funkce bez popisku má popisek levé.
 - **Přetažení** tlačítka na jiné místo je prohodí, **s Ctrl** se tlačítko zkopíruje.
 - Nahoře se nastaví počet **řádků, sloupců a bank**.
-- Funkce `buttons_editor` otevře tuhle stránku z tlačítka ve vlastním okně (parametr: velikost, např. `1400x1000`).
+- Funkce `buttons_editor` otevře tuhle stránku z tlačítka ve vlastním okně (parametr: velikost, např. `1400x1000`; prázdný = 2100x1310, na menší obrazovce menší).
 - **Find** (v horním řádku vedle bank): hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený
   rámeček, seznam pod polem ukazuje, kde jsou (klik tam skočí).
 - **Duplicates**: červeně orámuje tlačítka se stejnou funkcí jako jiné tlačítko (popisky a barvy se můžou
   lišit) a vypíše, kde jsou.
 - *Restore original* vrátí tlačítko do výchozího stavu.
+- Přetažení, banky a velikost mřížky se ukládají hned; oba formuláře vybraného tlačítka (levý i pravý klik) uloží
+  najednou **Apply both**. **Undo** (Ctrl+Z) vrací změny krok po kroku (až 50), **Redo** (Ctrl+Shift+Z) je udělá znovu.
 
 ### Typy funkcí
 
@@ -794,9 +798,9 @@ nebo v `[ui]` jako `col_owner` a `col_group` (`1` = zobrazit). Dají se podle ni
 
 **Settings** má stránky General (chování, moduly, spodní lišta), Listers (seznamy, startovní složky, sloupce,
 náhledy), Look (písma, barvy), Tabs & Window (záložky, *3D buttons* = vystouplá tlačítka na záložkách a u cesty místo plochých, lišta tlačítek, sloupec cest, velikosti oken), Player & YouTube,
-Buttons, File types, Disks and media, Services a About. Každá volba má krátký název a pod ním malým šedým písmem, co
-dělá; stejná nápověda se ukáže i po najetí myší. Obojí se dá vypnout v General → Behavior (*Descriptions under
-options*, *Help on hover*). Volba **Settings in a tab** (General → Behavior) otevře Settings místo okna v záložce
+Buttons, File types, Disks and media, Services a About. Karty jsou pod sebou a vedle každé je kartička **About**:
+k čemu karta je a nápověda ke každé její volbě (tučně název, pod ním co dělá); stejná nápověda se ukáže i po najetí
+myší na volbu. Obojí se dá vypnout v General → Behavior (*Descriptions of options*, *Help on hover*). Volba **Settings in a tab** (General → Behavior) otevře Settings místo okna v záložce
 listeru: stránky jsou vlevo v seznamu, karty pod sebou a změnu hned vidíš ve druhém listeru. File types jsou
 přímo v záložce; Buttons potřebují šířku lišty tlačítek, takže jsou tam jen tlačítkem, které je otevře ve vlastním okně. Záložka Settings je
 jen jedna a po restartu se neobnoví.

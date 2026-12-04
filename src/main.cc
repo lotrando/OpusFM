@@ -110,6 +110,8 @@ constexpr const char *kSettingsPk = "@settings";   // Settings in a tab of the l
 void show_settings_page(const char *page, int width = 0, int height = 0);   // 0 = the size of Settings
 GtkWidget *settings_tab(FilePanel *p);
 
+double user_ratio();   // the ratio of the listers the user set (below)
+
 void mark_active(Lister *which) {
     for (int i = 0; i < 2; ++i) {
         bool on = g_state.lister[i].get() == which;
@@ -689,9 +691,9 @@ ostate::Data collect_state() {
     if (w > 0 && h > 0) { d.width = w; d.height = h; }
     d.maximized = gtk_window_is_maximized(GTK_WINDOW(g_state.win));
 
-    int pw = gtk_widget_get_width(g_state.paned);
-    if (pw > 0)
-        d.ratio = std::clamp(static_cast<double>(gtk_paned_get_position(GTK_PANED(g_state.paned))) / pw, 0.1, 0.9);
+    // the ratio the user set (a drag of the divider), not where GTK pushed the divider for a moment (a wide tab
+    // like Settings, a narrow window)
+    d.ratio = user_ratio();
 
     d.active = g_state.active;
     d.bank = g_state.bar ? g_state.bar->current_bank() : 0;
@@ -775,6 +777,7 @@ void place_dock(bool above) {
 // stayed somewhere in the middle. A drag of the divider sets a new ratio.
 struct PanedRatio { double ratio = 0.5; int last_w = 0; bool setting = false, dragging = false; };
 PanedRatio g_pratio;
+double user_ratio() { return std::clamp(g_pratio.ratio, 0.1, 0.9); }
 
 void paned_width_changed(GtkDrawingArea *, int w, int, gpointer) {
     if (w <= 0 || !g_state.paned || w == g_pratio.last_w) return;
@@ -1578,22 +1581,29 @@ struct GenCard {
     int field_w = 0;                                   // the width of every field (> 0 with `fields`)
 };
 
-void gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int row, int indent);
+bool gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int row, int indent);
 
 void gen_add(GenCard &c, GtkWidget *w) {
     bool is_row = GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_HORIZONTAL &&
                   gtk_widget_get_first_child(w) && GTK_IS_LABEL(gtk_widget_get_first_child(w));
     if (!is_row) {
+        // a description (a wrapped muted note) goes into the About card beside the card
+        if (GTK_IS_LABEL(w) && gtk_widget_has_css_class(w, "gen-note") && gtk_label_get_wrap(GTK_LABEL(w)))
+            if (auto *about = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(c.grid), "help-side"))) {
+                void about_text(GtkWidget *, GtkWidget *);
+                about_text(about, w);
+                return;
+            }
         // a note of the shared cards wraps at the width of the table (it does not stretch the card)
         if (c.labels && GTK_IS_LABEL(w) && gtk_label_get_wrap(GTK_LABEL(w))) {   // 30: see gen_help_line
             gtk_label_set_width_chars(GTK_LABEL(w), 30);
             gtk_label_set_max_width_chars(GTK_LABEL(w), 30);
         }
         gtk_grid_attach(GTK_GRID(c.grid), w, 0, c.row++, 3, 1);
-        if (GTK_IS_CHECK_BUTTON(w)) gen_help_line(c.grid, w, 0, 3, c.row++, 28);   // under the text of the check box
+        if (GTK_IS_CHECK_BUTTON(w) && gen_help_line(c.grid, w, 0, 3, c.row, 28)) c.row++;   // under the text of the check box
         return;
     }
-    gen_help_line(c.grid, w, 1, 2, c.row + 1, 0);       // under the control (the row itself is c.row)
+    bool helped = gen_help_line(c.grid, w, 1, 2, c.row + 1, 0);   // under the control (the row itself is c.row)
     g_object_ref_sink(w);                               // the row box itself is not used: its parts go into the table
     std::vector<GtkWidget *> parts;
     for (GtkWidget *ch = gtk_widget_get_first_child(w); ch; ch = gtk_widget_get_next_sibling(ch)) parts.push_back(ch);
@@ -1618,7 +1628,6 @@ void gen_add(GenCard &c, GtkWidget *w) {
         gtk_widget_set_valign(ch, GTK_ALIGN_CENTER);
         gtk_grid_attach(GTK_GRID(c.grid), ch, static_cast<int>(i), c.row, 1, 1);
     }
-    bool helped = g_object_get_data(G_OBJECT(w), "opt-help") && !g_object_get_data(G_OBJECT(w), "opt-help-noline");
     for (GtkWidget *ch : parts) g_object_unref(ch);
     g_object_unref(w);
     c.row += helped ? 2 : 1;
@@ -1643,13 +1652,13 @@ void gen_add_field(GenCard &c, GtkWidget *w) {
         }
     }
     gtk_grid_attach(GTK_GRID(c.grid), w, 1, c.row++, 2, 1);
-    if (g_object_get_data(G_OBJECT(w), "opt-help")) {
+    if (g_object_get_data(G_OBJECT(w), "opt-help") && gen_help_line(c.grid, w, 1, 2, c.row, GTK_IS_CHECK_BUTTON(w) ? 28 : 0)) {
         if (c.labels) {
             GtkWidget *empty = gtk_label_new("");
             gtk_size_group_add_widget(c.labels, empty);
             gtk_grid_attach(GTK_GRID(c.grid), empty, 0, c.row, 1, 1);
         }
-        gen_help_line(c.grid, w, 1, 2, c.row++, GTK_IS_CHECK_BUTTON(w) ? 28 : 0);
+        c.row++;
     }
 }
 
@@ -1687,9 +1696,17 @@ GtkWidget *tip(GtkWidget *w, const char *help) {
 }
 
 // The muted line under an option with help (tip), in the given columns of the card's table.
-void gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int row, int indent) {
+void about_help(GtkWidget *about, GtkWidget *option, const char *help);
+
+// true = the help took the row `row` of the grid (false: none, or it went into the About card beside).
+bool gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int row, int indent) {
     auto *help = static_cast<const char *>(g_object_get_data(G_OBJECT(option), "opt-help"));
-    if (!help || g_object_get_data(G_OBJECT(option), "opt-help-noline")) return;
+    if (!help || g_object_get_data(G_OBJECT(option), "opt-help-noline")) return false;
+    // a module of the Services page: the help is readable in the About card beside the module, not a small line
+    if (auto *about = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(grid), "help-side"))) {
+        about_help(about, option, help);
+        return false;
+    }
     GtkWidget *l = gtk_label_new(help);
     gtk_widget_add_css_class(l, "opt-help");
     if (GTK_IS_CHECK_BUTTON(option)) gtk_widget_add_css_class(l, "under-check");
@@ -1712,6 +1729,7 @@ void gen_help_line(GtkWidget *grid, GtkWidget *option, int col, int span, int ro
     }
     gtk_grid_attach(GTK_GRID(grid), l, col, row, 4 - col, 1);
     (void)span;
+    return true;
 }
 
 // Settings → Behaviour switched the help: the open Settings window follows at once.
@@ -1868,6 +1886,7 @@ GtkWidget *columns_table() {
 }
 
 GtkWidget *card_page(int n, GtkWidget **cols);
+bool g_settings_narrow = false;     // Settings built for a tab of the lister: the cards in one column
 
 // ---- magnet links of the system → OpusFM (Settings → Services → Torrents): ~/.config/mimeapps.list, the key of
 // x-scheme-handler/magnet in [Default Applications] points to opusfm-magnet.desktop (installed with OpusFM).
@@ -2028,8 +2047,40 @@ void github_account(bool reload) {
 }
 
 // A card of the settings pages: a title and a table of rows (see gen_add).
+// A column of settings cards shown: every card gets the width of the widest one (see gen_card).
+void fit_cards(GtkWidget *column, gpointer) {
+    std::vector<GtkWidget *> cards;
+    int widest = 0;
+    for (GtkWidget *r = gtk_widget_get_first_child(column); r; r = gtk_widget_get_next_sibling(r)) {
+        GtkWidget *card = GTK_IS_BOX(r) ? gtk_widget_get_first_child(r) : nullptr;
+        if (!card || !gtk_widget_has_css_class(card, "gen-card")) continue;
+        gtk_widget_set_size_request(card, -1, -1);
+        int mn = 0, nat = 0;
+        gtk_widget_measure(card, GTK_ORIENTATION_HORIZONTAL, -1, &mn, &nat, nullptr, nullptr);
+        widest = std::max(widest, nat);
+        cards.push_back(card);
+    }
+    for (GtkWidget *card : cards) gtk_widget_set_size_request(card, widest, -1);
+}
+
+GtkWidget *info_card(const char *title, std::initializer_list<GtkWidget *> labels);
+
+// A card of the settings: a row in `col` with the card and, beside it, its About card (the descriptions of the
+// card and the help of its options, shown once there is something in it). The cards of a column are equally wide,
+// so the About cards line up.
 GenCard gen_card(GtkWidget *col, const char *title) {
+    // a row per card: the card, its About card beside it. Not a GtkGrid: it measures the height of wrapped text
+    // inconsistently (GTK warns "natural size must be >= min size"). A size group is not enough either (a box
+    // shares out a row by the height of its text), so when the column is shown every card gets the width of the
+    // widest one as its fixed width: the About cards take the rest and line up at any width of the window.
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_append(GTK_BOX(col), row);
+    if (!g_object_get_data(G_OBJECT(col), "cards-fit")) {
+        g_object_set_data(G_OBJECT(col), "cards-fit", GINT_TO_POINTER(1));
+        g_signal_connect(col, "map", G_CALLBACK(fit_cards), nullptr);
+    }
     GtkWidget *c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_hexpand(c, FALSE);
     gtk_widget_add_css_class(c, "gen-card");
     GtkWidget *h = gtk_label_new(title);
     gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
@@ -2038,8 +2089,19 @@ GenCard gen_card(GtkWidget *col, const char *title) {
     GtkWidget *g = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(g), 10);
     gtk_grid_set_row_spacing(GTK_GRID(g), 6);
+    gtk_widget_set_halign(g, GTK_ALIGN_START);       // the controls from the left edge, never spread out
     gtk_box_append(GTK_BOX(c), g);
-    gtk_box_append(GTK_BOX(col), c);
+    gtk_box_append(GTK_BOX(row), c);
+    GtkWidget *about = info_card("About", {});
+    gtk_widget_set_visible(about, FALSE);             // until a description or a help comes
+    auto *same_about = static_cast<GtkSizeGroup *>(g_object_get_data(G_OBJECT(col), "about-width"));
+    if (!same_about) {                                // the About cards too: one minimum and natural width
+        same_about = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
+        g_object_set_data_full(G_OBJECT(col), "about-width", same_about, g_object_unref);
+    }
+    gtk_size_group_add_widget(same_about, about);
+    gtk_box_append(GTK_BOX(row), about);
+    g_object_set_data(G_OBJECT(g), "help-side", about);
     return GenCard{g, 0};
 }
 
@@ -2163,9 +2225,76 @@ void github_save(GtkButton *btn, gpointer forget) {
     if (said.rfind("Cannot", 0) != 0) settingsui::flash_saved(GTK_WIDGET(btn));
 }
 
+
+// The text labels of the cards beside a module: the same font as the rest of the page, wrapped.
+void side_label(GtkWidget *l) {
+    gtk_widget_remove_css_class(l, "gen-note");
+    gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_yalign(GTK_LABEL(l), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);   // long paths break too
+    // small natural width: the card beside keeps its full width (all cards of a page equally wide, the About
+    // cards line up); the About card takes the rest of the row and its text wraps at that width
+    gtk_label_set_width_chars(GTK_LABEL(l), 24);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 24);
+}
+
+// A card with a title for the side of a module row; `labels` go into it.
+GtkWidget *info_card(const char *title, std::initializer_list<GtkWidget *> labels) {
+    GtkWidget *c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(c, "gen-card");
+    gtk_widget_set_hexpand(c, TRUE);
+    GtkWidget *h = gtk_label_new(title);
+    gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
+    gtk_widget_add_css_class(h, "gen-card-title");
+    gtk_box_append(GTK_BOX(c), h);
+    g_object_set_data(G_OBJECT(c), "about-last", h);
+    for (GtkWidget *l : labels) {
+        side_label(l);
+        gtk_box_append(GTK_BOX(c), l);
+    }
+    return c;
+}
+
+// The About card beside the module card `c` (in `parent`): the help of the module's options goes into it
+// (gen_help_line), its description on top (about_text).
+GtkWidget *about_card(GenCard &c) {
+    return static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(c.grid), "help-side"));
+}
+
+// The description of the module: above the help of the options.
+void about_text(GtkWidget *about, GtkWidget *l) {
+    side_label(l);
+    gtk_widget_set_visible(about, TRUE);
+    auto *last = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(about), "about-last"));
+    gtk_box_insert_child_after(GTK_BOX(about), l, last);
+    g_object_set_data(G_OBJECT(about), "about-last", l);
+}
+
+// The help of an option: its name in bold, the help under it.
+void about_help(GtkWidget *about, GtkWidget *option, const char *help) {
+    if (!settings_desc_on()) return;                  // Settings → Behaviour: no descriptions (the tooltip stays)
+    gtk_widget_set_visible(about, TRUE);
+    std::string name;
+    if (GTK_IS_CHECK_BUTTON(option)) {
+        if (const char *t = gtk_check_button_get_label(GTK_CHECK_BUTTON(option))) name = t;
+    } else if (GtkWidget *first = GTK_IS_BOX(option) ? gtk_widget_get_first_child(option) : nullptr; first && GTK_IS_LABEL(first)) {
+        name = gtk_label_get_text(GTK_LABEL(first));
+    }
+    gchar *n = g_markup_escape_text(name.c_str(), -1), *h = g_markup_escape_text(help, -1);
+    std::string mk = name.empty() ? std::string(h) : std::string("<b>") + n + "</b>\n" + h;
+    g_free(n);
+    g_free(h);
+    GtkWidget *l = gtk_label_new(nullptr);
+    gtk_label_set_markup(GTK_LABEL(l), mk.c_str());
+    side_label(l);
+    gtk_widget_set_margin_top(l, 4);
+    gtk_box_append(GTK_BOX(about), l);
+}
+
 GtkWidget *build_services_page() {
-    GtkWidget *P[2];                                   // two columns: Torrents + Web pages | GitHub + Claude
-    GtkWidget *sw = card_page(2, P);
+    GtkWidget *P[1];                                   // one row per module: its card | its description
+    GtkWidget *sw = card_page(1, P);
 
     // the four cards share the columns: the labels, then the fields (all as wide), buttons and states under them
     GtkSizeGroup *labs = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
@@ -2178,6 +2307,7 @@ GtkWidget *build_services_page() {
         return c;
     };
     GenCard t = shared(gen_card(P[0], "Torrents (Transmission)"));
+    GtkWidget *at = about_card(t);
     g_tui.url = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_tui.url), "http://localhost:9091");
     gtk_editable_set_text(GTK_EDITABLE(g_tui.url), g_state.buttons.torrent_url.empty() ? "http://localhost:9091"
@@ -2225,10 +2355,10 @@ GtkWidget *build_services_page() {
     GtkWidget *tn = gtk_label_new(note.c_str());
     gtk_label_set_xalign(GTK_LABEL(tn), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(tn), TRUE);
-    gtk_widget_add_css_class(tn, "gen-note");
-    gen_add(t, tn);
+    about_text(at, tn);
 
     GenCard wb = shared(gen_card(P[0], "Web pages (WebKitGTK)"));
+    GtkWidget *aw = about_card(wb);
     static GtkWidget *ab_state = nullptr;
     gen_add_field(wb, tip(check("Block ads and trackers", g_state.buttons.web_adblock != "0",
                       [](bool on) {
@@ -2275,10 +2405,10 @@ GtkWidget *build_services_page() {
                                   "(the default). Cookies and logins: the function Clear web data.");
     gtk_label_set_xalign(GTK_LABEL(wn), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(wn), TRUE);
-    gtk_widget_add_css_class(wn, "gen-note");
-    gen_add(wb, wn);
+    about_text(aw, wn);
 
     GenCard tx = shared(gen_card(P[0], "Tox"));
+    GtkWidget *ax = about_card(tx);
     {   // the own profile (Tox must run: the Tox tab starts it)
         static GtkWidget *pname, *pstatus, *ppres, *pmsg;
         pname = gtk_entry_new();
@@ -2398,11 +2528,11 @@ GtkWidget *build_services_page() {
         GtkWidget *txn = gtk_label_new("This OpusFM was built without Tox (USE flag \"tox\").");
         gtk_label_set_xalign(GTK_LABEL(txn), 0.0f);
         gtk_label_set_wrap(GTK_LABEL(txn), TRUE);
-        gtk_widget_add_css_class(txn, "gen-note");
-        gen_add(tx, txn);
+        about_text(ax, txn);
     }
 
-    GenCard gh = shared(gen_card(P[1], "GitHub"));
+    GenCard gh = shared(gen_card(P[0], "GitHub"));
+    GtkWidget *ag = about_card(gh);
     g_ghui.user = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_ghui.user), "your GitHub user name");
     gtk_editable_set_text(GTK_EDITABLE(g_ghui.user), g_state.buttons.github_user.c_str());
@@ -2439,10 +2569,19 @@ GtkWidget *build_services_page() {
     GtkWidget *gn = gtk_label_new(gnote.c_str());
     gtk_label_set_xalign(GTK_LABEL(gn), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(gn), TRUE);
-    gtk_widget_add_css_class(gn, "gen-note");
-    gen_add(gh, gn);
+    about_text(ag, gn);
 
-    GenCard cl = shared(gen_card(P[1], "Claude"));
+    GenCard cl = shared(gen_card(P[0], "Claude"));
+    // three parts: the settings and buttons | who is logged in and the usage | the program found and what the tab does
+    GtkWidget *ac = about_card(cl);
+    GtkWidget *rc = gtk_widget_get_parent(ac);           // the row: the About card goes under the Account card
+    GtkWidget *cside = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_hexpand(cside, TRUE);
+    g_object_ref(ac);
+    gtk_box_remove(GTK_BOX(rc), ac);
+    gtk_box_append(GTK_BOX(cside), ac);
+    g_object_unref(ac);
+    gtk_box_append(GTK_BOX(rc), cside);
     g_clui.email = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.email), "the e-mail of your Claude account");
     gtk_editable_set_text(GTK_EDITABLE(g_clui.email), g_state.buttons.claude_email.c_str());
@@ -2561,19 +2700,15 @@ GtkWidget *build_services_page() {
     gtk_label_set_xalign(GTK_LABEL(g_clui.status), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.status), TRUE);
     g_object_add_weak_pointer(G_OBJECT(g_clui.status), reinterpret_cast<gpointer *>(&g_clui.status));
-    gen_add_field(cl, g_clui.status);
     g_clui.usage = gtk_label_new(claudepane::usage_text(claudepane::last_usage(), true).c_str());
     gtk_label_set_xalign(GTK_LABEL(g_clui.usage), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.usage), TRUE);
     g_object_add_weak_pointer(G_OBJECT(g_clui.usage), reinterpret_cast<gpointer *>(&g_clui.usage));
-    gen_add_field(cl, g_clui.usage);
     g_clui.found = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(g_clui.found), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.found), TRUE);
     gtk_label_set_selectable(GTK_LABEL(g_clui.found), TRUE);
-    gtk_widget_add_css_class(g_clui.found, "gen-note");
     g_object_add_weak_pointer(G_OBJECT(g_clui.found), reinterpret_cast<gpointer *>(&g_clui.found));
-    gen_add_field(cl, g_clui.found);
     GtkWidget *cn = gtk_label_new(claudepane::available()
         ? "The Claude tab (the function \"claude\") runs Claude Code in the folder of the active lister, with your "
           "Claude account: Log in opens the login page in the browser (the e-mail is filled in). The program is found "
@@ -2582,8 +2717,9 @@ GtkWidget *build_services_page() {
         : "This OpusFM was built without Claude (USE flag \"claude\").");
     gtk_label_set_xalign(GTK_LABEL(cn), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(cn), TRUE);
-    gtk_widget_add_css_class(cn, "gen-note");
-    gen_add(cl, cn);
+    gtk_box_prepend(GTK_BOX(cside), info_card("Account", {g_clui.status, g_clui.usage}));
+    about_text(ac, g_clui.found);
+    about_text(ac, cn);
     claude_show_status();
     g_object_unref(labs);                              // the widgets in them keep them
     g_object_unref(flds);
@@ -2591,13 +2727,12 @@ GtkWidget *build_services_page() {
 }
 
 // A page of the settings: `n` columns of cards side by side (the whole page scrolls if the window is small).
-bool g_settings_narrow = false;     // Settings built for a tab of the lister: the cards in one column
 
 GtkWidget *card_page(int n, GtkWidget **cols) {
     GtkWidget *page = page_box();
     gtk_orientable_set_orientation(GTK_ORIENTABLE(page), GTK_ORIENTATION_HORIZONTAL);
     gtk_box_set_spacing(GTK_BOX(page), 12);
-    if (g_settings_narrow) {                       // one column: the cards of every "column" below each other
+    {   // one column: the cards below each other, each with its About card beside it (gen_card)
         GtkWidget *one = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
         gtk_widget_set_valign(one, GTK_ALIGN_START);
         gtk_widget_set_hexpand(one, TRUE);
@@ -2879,28 +3014,8 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     *look_page = card_page(2, K);
     *window_page = card_page(2, W);
     *player_page = card_page(2, P);
-    if (!g_settings_narrow) {
-        for (GtkWidget *col : P) {
-            gtk_widget_set_hexpand(col, FALSE);
-            gtk_widget_set_size_request(col, 520, -1);
-        }
-        gtk_widget_set_halign(gtk_widget_get_parent(P[0]), GTK_ALIGN_START);
-    }
     GtkWidget *L = Ls[0], *row_columns = Ls[1], *row_looks = K[0];
-    auto card = [](GtkWidget *col, const char *title) {
-        GtkWidget *c = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-        gtk_widget_add_css_class(c, "gen-card");
-        GtkWidget *h = gtk_label_new(title);
-        gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
-        gtk_widget_add_css_class(h, "gen-card-title");
-        gtk_box_append(GTK_BOX(c), h);
-        GtkWidget *g = gtk_grid_new();
-        gtk_grid_set_column_spacing(GTK_GRID(g), 10);
-        gtk_grid_set_row_spacing(GTK_GRID(g), 6);
-        gtk_box_append(GTK_BOX(c), g);
-        gtk_box_append(GTK_BOX(col), c);
-        return GenCard{g, 0};
-    };
+    auto card = [](GtkWidget *col, const char *title) { return gen_card(col, title); };
 
     // ---- left column ----
     GenCard lists = card(L, "Lists");
@@ -3048,12 +3163,12 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }), "A small sign names each shortcut you use (to learn them)"));
-    gen_add(window, tip(check("Descriptions under options", settings_desc_on(), [](bool on) {
+    gen_add(window, tip(check("Descriptions of options", settings_desc_on(), [](bool on) {
         g_state.buttons.settings_desc = on ? "" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
         if (GtkWidget *r = settings_root()) apply_settings_help(r);
-    }), "A short line like this one under each option of the Settings"));
+    }), "The help of each option in the About card beside its card (like this one)"));
     gen_add(window, tip(check("Help on hover", settings_tips_on(), [](bool on) {
         g_state.buttons.settings_tips = on ? "" : "0";
         std::string err;
@@ -3298,7 +3413,12 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
                                 "the player); without music the keys are what they were (Ctrl+P: the Preview window). "
                                 "The multimedia keys of the keyboard (▶ ⏭ ⏮) go through the system and work always. "
                                 "In text fields (the path, search) the keys stay the text's.";
-        for (int i = 0; i < 6; ++i) gen_add(kc, tip(player_key_row(i), keys_help));
+        for (int i = 0; i < 6; ++i) gen_add(kc, player_key_row(i));
+        GtkWidget *kn = gtk_label_new(keys_help);                // the help once, under the keys
+        gtk_label_set_xalign(GTK_LABEL(kn), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(kn), TRUE);
+        gtk_widget_add_css_class(kn, "gen-note");
+        gen_add(kc, kn);
     }
     pc = card(K[1], "Colors");
     gen_add(pc, ui_colour_row("Selected files", &g_state.buttons.ui_selected, "rgba(53,132,228,0.35)"));
@@ -3713,12 +3833,19 @@ GtkWidget *build_disks_page() {
     delete g_disks;
     g_disks = new DisksUi;
 
-    GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_box_set_homogeneous(GTK_BOX(cols), TRUE);
+    GtkWidget *cols = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);   // the cards below each other
     gtk_widget_set_vexpand(cols, TRUE);
 
-    // left: mounted media (first in the path column, own colours)
+    // top: mounted media (first in the path column, own colours)
     GtkWidget *left = disks_column("Mounted media (shown at the top of the path column)", &g_disks->mounted);
+    if (GtkWidget *msw = gtk_widget_get_ancestor(g_disks->mounted, GTK_TYPE_SCROLLED_WINDOW)) {
+        // above the path column: only as high as its media need (a few rows), the rest goes to the path column
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(msw), TRUE);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(msw), 170);
+        gtk_widget_set_vexpand(msw, FALSE);
+        if (GtkWidget *fr = gtk_widget_get_parent(msw)) gtk_widget_set_vexpand(fr, FALSE);
+        gtk_widget_set_vexpand(left, FALSE);
+    }
     GtkWidget *colours = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(colours), gtk_label_new("Text"));
     gtk_box_append(GTK_BOX(colours), media_colour_button(true));
@@ -4076,7 +4203,17 @@ void show_settings_page(const char *page, int width, int height) {
     gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
     int sw = 0, sh = 0;
     settings_window_size(&sw, &sh);
-    if (width > 0 && height > 0) { sw = width; sh = height; }   // the size given to the button (e.g. 1400x1000)
+    if (width > 0 && height > 0) {                       // the size given to the button (e.g. 1400x1000) …
+        sw = width;
+        sh = height;
+        if (GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(g_state.win)))   // … never bigger than the screen
+            if (GdkMonitor *mon = gdk_display_get_monitor_at_surface(gdk_display_get_default(), surf)) {
+                GdkRectangle geo;
+                gdk_monitor_get_geometry(mon, &geo);
+                if (geo.width > 0) sw = std::min(sw, geo.width * 95 / 100);
+                if (geo.height > 0) sh = std::min(sh, geo.height * 95 / 100);
+            }
+    }
     gtk_window_set_default_size(GTK_WINDOW(w), sw, sh);
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
@@ -4159,6 +4296,18 @@ GtkWidget *settings_tab(FilePanel *p) {
         g_idle_add_once([](gpointer) {
             if (g_state.lister[0] && g_state.lister[1] && g_state.lister[0]->alive() && g_state.lister[1]->alive())
                 save_state();
+        }, nullptr);
+    }), nullptr);
+    // Settings need a wide lister: GTK moves the divider of the listers while they are shown. Once they go out of
+    // sight (the tab closed, another tab chosen), the listers get back the width they had (the ratio of the user).
+    g_signal_connect(root, "unmap", G_CALLBACK(+[](GtkWidget *, gpointer) {
+        g_idle_add_once([](gpointer) {
+            if (!g_state.paned) return;
+            int w = gtk_widget_get_width(g_state.paned);
+            if (w <= 0) return;
+            g_pratio.setting = true;
+            gtk_paned_set_position(GTK_PANED(g_state.paned), static_cast<int>(g_pratio.ratio * w));
+            g_pratio.setting = false;
         }, nullptr);
     }), nullptr);
     p->set_chat_title("Settings");
@@ -4489,6 +4638,12 @@ void apply_ui_css() {
         std::string err;
         bcfg::save(g_state.buttons, &err);
     };
+    appspane::icon_px_ = std::atoi(c.apps_icon.c_str());   // "" = 0: by the grid size
+    appspane::on_icon_px = [](int px) {                   // Ctrl + wheel in the Apps tab: kept
+        g_state.buttons.apps_icon = std::to_string(px);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    };
     FilePanel::set_icons(c.icons_dirs != "0", c.icons_files != "0");
     FilePanel::auto_fit_ = c.fit_auto == "0" ? 0 : c.fit_auto == "reset" ? 2 : 1;
 }
@@ -4764,7 +4919,7 @@ const Cmd kCommands[] = {
     {"play_url",       "Play a web address (YouTube ...) in the built-in player", nullptr},
     {"player_stop",    "Stop and close the music player (also Ctrl+Esc: Settings → Player → Keys)", nullptr},
     {"settings",       "Settings window",                   nullptr},
-    {"buttons_editor", "Button editor (the Buttons page of Settings in its own window)", "Window size, e.g. 1400x1000 (empty = like Settings)"},
+    {"buttons_editor", "Button editor (the Buttons page of Settings in its own window)", "Window size, e.g. 1400x1000 (empty = 2100x1310, smaller on a small screen)"},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
     {"notes",          "Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched)", nullptr},
@@ -5710,7 +5865,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "youtube")   return [] { open_youtube(); };
     if (id == "settings")  return [] { show_settings(); };
     if (id == "buttons_editor") {
-        int w = 0, h = 0;
+        int w = 2100, h = 1310;                            // no size given: big enough for the whole bar and both forms
         std::sscanf(arg.c_str(), "%dx%d", &w, &h);
         return [w, h] { show_settings_page("buttons", w, h); };
     }
@@ -6876,6 +7031,46 @@ void start_tray() {
         update_tray_icon();
         tray::menu_changed();
     }), nullptr);
+    // For development: OPUSFM_SETTINGS_SHOT=<page>:<file.png> opens Settings on that page (or "@apps": a module tab), saves a picture of the
+    // window and quits (to check the look of the settings without clicking through them).
+    if (const char *shot = g_getenv("OPUSFM_SETTINGS_SHOT")) {
+        static std::string spec = shot;
+        g_timeout_add_once(1200, [](gpointer) {
+            if (spec[0] == '@') {                        // "@apps:<file>": a module tab instead of Settings
+                std::string pk = spec.substr(0, spec.find(':'));
+                open_module(pk, [pk](const std::string &k) { return k == pk; });
+                g_timeout_add_once(1500, [](gpointer) {
+                    if (GBytes *png = report::window_picture(GTK_WINDOW(g_state.win))) {
+                        g_file_set_contents(spec.substr(spec.find(':') + 1).c_str(),
+                                            static_cast<const char *>(g_bytes_get_data(png, nullptr)),
+                                            static_cast<gssize>(g_bytes_get_size(png)), nullptr);
+                        g_bytes_unref(png);
+                    }
+                    exit(0);
+                }, nullptr);
+                return;
+            }
+            show_settings();
+            if (const char *wd = g_getenv("OPUSFM_SHOT_W"); wd && g_state.settings)
+                gtk_window_set_default_size(GTK_WINDOW(g_state.settings), atoi(wd), 1300);
+            g_timeout_add_once(400, [](gpointer) {
+                size_t c = spec.find(':');
+                GtkWidget *w = g_state.settings ? g_state.settings : g_settings_tab;   // a window or a lister tab
+                auto *stack = w ? static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(w), "stack")) : nullptr;
+                if (stack) gtk_stack_set_visible_child_name(GTK_STACK(stack), spec.substr(0, c).c_str());
+                g_timeout_add_once(1200, [](gpointer) {
+                    size_t c = spec.find(':');
+                    GtkWidget *win = g_state.settings ? g_state.settings : g_state.win;
+                    if (GBytes *png = win ? report::window_picture(GTK_WINDOW(win)) : nullptr) {
+                        g_file_set_contents(spec.substr(c + 1).c_str(), static_cast<const char *>(g_bytes_get_data(png, nullptr)),
+                                            static_cast<gssize>(g_bytes_get_size(png)), nullptr);
+                        g_bytes_unref(png);
+                    }
+                    exit(0);
+                }, nullptr);
+            }, nullptr);
+        }, nullptr);
+    }
 }
 
 void on_app_activate(GtkApplication *app, gpointer) {

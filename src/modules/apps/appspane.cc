@@ -73,6 +73,9 @@ struct View {
     GtkWidget *hidden_btn = nullptr;
     std::string category;                  // "" = the top (categories + all applications)
     GtkWidget *root = nullptr, *flow = nullptr, *title = nullptr;
+    GtkWidget *cats = nullptr;             // the bar of categories under the head: All, Accessories, Development …
+    GtkWidget *status = nullptr;           // the status line, like the lister's: the selected application's program
+    std::string summary;                   // what the status line says when nothing is selected
     std::string typed;
     gint64 typed_at = 0;
 };
@@ -91,9 +94,27 @@ std::vector<GAppInfo *> all_apps() {        // shown in menus, sorted by name (n
     return v;
 }
 
-int icon_px() {                             // the size of the grid of thumbnails (Small / Medium / Large)
+int icon_px() {                             // own size (Ctrl + wheel), else by the grid of thumbnails (Small / Medium / Large)
+    if (icon_px_ > 0) return icon_px_;
     static const int px[3] = {48, 72, 112};
     return px[std::clamp(FilePanel::grid_size_, 0, 2)];
+}
+
+// Ctrl + wheel in the tab: the icons bigger / smaller smoothly (like the grid of thumbnails), saved.
+gboolean on_zoom(GtkEventControllerScroll *sc, double, double dy, gpointer vp) {
+    GdkModifierType st = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(sc));
+    if (!(st & GDK_CONTROL_MASK) || dy == 0) return FALSE;
+    auto *v = static_cast<View *>(vp);
+    int px = std::clamp(icon_px() + (dy < 0 ? 8 : -8), 32, 192);
+    if (px == icon_px()) return TRUE;
+    icon_px_ = px;
+    for (GtkWidget *c = gtk_widget_get_first_child(v->flow); c; c = gtk_widget_get_next_sibling(c)) {
+        GtkWidget *box = GTK_IS_FLOW_BOX_CHILD(c) ? gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(c)) : nullptr;
+        GtkWidget *img = box ? gtk_widget_get_first_child(box) : nullptr;
+        if (img && GTK_IS_IMAGE(img)) gtk_image_set_pixel_size(GTK_IMAGE(img), px);
+    }
+    if (on_icon_px) on_icon_px(px);
+    return TRUE;
 }
 
 GtkWidget *tile(const std::string &name, GIcon *icon, const char *icon_name, const char *tip) {
@@ -189,6 +210,23 @@ void add_child(View *v, GtkWidget *content, const char *kind, const std::string 
     gtk_flow_box_append(GTK_FLOW_BOX(v->flow), child);
 }
 
+// The status line: the selected application (its command and its .desktop file), else the counts.
+void update_status(View *v) {
+    if (!v->status) return;
+    GList *sel = gtk_flow_box_get_selected_children(GTK_FLOW_BOX(v->flow));
+    auto *a = sel ? static_cast<GAppInfo *>(g_object_get_data(G_OBJECT(sel->data), "app")) : nullptr;
+    g_list_free(sel);
+    std::string t = v->summary;
+    if (a) {
+        const char *cmd = g_app_info_get_commandline(a);
+        const char *file = G_IS_DESKTOP_APP_INFO(a) ? g_desktop_app_info_get_filename(G_DESKTOP_APP_INFO(a)) : nullptr;
+        t = std::string(g_app_info_get_display_name(a)) + "  ·  " + (cmd ? cmd : g_app_info_get_executable(a));
+        if (file) t += "  ·  " + std::string(file);
+    }
+    gtk_label_set_text(GTK_LABEL(v->status), t.c_str());
+    gtk_widget_set_tooltip_text(v->status, t.c_str());
+}
+
 void fill(View *v) {
     while (GtkWidget *c = gtk_widget_get_first_child(v->flow)) gtk_flow_box_remove(GTK_FLOW_BOX(v->flow), c);
     std::vector<GAppInfo *> apps = all_apps();
@@ -212,16 +250,32 @@ void fill(View *v) {
     gtk_label_set_text(GTK_LABEL(v->title), (title + "  ·  " + std::to_string(apps.size() - (v->show_hidden ? n_hidden : 0)) +
                                              " shown").c_str());
     v->panel->set_chat_title(v->category.empty() ? "Apps" : "Apps: " + v->category);
-    if (!v->category.empty()) {
-        add_child(v, tile("..", nullptr, "go-up", "Back to all applications (BackSpace)"), "up", "..");
-    } else {                                        // the categories that have something, as folders
+    {   // the categories that have something: buttons in the bar under the head, a click switches to one
+        while (GtkWidget *c = gtk_widget_get_first_child(v->cats)) gtk_flow_box_remove(GTK_FLOW_BOX(v->cats), c);
         std::map<std::string, int> count;
         for (GAppInfo *a : apps) count[category_of(a)]++;
-        for (const auto &[name, n] : count) {
-            add_child(v, tile(name, nullptr, cat_icon(name), (std::to_string(n) + " application(s)").c_str()), "cat", name);
-            GtkWidget *last = gtk_widget_get_last_child(v->flow);
-            g_object_set_data_full(G_OBJECT(last), "cat", g_strdup(name.c_str()), g_free);
-        }
+        auto add = [v](const std::string &name, const char *icon, int n, bool on) {
+            GtkWidget *b = gtk_button_new();
+            GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+            gtk_box_append(GTK_BOX(row), gtk_image_new_from_icon_name(icon));
+            gtk_box_append(GTK_BOX(row), gtk_label_new(name.empty() ? "All" : name.c_str()));
+            gtk_button_set_child(GTK_BUTTON(b), row);
+            gtk_widget_set_focusable(b, FALSE);
+            gtk_widget_set_tooltip_text(b, (std::to_string(n) + " application(s)" +
+                                            (name.empty() ? "" : "\nBackSpace: back to all")).c_str());
+            if (on) gtk_widget_add_css_class(b, "suggested-action");
+            g_object_set_data_full(G_OBJECT(b), "cat", g_strdup(name.c_str()), g_free);
+            g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer vp) {
+                auto *v = static_cast<View *>(vp);
+                std::string c = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "cat"));
+                if (c == v->category) return;
+                // the tab opens the category (the view is made again; a closed and reopened tab keeps it)
+                v->panel->open_chat(c.empty() ? std::string(kPrefix) : std::string(kPrefix) + "/" + c);
+            }), v);
+            gtk_flow_box_append(GTK_FLOW_BOX(v->cats), b);
+        };
+        add("", "view-app-grid-symbolic", static_cast<int>(apps.size()), v->category.empty());
+        for (const auto &[name, n] : count) add(name, cat_icon(name), n, name == v->category);
     }
     for (GAppInfo *a : apps) {
         if (!v->category.empty() && category_of(a) != v->category) continue;
@@ -233,8 +287,12 @@ void fill(View *v) {
         if (hidden.count(app_id(a))) gtk_widget_add_css_class(last, "apps-hidden");
     }
     for (GAppInfo *a : apps) g_object_unref(a);
+    size_t shown = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(v->flow); c; c = gtk_widget_get_next_sibling(c)) ++shown;
+    v->summary = std::to_string(shown) + " application(s)" + (n_hidden ? ",  " + std::to_string(n_hidden) + " hidden" : "");
     if (GtkFlowBoxChild *first = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(v->flow), 0))
         gtk_flow_box_select_child(GTK_FLOW_BOX(v->flow), first);
+    update_status(v);
 }
 
 // A right click on an application: "Hide" (or "Show again" for a hidden one shown now); saved at once.
@@ -299,6 +357,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
             ".apps-head { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.15); }"
             ".apps-head .title { font-weight: 700; }"
             ".apps-tile { padding: 6px; }"
+            ".apps-cats { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.15); }"
+            ".apps-cats > flowboxchild { padding: 0; }"
             ".apps-flow > flowboxchild { border-radius: 8px; padding: 2px; }"
             ".apps-flow > flowboxchild.apps-hidden { opacity: 0.4; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
@@ -336,6 +396,14 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     g_signal_connect(fold, "clicked", G_CALLBACK(on_folder), v);
     gtk_box_append(GTK_BOX(head), fold);
     gtk_box_append(GTK_BOX(v->root), head);
+    v->cats = gtk_flow_box_new();                     // the categories as buttons (filled by fill)
+    gtk_widget_add_css_class(v->cats, "apps-cats");
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(v->cats), GTK_SELECTION_NONE);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(v->cats), 30);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(v->cats), 4);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(v->cats), 4);
+    gtk_widget_set_focusable(v->cats, FALSE);
+    gtk_box_append(GTK_BOX(v->root), v->cats);
 
     v->flow = gtk_flow_box_new();
     gtk_widget_add_css_class(v->flow, "apps-flow");
@@ -364,7 +432,32 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), v->flow);
     gtk_widget_set_vexpand(sw, TRUE);
+    {   // Ctrl + wheel: the size of the icons (before the scrolled window scrolls)
+        GtkEventController *zc = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+        gtk_event_controller_set_propagation_phase(zc, GTK_PHASE_CAPTURE);
+        g_signal_connect(zc, "scroll", G_CALLBACK(on_zoom), v);
+        gtk_widget_add_controller(sw, zc);
+    }
     gtk_box_append(GTK_BOX(v->root), sw);
+    // the status line as in the lister (the same look, above or below by Settings → Listers → Status line)
+    v->status = gtk_label_new("");
+    gtk_widget_add_css_class(v->status, "pane-status");
+    gtk_label_set_xalign(GTK_LABEL(v->status), 0.5f);
+    gtk_label_set_ellipsize(GTK_LABEL(v->status), PANGO_ELLIPSIZE_MIDDLE);   // a long path keeps its start and end
+    gtk_label_set_width_chars(GTK_LABEL(v->status), 1);
+    gtk_widget_set_hexpand(v->status, TRUE);
+    gtk_widget_set_margin_start(v->status, 6);
+    gtk_widget_set_margin_end(v->status, 6);
+    if (FilePanel::status_at_bottom_) {
+        gtk_widget_set_margin_bottom(v->status, 6);
+        gtk_box_append(GTK_BOX(v->root), v->status);
+    } else {
+        gtk_widget_set_margin_top(v->status, 6);
+        gtk_box_insert_child_after(GTK_BOX(v->root), v->status, v->cats);
+    }
+    g_signal_connect(v->flow, "selected-children-changed", G_CALLBACK(+[](GtkFlowBox *, gpointer vp) {
+        update_status(static_cast<View *>(vp));
+    }), v);
     g_object_set_data(G_OBJECT(v->root), "focus", v->flow);
     g_object_set_data(G_OBJECT(v->root), "apps-view", v);
     g_signal_connect(v->root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<View *>(p); }), v);

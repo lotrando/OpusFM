@@ -5,6 +5,7 @@
 
 #include <gtk/gtk.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,5 +18,10 @@ constexpr const char *kPrefix = "@apps";          // FilePanel::chat_pk() of an 
 bool is_apps(const std::string &pk);
 GtkWidget *create(FilePanel *panel, const std::string &pk);   // pk = "@apps" or "@apps/<category>"
 void open_files(FilePanel *apps, const std::vector<std::string> &paths, GtkWindow *parent);
+
+// The size of the icons in px, changed smoothly with Ctrl + wheel in the tab (0 = by the size of the grid of
+// thumbnails: Small / Medium / Large); a change calls on_icon_px (main saves it).
+inline int icon_px_ = 0;
+inline std::function<void(int px)> on_icon_px;
 
 }  // namespace appspane
