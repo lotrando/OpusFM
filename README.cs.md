@@ -424,9 +424,10 @@ Který terminál se použije, určuje `$TERMINAL` (např. `export TERMINAL=kitty
 ## Aplikace (záložka Apps)
 
 Funkce **`apps`** otevře v aktivním listeru záložku s **nainstalovanými aplikacemi** (ze stejných `.desktop` souborů
-jako menu prostředí): nahoře **kategorie jako tlačítka** (All, Graphics, Internet, Multimedia, Office …; klik
-kategorii přepne), pod nimi aplikace abecedně. Psaním skočíš na aplikaci („gim“ → GIMP), **Enter / dvojklik** ji spustí, BackSpace vrátí z kategorie.
-**Stavová lišta** (jako v listeru) ukazuje vybranou aplikaci: její příkaz a její `.desktop` soubor.
+jako menu prostředí): nahoře **kategorie** v liště přes celou šířku, která vypadá jako nadpisy sloupců listeru
+(All, Graphics, Internet, Multimedia, Office …; klik kategorii přepne), pod nimi aplikace abecedně. Psaním skočíš na aplikaci („gim“ → GIMP), **Enter / dvojklik** ji spustí, BackSpace vrátí z kategorie.
+**Stavová lišta** (jako v listeru) ukazuje vybranou aplikaci a její program; celý příkaz a `.desktop` soubor jsou
+v bublině po najetí myší.
 **Ctrl + kolečko** ikony plynule zvětší / zmenší (velikost se pamatuje; `apps_icon=` v `[ui]`).
 
 **F5 do záložky Apps** otevře soubory vybrané ve druhém listeru **v aplikaci pod kurzorem** – vybereš fotky, kurzor
@@ -491,7 +492,8 @@ Heslo k SSH klíči se zeptá okénkem (`opusfm-askpass`), když klíč nedrží
 
 **Záložka GitHub** (funkce **`github`**, USE flag `github`) ukáže tvoje repozitáře jako lister: jeden řádek na
 repozitář (**název – popis**) a sloupce Language, Stars, Updated a Visibility; kliknutím na nadpis sloupce se řadí
-(znovu = obráceně). Hlavička je vysoká jako řádek s cestou, stavový řádek ukáže počty nebo vybraný repozitář; obojí
+(znovu = obráceně), tažením za jeho okraj se sloupec rozšíří nebo zúží (šířky se pamatují). Před každým repozitářem
+je malá značka GitHubu; tlačítko **≡** v hlavičce skryje popisy (jen názvy) nebo je zase ukáže. Hlavička je vysoká jako řádek s cestou, stavový řádek ukáže počty nebo vybraný repozitář; obojí
 stojí tam, kde je má lister (Settings). Psaním se filtruje, **Enter** repozitář **naklonuje do složky druhého listeru** (přes SSH
 tvým klíčem, nebo HTTPS) a otevře ho; když už tam je, jen ho otevře. Jméno a token jsou v **Settings → Services**:
 bez tokenu jsou vidět veřejné repozitáře, s tokenem (github.com → Settings → Developer settings → Personal access

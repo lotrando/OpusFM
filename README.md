@@ -414,8 +414,10 @@ alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the
 ## Applications (Apps tab)
 
 **`apps`** opens a tab with the **installed applications** (from the same `.desktop` files as your menu):
-the categories as buttons in a bar on top (All, Accessories, Development …; a click shows one), the applications under it. Typing jumps, **Enter** starts one. The **status line** (as in the lister) shows the
-selected application: its command and its `.desktop` file. **Ctrl + wheel** makes the
+the categories in a bar on top, over the whole width and looking like the lister's column titles (All, Accessories,
+Development …; a click shows one), the applications under it. Typing jumps, **Enter** starts one. The **status line**
+(as in the lister) shows the selected application and its program; the whole command and its `.desktop` file are in
+its tooltip. **Ctrl + wheel** makes the
 icons bigger or smaller (the size is kept; `apps_icon=` in `[ui]`).
 
 **F5 into the Apps tab** opens the files selected in the other lister **in the application under the cursor**:
@@ -477,7 +479,9 @@ A passphrase of your SSH key is asked in a window (`opusfm-askpass`) when ssh-ag
 a server seen for the first time is accepted (`StrictHostKeyChecking=accept-new`).
 
 **GitHub tab** (`github`): laid out like a lister. One line per repository (**name – description**) with columns
-Language, Stars, Updated and Visibility; click a column title to sort (again = the other way round). The head is as
+Language, Stars, Updated and Visibility; click a column title to sort (again = the other way round), drag its edge
+to make it wider or narrower (the widths are kept). A small GitHub mark stands in front of each repository; the
+**≡ button** in the head hides the descriptions (the names only) or shows them again. The head is as
 high as the path line, the status line shows the counts or the selected repository; both stand where the lister has
 them (Settings).
 Typing filters; **Enter clones the repository into the other lister's folder** (SSH with your key, or HTTPS) with

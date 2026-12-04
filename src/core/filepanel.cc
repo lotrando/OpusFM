@@ -2390,6 +2390,26 @@ void FilePanel::on_selection_changed(GtkSelectionModel *m, guint position, guint
 
 void FilePanel::show_width_share(int pct) {
     width_share_ = pct;
+    if (chat_) {   // a module tab (Apps, GitHub, Torrents, Tox …): the share in its own status line (class pane-status)
+        GtkWidget *st = nullptr;                         // the nearest one to the top of the tab (breadth first)
+        std::vector<GtkWidget *> q{chat_};
+        for (size_t i = 0; i < q.size() && !st; ++i)
+            for (GtkWidget *c = gtk_widget_get_first_child(q[i]); c; c = gtk_widget_get_next_sibling(c)) {
+                if (GTK_IS_LABEL(c) && gtk_widget_has_css_class(c, "pane-status") && gtk_widget_get_visible(c)) { st = c; break; }
+                q.push_back(c);
+            }
+        if (!st) return;
+        auto *saved = static_cast<const char *>(g_object_get_data(G_OBJECT(st), "opusfm-status-before-width"));
+        if (pct >= 0) {
+            if (!saved) g_object_set_data_full(G_OBJECT(st), "opusfm-status-before-width",
+                                               g_strdup(gtk_label_get_text(GTK_LABEL(st))), g_free);
+            gtk_label_set_text(GTK_LABEL(st), ("Width " + std::to_string(pct) + " %").c_str());
+        } else if (saved) {                              // released: the module's own text again
+            gtk_label_set_text(GTK_LABEL(st), saved);
+            g_object_set_data(G_OBJECT(st), "opusfm-status-before-width", nullptr);
+        }
+        return;
+    }
     update_status();
 }
 

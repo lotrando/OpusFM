@@ -1139,6 +1139,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.github_user = get(kf, "github", "user");
     out.github_token = get(kf, "github", "token");
     out.github_https = get(kf, "github", "https");
+    out.github_cols = get(kf, "github", "columns");
+    out.github_desc = get(kf, "github", "descriptions");
     out.claude_path = get(kf, "claude", "path");
     out.claude_email = get(kf, "claude", "email");
     out.claude_model = get(kf, "claude", "model");
@@ -1273,6 +1275,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.github_user.empty()) g_key_file_set_string(kf, "github", "user", in.github_user.c_str());
     if (!in.github_token.empty()) g_key_file_set_string(kf, "github", "token", in.github_token.c_str());
     if (!in.github_https.empty()) g_key_file_set_string(kf, "github", "https", in.github_https.c_str());
+    if (!in.github_cols.empty()) g_key_file_set_string(kf, "github", "columns", in.github_cols.c_str());
+    if (!in.github_desc.empty()) g_key_file_set_string(kf, "github", "descriptions", in.github_desc.c_str());
     if (!in.claude_path.empty())  g_key_file_set_string(kf, "claude", "path", in.claude_path.c_str());
     if (!in.claude_email.empty()) g_key_file_set_string(kf, "claude", "email", in.claude_email.c_str());
     if (!in.claude_model.empty()) g_key_file_set_string(kf, "claude", "model", in.claude_model.c_str());

@@ -4476,7 +4476,7 @@ void apply_ui_css() {
         ".pane gridview > child:selected label { color: " + seltext + "; }\n";
     // Fonts (Settings → General → Fonts; stored in buttons.conf [ui]); empty = the theme's font.
     if (std::string f = font_css(c.font_list); !f.empty())
-        css += ".pane columnview, .pane columnview label, .pane columnview header label, .pane entry { " + f + " }\n"
+        css += ".pane columnview, .pane columnview label, .pane columnview header label, .pane .apps-cats label, .pane entry { " + f + " }\n"
                // the GitHub tab: the font of the lists too (the names stay bold)
                ".gh-head label, .gh-head entry, .gh-lrow label, .gh-state, .gh-state label { " + f + " }\n"
                // the Torrents, Apps and Tox tabs too (the titles stay bold, the round initials keep their size)
@@ -7151,6 +7151,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
         torrentpane::set_progress(early.torrent_compact);
         torrentpane::set_columns(early.torrent_cols, [](const std::string &w) {   // the widths of its columns
             g_state.buttons.torrent_cols = w;
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
+        githubpane::set_view(early.github_cols, early.github_desc != "0", [](const std::string &w, bool desc) {
+            g_state.buttons.github_cols = w;             // the GitHub tab: widths of its columns, descriptions on / off
+            g_state.buttons.github_desc = desc ? "" : "0";
             std::string err;
             bcfg::save(g_state.buttons, &err);
         });

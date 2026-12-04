@@ -25,6 +25,10 @@ void set_account(const std::string &user, const std::string &token, bool ssh);
 // Every open GitHub tab loads your repositories again (after Publish: the new one is in the list).
 void refresh_all();
 
+// The sort bar's column widths ("lang,stars,updated,visibility"; "" = the defaults) and whether the descriptions
+// show after the names; save is called when the user changes them.
+void set_view(const std::string &widths, bool show_desc, std::function<void(const std::string &, bool)> save);
+
 // F2 in the tab: changes the description of the selected repository on GitHub.
 void describe_selected(FilePanel *tab);
 

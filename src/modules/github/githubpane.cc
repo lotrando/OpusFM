@@ -25,6 +25,9 @@ std::string g_token;
 bool g_ssh = true;
 std::function<std::string(FilePanel *)> g_other_dir;
 std::function<void(FilePanel *, const std::string &)> g_open_dir;
+int g_col_w[5] = {0};                              // widths of the columns dragged in the sort bar (0 = the default)
+bool g_show_desc = true;                           // the descriptions after the names (the "Descriptions" button)
+std::function<void(const std::string &, bool)> g_view_save;
 }  // namespace
 
 bool is_github(const std::string &pk) { return pk.rfind(kPrefix, 0) == 0; }
@@ -33,6 +36,19 @@ void set_account(const std::string &user, const std::string &token, bool ssh) {
     g_user = user;
     g_token = token;
     g_ssh = ssh;
+}
+
+void set_view(const std::string &widths, bool show_desc, std::function<void(const std::string &, bool)> save) {
+    g_show_desc = show_desc;
+    g_view_save = std::move(save);
+    if (!widths.empty() && std::count(widths.begin(), widths.end(), ',') != 3) return;   // another set of columns
+    int i = 1;                                     // column 0 (Name) takes the rest
+    for (const char *s = widths.c_str(); *s && i < 5; ++i) {
+        g_col_w[i] = std::max(0, std::atoi(s));
+        const char *c = std::strchr(s, ',');
+        if (!c) break;
+        s = c + 1;
+    }
 }
 
 void setup(std::function<std::string(FilePanel *)> other_dir, std::function<void(FilePanel *, const std::string &)> open_dir) {
@@ -82,7 +98,8 @@ struct View {
     std::vector<Repo> repos;                 // shown now
     std::vector<Repo> mine;                  // your repositories (kept while the search is shown)
     std::vector<Repo> loading;               // pages read so far
-    GtkWidget *btn_mine = nullptr, *btn_all = nullptr;
+    GtkWidget *btn_mine = nullptr, *btn_all = nullptr, *btn_desc = nullptr;
+    GtkColumnViewColumn *cols[5] = {};       // the sort bar's columns (their widths: apply_widths)
     bool global = false;                     // searching the whole GitHub
     std::string last_query;                  // the search shown now
     std::string search_title;
@@ -123,6 +140,9 @@ const Column kColumns[] = {
 };
 constexpr int kCellStart = 9, kCellEnd = 8;        // like the header's buttons (see torrentpane)
 std::string g_sort = "updated";                    // the column; "-" before it = the other way round
+constexpr int kColumnCount = static_cast<int>(sizeof kColumns / sizeof kColumns[0]);
+
+int col_width(int i) { return g_col_w[i] > 0 ? g_col_w[i] : kColumns[i].width; }
 
 GtkWidget *cell(GtkWidget *row, int col, const std::string &text, const char *css) {
     GtkWidget *l = gtk_label_new(text.c_str());
@@ -133,7 +153,7 @@ GtkWidget *cell(GtkWidget *row, int col, const std::string &text, const char *cs
     gtk_label_set_max_width_chars(GTK_LABEL(l), 1);
     gtk_widget_set_margin_start(l, kCellStart);
     gtk_widget_set_margin_end(l, kCellEnd);
-    gtk_widget_set_size_request(l, kColumns[col].width - kCellStart - kCellEnd, -1);
+    gtk_widget_set_size_request(l, std::max(1, col_width(col) - kCellStart - kCellEnd), -1);
     if (css) gtk_widget_add_css_class(l, css);
     gtk_box_append(GTK_BOX(row), l);
     return l;
@@ -147,7 +167,7 @@ GtkWidget *repo_row(const Repo &r, bool full) {
     gchar *n = g_markup_escape_text((full && !r.full_name.empty() ? r.full_name : r.name).c_str(), -1);
     gchar *d = g_markup_escape_text(r.description.c_str(), -1);
     std::string markup = std::string("<b>") + n + "</b>" +
-                         (r.description.empty() ? "" : std::string("  –  <span alpha=\"65%\">") + d + "</span>");
+                         (r.description.empty() || !g_show_desc ? "" : std::string("  –  <span alpha=\"65%\">") + d + "</span>");
     g_free(n);
     g_free(d);
     gtk_label_set_markup(GTK_LABEL(nm), markup.c_str());
@@ -157,9 +177,17 @@ GtkWidget *repo_row(const Repo &r, bool full) {
     gtk_label_set_width_chars(GTK_LABEL(nm), 1);
     gtk_label_set_max_width_chars(GTK_LABEL(nm), 1);
     gtk_widget_set_hexpand(nm, TRUE);
-    gtk_widget_set_margin_start(nm, kCellStart);
-    gtk_widget_set_margin_end(nm, kCellEnd);
-    gtk_box_append(GTK_BOX(box), nm);
+    // the Name cell: a small GitHub mark in front (like the state circle of the Torrents tab), then the name; one
+    // child of the row, so the other cells stay children 1 … 4 (apply_widths)
+    GtkWidget *ncell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_hexpand(ncell, TRUE);
+    gtk_widget_set_margin_start(ncell, kCellStart);
+    gtk_widget_set_margin_end(ncell, kCellEnd);
+    GtkWidget *mark = gtk_image_new_from_icon_name("opusfm-github-symbolic");
+    gtk_widget_add_css_class(mark, "dim-label");
+    gtk_box_append(GTK_BOX(ncell), mark);
+    gtk_box_append(GTK_BOX(ncell), nm);
+    gtk_box_append(GTK_BOX(box), ncell);
     cell(box, 1, r.language, "dim-label");
     cell(box, 2, "★ " + std::to_string(r.stars), "dim-label");
     cell(box, 3, r.pushed.size() >= 10 ? r.pushed.substr(0, 10) : r.pushed, "dim-label");
@@ -201,7 +229,6 @@ void update_status(View *v) {
         if (priv) s += "  ·  " + std::to_string(priv) + " private";
         if (forks) s += "  ·  " + std::to_string(forks) + " forks";
     }
-    s += "  ·  Enter clones into the other lister (or opens it)";
     gtk_label_set_text(GTK_LABEL(v->status), s.c_str());
 }
 
@@ -237,6 +264,50 @@ void on_sort(GtkSorter *sorter, GtkSorterChange, gpointer p) {
 
 void sort_setup(GtkSignalListItemFactory *, GObject *, gpointer) {}
 
+bool g_applying = false;                           // the widths are being put on the columns (no echo)
+
+// The widths of the columns to every open tab: the sort bar's columns and the cells of every row (children 1 … 4
+// of the row's box: repo_row).
+void apply_widths() {
+    g_applying = true;
+    for (View *v : g_views) {
+        for (int i = 1; i < kColumnCount; ++i)
+            if (v->cols[i] && gtk_column_view_column_get_fixed_width(v->cols[i]) != col_width(i))
+                gtk_column_view_column_set_fixed_width(v->cols[i], col_width(i));
+        for (GtkWidget *row = v->list ? gtk_widget_get_first_child(v->list) : nullptr; row; row = gtk_widget_get_next_sibling(row)) {
+            if (!GTK_IS_LIST_BOX_ROW(row)) continue;
+            GtkWidget *box = gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row));
+            int i = 0;
+            for (GtkWidget *c = box ? gtk_widget_get_first_child(box) : nullptr; c; c = gtk_widget_get_next_sibling(c), ++i)
+                if (i >= 1 && i < kColumnCount) gtk_widget_set_size_request(c, std::max(1, col_width(i) - kCellStart - kCellEnd), -1);
+        }
+    }
+    g_applying = false;
+}
+
+void save_view() {
+    if (!g_view_save) return;
+    std::string s;
+    bool any = false;
+    for (int i = 1; i < kColumnCount; ++i) {
+        if (i > 1) s += ",";
+        s += std::to_string(g_col_w[i]);
+        any = any || g_col_w[i] > 0;
+    }
+    g_view_save(any ? s : "", g_show_desc);
+}
+
+// A column dragged wider / narrower in the sort bar: the cells follow, the width is remembered.
+void on_col_width(GObject *o, GParamSpec *, gpointer p) {
+    if (g_applying) return;
+    int i = GPOINTER_TO_INT(p);
+    int w = gtk_column_view_column_get_fixed_width(GTK_COLUMN_VIEW_COLUMN(o));
+    if (w <= 0 || w == col_width(i)) return;
+    g_col_w[i] = std::max(40, w);
+    apply_widths();
+    save_view();
+}
+
 GtkWidget *sort_bar(View *v) {
     GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
     GtkWidget *cv = gtk_column_view_new(empty);
@@ -246,14 +317,20 @@ GtkWidget *sort_bar(View *v) {
     std::string key = rev ? g_sort.substr(1) : g_sort;
     bool alpha = key == "name" || key == "language";
     GtkColumnViewColumn *start = nullptr;
-    for (const Column &c : kColumns) {
+    for (int i = 0; i < kColumnCount; ++i) {
+        const Column &c = kColumns[i];
         GtkListItemFactory *f = gtk_signal_list_item_factory_new();
         g_signal_connect(f, "setup", G_CALLBACK(sort_setup), nullptr);
         GtkColumnViewColumn *col = gtk_column_view_column_new(c.title, f);
         g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(c.sort));
         gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
         if (c.width == 0) gtk_column_view_column_set_expand(col, TRUE);
-        else gtk_column_view_column_set_fixed_width(col, c.width);
+        else {                                       // dragged at its edge: the cells follow (on_col_width)
+            gtk_column_view_column_set_fixed_width(col, col_width(i));
+            gtk_column_view_column_set_resizable(col, TRUE);
+            g_signal_connect(col, "notify::fixed-width", G_CALLBACK(on_col_width), GINT_TO_POINTER(i));
+            v->cols[i] = col;
+        }
         gtk_column_view_append_column(GTK_COLUMN_VIEW(cv), col);
         if (key == c.sort) start = col;
         g_object_unref(col);
@@ -1022,9 +1099,29 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     v->search = gtk_search_entry_new();
     g_signal_connect(v->search, "activate", G_CALLBACK(on_entry_activate), v);
     g_object_set(v->search, "placeholder-text", "Type to filter", nullptr);
-    gtk_widget_set_size_request(v->search, 220, -1);
+    gtk_widget_set_size_request(v->search, 180, -1);   // the head is full: the Descriptions button took its 40 px
     g_signal_connect(v->search, "search-changed", G_CALLBACK(on_search), v);
     gtk_box_append(GTK_BOX(head), v->search);
+    v->btn_desc = gtk_toggle_button_new();             // the descriptions after the names: on / off (an icon: the
+    gtk_button_set_icon_name(GTK_BUTTON(v->btn_desc), "opusfm-text-lines-symbolic");   // head is full already)
+    gtk_widget_add_css_class(v->btn_desc, "flat");
+    gtk_widget_set_focusable(v->btn_desc, FALSE);
+    gtk_widget_set_tooltip_text(v->btn_desc, "Descriptions after the names of the repositories (off: the names only)");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(v->btn_desc), g_show_desc);
+    gtk_widget_set_opacity(v->btn_desc, g_show_desc ? 1.0 : 0.4);   // off: dimmed (the theme shows no pressed flat button)
+    g_signal_connect(v->btn_desc, "toggled", G_CALLBACK(+[](GtkToggleButton *b, gpointer) {
+        bool on = gtk_toggle_button_get_active(b);
+        if (on == g_show_desc) return;
+        g_show_desc = on;
+        for (View *o : g_views) {                    // every open GitHub tab
+            if (o->btn_desc && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(o->btn_desc)) != on)
+                gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(o->btn_desc), on);
+            if (o->btn_desc) gtk_widget_set_opacity(o->btn_desc, on ? 1.0 : 0.4);
+            fill(o);
+        }
+        save_view();
+    }), nullptr);
+    gtk_box_append(GTK_BOX(head), v->btn_desc);
     gtk_box_append(GTK_BOX(head), head_button("opusfm-add-symbolic", "New repository on GitHub (then cloned)", G_CALLBACK(on_btn_new), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-download-symbolic", "Clone / open (Enter)", G_CALLBACK(on_btn_open), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-trash-symbolic", "Delete the repository on GitHub (Delete; asks for its name)", G_CALLBACK(on_btn_delete), v));

@@ -127,6 +127,8 @@ struct Config {
     std::string torrent_sort;
     std::string torrent_cols;                          // Torrents tab: widths of the columns after Name ("" = default)
     std::string torrent_compact;                       // Torrents tab progress: "" bar, "1" circle, "none" nothing                          // Torrents tab: name (default), added, progress, speed, size
+    std::string github_cols;                           // GitHub tab: widths of the columns after Name ("" = default)
+    std::string github_desc;                           // GitHub tab: "0" = the names only, no descriptions
     std::string github_user, github_token;             // GitHub tab (the token only without a keyring)
     std::string github_https;                          // "1" = clone with https:// (default: SSH, your key)
     // Claude tab: the program ("" = found by itself), the e-mail for the login page, the model ("" = Claude's

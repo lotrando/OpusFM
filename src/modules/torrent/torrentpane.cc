@@ -1239,10 +1239,6 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_label_set_xalign(GTK_LABEL(v->title), 0.0f);
     gtk_widget_set_hexpand(v->title, TRUE);
     gtk_box_append(GTK_BOX(head), v->title);
-    GtkWidget *hint = gtk_label_new("Space pauses · Delete removes · Enter shows the files · F5 of .torrent files adds them");
-    gtk_widget_add_css_class(hint, "dim-label");
-    gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
-    gtk_box_append(GTK_BOX(head), hint);
     // find a torrent by its name; the category = its tracker
     v->search = gtk_search_entry_new();
     gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(v->search), "Find a torrent");
