@@ -195,11 +195,12 @@ bool have_xorriso() {
 
 struct Dlg {
     GtkWidget *win = nullptr, *list = nullptr, *write = nullptr, *cancel = nullptr, *refresh = nullptr;
-    GtkWidget *note = nullptr, *bar = nullptr, *status = nullptr;
+    GtkWidget *hint = nullptr, *note = nullptr, *bar = nullptr, *status = nullptr;
     std::string image;
     guint64 image_size = 0;
     std::vector<Disk> disks;
-    std::vector<GtkWidget *> radios;
+    std::vector<bool> usable;            // per disk: big enough / xorriso there
+    std::vector<std::string> hints;      // per disk: the line under the drop-down
     GSubprocess *proc = nullptr;
     std::string errtext;                 // everything dd / sudo wrote (for the error message)
     std::string partial;                 // the progress line being read
@@ -209,80 +210,118 @@ struct Dlg {
     char buf[4096];
 };
 
+// The own icon of the medium, the same ones as the media in the path column.
+const char *disk_icon(const Disk &k) {
+    if (k.optical) return "opusfm-disc-symbolic";
+    if (k.tran == "mmc" || k.path.find("mmcblk") != std::string::npos) return "opusfm-sd-card-symbolic";
+    if (k.tran == "usb") return "opusfm-usb-symbolic";
+    return "opusfm-harddisk-symbolic";
+}
+
+std::string disk_title(const Disk &k) {
+    return (k.model.empty() ? std::string("(no name)") : k.model) + "   " + k.path;
+}
+
+std::string disk_detail(const Disk &k) {
+    std::string s = k.optical ? std::string("CD / DVD writer") : human(k.size);
+    if (k.tran == "usb") s += " · USB";
+    return s;
+}
+
 int chosen(Dlg *d) {
-    for (size_t i = 0; i < d->radios.size(); ++i)
-        if (gtk_check_button_get_active(GTK_CHECK_BUTTON(d->radios[i]))) return static_cast<int>(i);
-    return -1;
+    if (d->disks.empty()) return -1;
+    guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->list));
+    if (i == GTK_INVALID_LIST_POSITION || i >= d->disks.size() || !d->usable[i]) return -1;
+    return static_cast<int>(i);
 }
 
 void update_buttons(Dlg *d) {
     gtk_widget_set_sensitive(d->write, !d->running && chosen(d) >= 0);
     gtk_widget_set_sensitive(d->refresh, !d->running);
-    gtk_widget_set_sensitive(d->list, !d->running);
+    gtk_widget_set_sensitive(d->list, !d->running && !d->disks.empty());
+    guint i = d->disks.empty() ? GTK_INVALID_LIST_POSITION : gtk_drop_down_get_selected(GTK_DROP_DOWN(d->list));
+    std::string h = i < d->hints.size() ? d->hints[i] : "";
+    gtk_label_set_text(GTK_LABEL(d->hint), h.c_str());
+    gtk_widget_set_visible(d->hint, !h.empty());
+}
+
+// One row of the drop-down (the button and the popup list): icon · name and device · size, dimmed when unusable.
+void row_setup(GtkSignalListItemFactory *, GtkListItem *item, gpointer) {
+    GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *ic = gtk_image_new();
+    GtkWidget *t = gtk_label_new(nullptr);
+    gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(t, TRUE);
+    GtkWidget *r = gtk_label_new(nullptr);
+    gtk_widget_add_css_class(r, "dim-label");
+    gtk_box_append(GTK_BOX(b), ic);
+    gtk_box_append(GTK_BOX(b), t);
+    gtk_box_append(GTK_BOX(b), r);
+    gtk_list_item_set_child(item, b);
+}
+
+void row_bind(GtkSignalListItemFactory *, GtkListItem *item, gpointer p) {
+    auto *d = static_cast<Dlg *>(p);
+    guint i = gtk_list_item_get_position(item);
+    GtkWidget *b = gtk_list_item_get_child(item);
+    GtkWidget *ic = gtk_widget_get_first_child(b);
+    GtkWidget *t = gtk_widget_get_next_sibling(ic);
+    GtkWidget *r = gtk_widget_get_next_sibling(t);
+    if (i >= d->disks.size()) {      // no medium: just the message
+        auto *so = GTK_STRING_OBJECT(gtk_list_item_get_item(item));
+        gtk_image_set_from_icon_name(GTK_IMAGE(ic), "opusfm-usb-symbolic");
+        gtk_label_set_text(GTK_LABEL(t), so ? gtk_string_object_get_string(so) : "");
+        gtk_label_set_text(GTK_LABEL(r), "");
+        gtk_widget_set_opacity(b, 0.6);
+        return;
+    }
+    const Disk &k = d->disks[i];
+    gtk_image_set_from_icon_name(GTK_IMAGE(ic), disk_icon(k));
+    gtk_label_set_text(GTK_LABEL(t), disk_title(k).c_str());
+    gtk_label_set_text(GTK_LABEL(r), disk_detail(k).c_str());
+    gtk_widget_set_opacity(b, d->usable[i] ? 1.0 : 0.45);
 }
 
 void fill(Dlg *d) {
-    GtkWidget *c;
-    while ((c = gtk_widget_get_first_child(d->list))) gtk_box_remove(GTK_BOX(d->list), c);
-    d->radios.clear();
     std::string why;
     d->disks = list_disks(why);
-    GtkWidget *group = nullptr;
+    d->usable.clear();
+    d->hints.clear();
+    std::vector<std::string> names;
     for (const Disk &k : d->disks) {
-        std::string text = k.path + "   " + (k.model.empty() ? "(no name)" : k.model) + "   " +
-                           (k.optical ? std::string("CD / DVD writer") : human(k.size));
-        if (k.tran == "usb") text += "   USB";
-        GtkWidget *rb = gtk_check_button_new_with_label(text.c_str());
-        if (group) gtk_check_button_set_group(GTK_CHECK_BUTTON(rb), GTK_CHECK_BUTTON(group));
-        else group = rb;
         // a disc: its free space is known only to xorriso (a blank disc has size 0 here); it says so when too small
         bool fits = k.optical ? have_xorriso() : k.size >= d->image_size;
-        gtk_widget_set_sensitive(rb, fits);
-        std::string tip;
-        if (k.optical && !fits) tip = "Burning needs xorriso (dev-libs/libisoburn)";
-        else if (k.optical) tip = "Burns a blank CD / DVD / BD (a rewritable one is erased first); the disc comes out at "
-                                  "the end. A CD holds 700 MB, a DVD 4.7 GB (8.5 GB double layer).";
-        else if (!fits) tip = "Too small for the image (" + human(d->image_size) + ")";
+        std::string h;
+        if (k.optical && !fits) h = "Burning needs xorriso (dev-libs/libisoburn).";
+        else if (!fits) h = "Too small for the image (" + human(d->image_size) + ").";
+        else if (k.optical)
+            h = std::string(d->image_size > 4700000000ull ? "Burns a disc · this image needs a double layer DVD or a BD."
+                            : d->image_size > 737280000ull ? "Burns a disc · this image needs a DVD."
+                                                           : "Burns a CD or DVD.") +
+                " A rewritable disc is erased first; the disc comes out at the end.";
         else if (!k.mounts.empty()) {
-            tip = "Mounted now (it will be unmounted):";
-            for (const auto &m : k.mounts) tip += "\n" + m;
+            h = "Mounted now, it will be unmounted: " + k.mounts.front();
+            for (size_t m = 1; m < k.mounts.size(); ++m) h += ", " + k.mounts[m];
         }
-        if (!tip.empty()) gtk_widget_set_tooltip_text(rb, tip.c_str());
-        g_signal_connect_swapped(rb, "toggled", G_CALLBACK(update_buttons), d);
-        gtk_box_append(GTK_BOX(d->list), rb);
-        if (!fits || k.optical) {
-            GtkWidget *l = gtk_label_new(!fits ? tip.c_str()
-                                               : (d->image_size > 4700000000ull ? "burns a disc · this image needs a double "
-                                                                                 "layer DVD or a BD"
-                                                  : d->image_size > 737280000ull ? "burns a disc · this image needs a DVD"
-                                                                                  : "burns a CD or DVD"));
-            gtk_label_set_wrap(GTK_LABEL(l), TRUE);
-            gtk_widget_add_css_class(l, "dim-label");
-            gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
-            gtk_widget_set_margin_start(l, 28);
-            gtk_box_append(GTK_BOX(d->list), l);
-        } else if (!k.mounts.empty()) {
-            GtkWidget *l = gtk_label_new(("mounted: " + k.mounts.front() + (k.mounts.size() > 1 ? " …" : "")).c_str());
-            gtk_widget_add_css_class(l, "dim-label");
-            gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
-            gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_MIDDLE);
-            gtk_widget_set_margin_start(l, 28);
-            gtk_box_append(GTK_BOX(d->list), l);
-        }
-        d->radios.push_back(rb);
+        d->usable.push_back(fits);
+        d->hints.push_back(h);
+        names.push_back(k.path);
     }
-    if (d->disks.empty()) {
-        GtkWidget *l = gtk_label_new(why.empty() ? "No USB stick, memory card or disc writer found. Plug one in and press Refresh."
-                                                 : ("Cannot list the disks: " + why).c_str());
-        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
-        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
-        gtk_box_append(GTK_BOX(d->list), l);
-    }
-    // one stick only: choose it
-    int usable = 0, last = -1;
-    for (size_t i = 0; i < d->radios.size(); ++i)
-        if (gtk_widget_get_sensitive(d->radios[i])) { ++usable; last = static_cast<int>(i); }
-    if (usable == 1) gtk_check_button_set_active(GTK_CHECK_BUTTON(d->radios[last]), TRUE);
+    if (d->disks.empty())
+        names.push_back(why.empty() ? "No USB stick, memory card or disc writer found – plug one in and press Refresh"
+                                    : "Cannot list the disks: " + why);
+    std::vector<const char *> cs;
+    for (const auto &n : names) cs.push_back(n.c_str());
+    cs.push_back(nullptr);
+    GtkStringList *model = gtk_string_list_new(cs.data());
+    gtk_drop_down_set_model(GTK_DROP_DOWN(d->list), G_LIST_MODEL(model));
+    g_object_unref(model);
+    // the first usable medium is chosen
+    guint sel = 0;
+    for (size_t i = 0; i < d->usable.size(); ++i)
+        if (d->usable[i]) { sel = static_cast<guint>(i); break; }
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(d->list), sel);
     update_buttons(d);
 }
 
@@ -454,8 +493,8 @@ void open(GtkWindow *parent, const std::string &image) {
     d->win = gtk_window_new();
     gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
     gtk_window_set_modal(GTK_WINDOW(d->win), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(d->win), 560, -1);
-    dlgframe::header(GTK_WINDOW(d->win), "Write image to USB / disc");
+    gtk_window_set_default_size(GTK_WINDOW(d->win), 780, -1);
+    dlgframe::header(GTK_WINDOW(d->win), "Write image to a USB stick, CD, DVD or Blu-ray");
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_widget_set_margin_start(box, 14);
@@ -476,17 +515,35 @@ void open(GtkWindow *parent, const std::string &image) {
     GtkWidget *h = gtk_label_new("Write it to:");
     gtk_label_set_xalign(GTK_LABEL(h), 0.0f);
     gtk_box_append(GTK_BOX(box), h);
-    d->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_widget_set_margin_start(d->list, 8);
+    d->list = gtk_drop_down_new(nullptr, nullptr);
+    gtk_widget_set_tooltip_text(d->list, "The USB sticks, memory cards and disc writers plugged in now");
+    GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+    g_signal_connect(f, "setup", G_CALLBACK(row_setup), d);
+    g_signal_connect(f, "bind", G_CALLBACK(row_bind), d);
+    gtk_drop_down_set_factory(GTK_DROP_DOWN(d->list), f);
+    g_object_unref(f);
+    g_signal_connect_swapped(d->list, "notify::selected", G_CALLBACK(update_buttons), d);
     gtk_box_append(GTK_BOX(box), d->list);
+    d->hint = gtk_label_new(nullptr);
+    gtk_widget_add_css_class(d->hint, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(d->hint), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(d->hint), TRUE);
+    gtk_box_append(GTK_BOX(box), d->hint);
 
-    d->note = gtk_label_new(nullptr);
+    d->note = gtk_label_new(nullptr);                  // the warning, a gap, then what is offered
     gtk_label_set_markup(GTK_LABEL(d->note),
-                         "<span foreground='#e01b24' weight='bold'>Everything on the chosen stick or rewritable disc will be erased.</span>"
-                         "\nOnly USB sticks, memory cards and disc writers are offered, never a disk of the running system.");
+                         "<span foreground='#e01b24' weight='bold'>Everything on the chosen stick or rewritable disc will be erased.</span>");
     gtk_label_set_xalign(GTK_LABEL(d->note), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(d->note), TRUE);
+    gtk_widget_set_margin_top(d->note, 6);
     gtk_box_append(GTK_BOX(box), d->note);
+    GtkWidget* offered = gtk_label_new("Only USB sticks, memory cards and disc writers are offered, never a disk of the "
+                                       "running system.");
+    gtk_widget_add_css_class(offered, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(offered), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(offered), TRUE);
+    gtk_widget_set_margin_top(offered, 6);
+    gtk_box_append(GTK_BOX(box), offered);
 
     d->bar = gtk_progress_bar_new();
     gtk_widget_set_visible(d->bar, FALSE);

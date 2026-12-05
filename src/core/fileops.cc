@@ -1610,4 +1610,7 @@ void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::fun
     rename_next(row);
 }
 
+std::vector<std::string> history_load(const std::string &key) { return hist_load(key); }
+void history_save(const std::string &key, const std::string &answer) { hist_save(key, answer); }
+
 } // namespace fileops

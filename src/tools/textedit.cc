@@ -4,6 +4,8 @@
 #include "closebtn.hh"
 #include "winsize.hh"
 
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -34,6 +36,7 @@ struct Doc {
     GtkTextBuffer *buf = nullptr;
     std::string path, enc = "UTF-8", language, note;
     bool edit = false, binary = false;
+    bool root = false;              // a file of root: read / saved through sudo -A (the OpusFM password window)
 };
 
 Doc *current_doc(Win *w) {
@@ -87,6 +90,52 @@ std::string hex_dump(const char *data, gsize len) {
     return out;
 }
 
+std::string askpass_program() {
+    if (gchar *p = g_find_program_in_path("opusfm-askpass")) { std::string s = p; g_free(p); return s; }
+    if (gchar *exe = g_file_read_link("/proc/self/exe", nullptr)) {
+        gchar *dir = g_path_get_dirname(exe);
+        std::string s = std::string(dir) + "/opusfm-askpass";
+        g_free(dir);
+        g_free(exe);
+        return s;
+    }
+    return "";
+}
+
+// `sudo -A -- <args>` with the OpusFM password window (sudo remembers it for a while). `in` goes to its stdin,
+// its stdout to *out (when given). False and the reason in *err when it fails or the password was not given.
+bool run_sudo(const std::vector<const char *> &args, GBytes *in, GBytes **out, std::string *err) {
+    auto flags = static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDERR_PIPE |
+                                               (in ? G_SUBPROCESS_FLAGS_STDIN_PIPE : 0) |
+                                               (out ? G_SUBPROCESS_FLAGS_STDOUT_PIPE : G_SUBPROCESS_FLAGS_STDOUT_SILENCE));
+    GSubprocessLauncher *l = g_subprocess_launcher_new(flags);
+    std::string ap = askpass_program();
+    if (!ap.empty()) g_subprocess_launcher_setenv(l, "SUDO_ASKPASS", ap.c_str(), TRUE);
+    std::vector<const char *> av = {"sudo", "-A", "--"};
+    av.insert(av.end(), args.begin(), args.end());
+    av.push_back(nullptr);
+    GError *e = nullptr;
+    GSubprocess *p = g_subprocess_launcher_spawnv(l, av.data(), &e);
+    g_object_unref(l);
+    GBytes *eb = nullptr;
+    bool ok = p && g_subprocess_communicate(p, in, nullptr, out, &eb, &e) && g_subprocess_get_if_exited(p) &&
+              g_subprocess_get_exit_status(p) == 0;
+    if (!ok) {
+        std::string why = e ? e->message : "";
+        if (eb && g_bytes_get_size(eb)) {
+            why.assign(static_cast<const char *>(g_bytes_get_data(eb, nullptr)), g_bytes_get_size(eb));
+            while (!why.empty() && (why.back() == '\n' || why.back() == ' ')) why.pop_back();
+            if (auto nl = why.rfind('\n'); nl != std::string::npos) why = why.substr(nl + 1);
+        }
+        *err = why.empty() ? "sudo failed" : why;
+        if (out && *out) { g_bytes_unref(*out); *out = nullptr; }
+    }
+    if (e) g_error_free(e);
+    if (eb) g_bytes_unref(eb);
+    if (p) g_object_unref(p);
+    return ok;
+}
+
 void update_title(Doc *d) {
     gchar *base = g_path_get_basename(d->path.c_str());
     bool mod = gtk_text_buffer_get_modified(d->buf);
@@ -98,7 +147,8 @@ void update_title(Doc *d) {
         gtk_label_set_width_chars(GTK_LABEL(d->tab_label), n < 30 ? n : 30);
     }
     if (d->w && current_doc(d->w) == d) {           // the window shows the name of the tab in front
-        std::string t = std::string(mod ? "* " : "") + base + (d->w->edit ? " - OpusFM editor" : " - OpusFM viewer");
+        std::string t = std::string(mod ? "* " : "") + base + (d->root ? " (root)" : "") +
+                        (d->w->edit ? " - OpusFM editor" : " - OpusFM viewer");
         gtk_window_set_title(GTK_WINDOW(d->win), t.c_str());
     }
     g_free(base);
@@ -122,10 +172,23 @@ bool load(Doc *d, std::string *err) {
     gsize len = 0;
     GError *e = nullptr;
     if (!g_file_get_contents(d->path.c_str(), &data, &len, &e)) {
+        bool denied = e && g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_ACCES);
         *err = e ? e->message : "cannot read the file";
         if (e) g_error_free(e);
-        return false;
+        if (!denied || !d->edit) return false;
+        // a file only root may read: read it as root (the password window asks)
+        GBytes *b = nullptr;
+        std::string why;
+        if (!run_sudo({"cat", "--", d->path.c_str()}, nullptr, &b, &why)) {
+            *err += " – as root: " + why;
+            return false;
+        }
+        data = static_cast<gchar *>(g_bytes_unref_to_data(b, &len));
+        d->root = true;
     }
+    // the editor on a file of root (/etc …): it is saved through sudo, the password window asks then
+    if (d->edit && access(d->path.c_str(), W_OK) != 0) d->root = true;
+    if (d->root) d->note = "root's file: Save asks for your password";
     std::string text;
     bool truncated = false;
     if (len > kMaxEdit) {
@@ -228,16 +291,30 @@ bool save(Doc *d) {
         out = conv;
         outlen = written;
     }
-    GFile *f = g_file_new_for_path(d->path.c_str());
     GError *e = nullptr;
-    bool ok = g_file_replace_contents(f, out, outlen, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, nullptr, &e);
-    g_object_unref(f);
+    bool ok = false;
+    if (!d->root) {
+        GFile *f = g_file_new_for_path(d->path.c_str());
+        ok = g_file_replace_contents(f, out, outlen, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, nullptr, &e);
+        g_object_unref(f);
+        if (!ok && e && g_error_matches(e, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
+            g_clear_error(&e);
+            d->root = true;                       // not allowed: try it as root
+        }
+    }
+    std::string why;
+    if (d->root) {
+        // tee writes into the same file: its owner and permissions stay as they are
+        GBytes *bytes = g_bytes_new(out, outlen);
+        ok = run_sudo({"tee", "--", d->path.c_str()}, bytes, nullptr, &why);
+        g_bytes_unref(bytes);
+    }
     if (ok) {
         gtk_text_buffer_set_modified(d->buf, FALSE);
-        d->note = "saved";
+        d->note = d->root ? "saved as root" : "saved";
         if (g_saved_hook) g_saved_hook(d->path);
     } else {
-        d->note = std::string("cannot save: ") + (e ? e->message : "?");
+        d->note = std::string("cannot save: ") + (e ? e->message : why.empty() ? "?" : why);
     }
     if (e) g_error_free(e);
     g_free(conv);

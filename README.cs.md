@@ -281,7 +281,7 @@ editoru, každý soubor v jedné záložce (už otevřený soubor jen přepne na
 Ctrl+Tab / Ctrl+Shift+Tab (nebo Ctrl+PgUp / PgDn) přepínají, Esc / Ctrl+W / Close zavřou záložku (poslední zavře
 okno). Zavření okna s neuloženými soubory se zeptá jednou za všechny. S GtkSourceView 5 se zvýrazňuje syntaxe;
 jazyk se pozná podle přípony, typu obsahu a řádku `#!`. **Hledání** (Ctrl+F, F3 / Shift+F3) podbarví všechny
-nalezené výskyty jemně žlutě a ten aktuální oranžově. Barva textového kurzoru: Settings → Colors → Text cursor. Ve file types je lze nastavit jako `@view` a `@edit`.
+nalezené výskyty jemně žlutě a ten aktuální oranžově. Barva textového kurzoru: Settings → Colors → Text cursor. Soubor, který nesmíš zapsat (třeba v `/etc`), se otevře i uloží přes sudo: heslo se zeptá okénko OpusFM, v titulku je **(root)**. Ve file types je lze nastavit jako `@view` a `@edit`.
 
 ### Prohlížeč obrázků
 
@@ -416,7 +416,14 @@ zůstane otevřený, aby šel přečíst výpis.
 |---|---|---|
 | Terminal in the current folder | Ctrl+Shift+T | terminál ve složce aktivního panelu (tvůj `$SHELL`, např. zsh) |
 | Command line | Ctrl+Shift+C | zeptá se na příkaz, spustí ho ve tvém shellu v aktuální složce a okno nechá otevřené |
-| SSH session | | `ssh …` v okně terminálu |
+| SSH session | | okno SSH, pak `ssh …` v okně terminálu |
+
+**Okno SSH** (`ssh`): účet, adresa a port (22, dokud ho nezměníš; ↺ 22 ho vrátí) v samostatných polích; zaškrtávátka
+pro grafické programy (`-X`), kompresi (`-C`), podrobný výpis (`-v`) a soubor s klíčem (`-i`), pole pro další volby.
+Nahoře je vidět příkaz, který se z nich poskládá (⧉ ho zkopíruje). **Keep running after disconnect** spustí sezení na
+serveru v **tmux** (jinak ve **screen**) pod jménem: co v něm běží, pokračuje i po zavření okna nebo výpadku spojení
+a připojení se stejným jménem se do něj vrátí. **Sessions…** ukáže sezení běžící na serveru (tmux i screen)
+s tlačítky *Connect* a *End* (ptá se bez hesla, potřebuje přihlášení klíčem). Poslední spojení si pamatuje (▾ u adresy).
 
 Terminál je vždy externí a spustí se ve správné složce (vestavěný VTE terminál byl odstraněn): `$TERMINAL`, `x-terminal-emulator`, konsole,
 gnome-terminal, xfce4-terminal, kitty, alacritty, foot, wezterm, lxterminal nebo xterm.
@@ -755,7 +762,7 @@ Starší `buttons.conf`, který sloupec ještě obsahuje, ho tam přestěhuje s�
 | Záložky a banky | New / Close / Next / Previous tab, Switch to the other lister, Next / Previous bank |
 | Nástroje | View, **Markdown viewer**, Edit, Image viewer, Play, **Preview window** |
 | Terminál a servery | **Terminal**, **Command line**, **SSH**, **Connect to a server**, **Saved servers** |
-| Soubory navíc | **Version** (`version`), **Edit comment** (`comment`), **Checksum** (`checksum`), **Write image to USB / disc** (`write_image`: ISO / IMG na USB flešku nebo kartu přes `dd`, nebo vypálení na CD / DVD / BD v interní i USB vypalovačce přes `xorriso` (USE `cdr`); vybereš v okně, běží jako root s průběhem a tlačítkem Stop, systémové disky se nenabízejí), **Compare folders** (`compare`), **Differences** (`diff`), **Grid of thumbnails** (`view_grid`), **Applications** (`apps`) |
+| Soubory navíc | **Version** (`version`), **Edit comment** (`comment`), **Checksum** (`checksum`), **Write image to a USB stick, CD, DVD or Blu-ray** (`write_image`: ISO / IMG na USB flešku nebo kartu přes `dd`, nebo vypálení na CD / DVD / BD v interní i USB vypalovačce přes `xorriso` (USE `cdr`); vybereš v okně, běží jako root s průběhem a tlačítkem Stop, systémové disky se nenabízejí), **Compare folders** (`compare`), **Differences** (`diff`), **Grid of thumbnails** (`view_grid`), **Applications** (`apps`) |
 | Ostatní | Run a command, Run an sh script, **Documentation**, Settings, Open OpusFM as root, Quit |
 
 Zkratky nastavené u tlačítka mají přednost před vestavěnými. Výchozí klávesy mají jen operace

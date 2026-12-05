@@ -230,7 +230,7 @@ lister, or a file of the same name in the other lister's folder.
 **`checksum`**: MD5, SHA-1, SHA-256 and SHA-512 of the selected files, with a field to compare a given sum.
 
 **`write_image`** writes a disk image (.iso, .img …) to a **USB stick or memory card**, or burns it to a
-**CD / DVD / BD** (an internal or a USB disc writer): put the cursor on the image, press the button, choose the
+**CD, DVD or Blu-ray** (an internal or a USB disc writer): put the cursor on the image, press the button, choose the
 stick or the writer in the window and confirm. Only USB / removable disks and disc writers are offered, never a
 disk of the running system; a stick too small for the image is greyed out. A stick is unmounted and written with
 `dd`, a disc is burned with `xorriso` (a rewritable one is erased first, the disc is ejected at the end; USE `cdr`,
@@ -284,7 +284,8 @@ highlighted (language from the extension, the content type and the `#!` line), w
 your terminal's colors (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
 Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file. **Find**
 (Ctrl+F, F3 / Shift+F3) colors every match soft yellow and the current one orange. The color of the text
-cursor: Settings → Colors → Text cursor.
+cursor: Settings → Colors → Text cursor. A file you may not write (e.g. in `/etc`) opens and is saved through
+sudo: the OpusFM password window asks once, the title shows **(root)**.
 
 ### Picture viewer
 
@@ -415,7 +416,15 @@ open at the end so that the output can be read.
 |---|---|---|
 | Terminal in the current folder | Ctrl+Shift+T | a terminal in the active lister's folder (your `$SHELL`) |
 | Command line | Ctrl+Shift+C | asks for a command, runs it in your shell in the current folder |
-| SSH session | | `ssh …` in a terminal window |
+| SSH session | | the SSH window, then `ssh …` in a terminal window |
+
+**SSH window** (`ssh`): the account, the address and the port (22 unless changed; ↺ 22 goes back) in fields of
+their own; switches for graphical programs (`-X`), compression (`-C`), details (`-v`) and a key file (`-i`), a field
+for other options. The command they make is shown above them (⧉ copies it). **Keep running after disconnect**
+starts the session in **tmux** (else **screen**) on the server under a name: what runs there goes on when the window
+is closed or the line drops, and connecting with the same name comes back to it. **Sessions…** lists the kept
+sessions running on the server (tmux and screen) with *Connect* and *End* (it asks without a password: it needs a
+login with a key). The last connections are remembered (▾ next to the address).
 
 The terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
 alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the window class
