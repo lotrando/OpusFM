@@ -72,6 +72,7 @@ struct Config {
     std::string fit_auto;                           // a folder that opens: "" / "1" fit the columns, "reset", "0" keep
     std::string nav_left, nav_right;                // ◀ ▶ by the path of the left / right lister: "left" (default), "right", "around", "hidden"
     std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width
+    std::string img_wheel;                          // "browse": the image viewer's wheel goes to the previous / next picture (Ctrl + wheel zooms); else it zooms
     std::string text_wrap;                          // "1": word wrap in the text viewer / editor
     std::string yt_audio;                           // audio format of the YouTube downloads: "opus" (default), "mp3", "m4a" ...
     std::string player_title;                       // characters: width of the track title of the docked player (default 40)
@@ -136,6 +137,7 @@ struct Config {
     // default; opus, sonnet, haiku …), the permissions ("" = ask, "acceptEdits" = edits without asking, "plan")
     std::string claude_path, claude_email, claude_model, claude_perm;
     std::string claude_effort;                          // Claude tab: --effort ("" = Claude's default; low … max)
+    std::string voice_off;                          // "1": dictation (the microphones) off (Settings → Services → Speech)
     std::string claude_voice_model, claude_voice_lang;    // dictation: whisper.cpp model ("" = found), language ("" = system)
     std::string web_adblock;                           // "0" = no blocking of ads in the web views (default: on)
     std::string web_force_dark;                        // "1" = every page dark (colours inverted, pictures kept)

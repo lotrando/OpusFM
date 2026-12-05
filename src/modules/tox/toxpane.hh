@@ -2,9 +2,10 @@
 //
 // A lister tab shows the contacts or a conversation in place of its file list (FilePanel::open_chat).
 // Copy (F5) into a chat tab sends the selected files to that contact. Calls (audio, 1:1) show a strip at the
-// bottom of the main window. The profile is the one of toxchat-gtk (~/.local/share/toxchat-gtk, or $TOXCHAT_DIR):
-// the same Tox ID, contacts and history. The two programs must not run at the same time (they would take the
-// Tox ID from each other), so OpusFM does not start Tox while toxchat-gtk runs.
+// bottom of the main window. The profile is in ~/.local/share/opusfm/tox ($TOXCHAT_DIR if set); when toxchat-gtk
+// (the author's own Tox program) has a profile in ~/.local/share/toxchat-gtk, that one is used: the same Tox ID,
+// contacts and history. The two programs must not run at the same time then (they would take the Tox ID from each
+// other), so OpusFM does not start Tox while toxchat-gtk runs.
 #pragma once
 
 #include <gtk/gtk.h>

@@ -67,6 +67,9 @@ USE flagy:
 | `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
 | `claude` | vypnuto | záložka Claude (asistent pracující ve složce) | `dev-libs/json-glib`; program `claude` (Claude Code) |
 | `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
+| `keyring` | zapnuto | hesla a tokeny v systémové klíčence | `app-crypt/libsecret` |
+| `whisper` | vypnuto | diktování mikrofonem, tlačítka Audio to Text / SRT | `app-accessibility/whisper-cpp` (GURU), `media-video/pipewire`, `net-misc/curl` |
+| `jpegxl` | vypnuto | obrázky JPEG XL | `media-libs/libjxl[gdk-pixbuf]` |
 
 Pro SFTP, FTP a SMB je potřeba `gnome-base/gvfs` s `USE=fuse` (a `sftp`, resp. `samba`).
 
@@ -89,6 +92,7 @@ Jejich verze (a které programy v systému chybějí) ukazuje Settings → About
 |---|---|
 | `mpv` | přehrávač mimo OpusFM (bez libmpv) |
 | `yt-dlp` | YouTube (hledání, přehrávání, stahování) |
+| `whisper-cli` (whisper.cpp), `curl` | diktování a Audio to Text / SRT; stažení modelu (Nastavení → Services → Speech) |
 | `avfsd` | archivy jako složky (AVFS) |
 | `kitty` (nebo foot, alacritty, …) | terminál |
 | `ssh` | SSH, SFTP |
@@ -252,7 +256,7 @@ U každého nastavíš název, **skupinu** (servery se stejnou skupinou se v sez
 protokol, host, port, uživatele, výchozí složku a **heslo**. Dvojklik nebo *Connect* server připojí.
 Seznam je v `~/.config/opusfm/connections.conf`.
 
-- **Hesla** se ukládají jen do systémové klíčenky (libsecret; USE flag `libsecret`, potřebuje běžící službu
+- **Hesla** se ukládají jen do systémové klíčenky (libsecret; USE flag `keyring`, potřebuje běžící službu
   klíčenky, např. gnome-keyring nebo KeePassXC), která je šifruje. Do `connections.conf` se nikdy nezapisují.
 - **Seznam serverů** (adresy, jména, porty, složky) je v klíčence taky, zašifrovaný jako položka „OpusFM: saved servers“.
   V `connections.conf` je pak jen poznámka, že seznam je v klíčence; bez klíčenky tohoto uživatele ho nikdo nepřečte.
@@ -282,7 +286,9 @@ nalezené výskyty jemně žlutě a ten aktuální oranžově. Barva textového 
 ### Prohlížeč obrázků
 
 Funkce *View picture* (`@image`). Zoom, posun myší, otáčení, celá obrazovka, tlačítka pro předchozí a další
-obrázek ve složce (klávesy fungují také). Delete přesune obrázek do koše (ptá se). Obrázky se ve výchozím
+obrázek ve složce (klávesy fungují také). Obrázek se otevře ve skutečné velikosti (1:1), větší se zmenší na
+okno. Zoom tlačítky + / −, klávesami nebo kolečkem myši; v Nastavení → *Image viewer* může kolečko místo
+toho listovat na předchozí / další obrázek (zoom je pak Ctrl + kolečko). Velký obrázek se posouvá tažením myší. Delete přesune obrázek do koše (ptá se). Obrázky se ve výchozím
 stavu při dvojkliku otevírají tady.
 
 ### Přehrávač (mpv)
@@ -541,8 +547,9 @@ Claude Code pro VS Code; jiný se dá nastavit. Používá se tvůj Claude úče
 
 **Diktování**: mikrofon vedle tlačítka Odeslat (nebo Ctrl+M) tě nahrává; druhé kliknutí to přepíše do pole pomocí
 **whisper.cpp** (`whisper-cli`, přímo na tomto počítači, s Vulkanem i na grafice), v jazyce systému nebo v jazyce
-z nastavení. Potřebuje `app-accessibility/whisper-cpp` a ggml model v `~/.local/share/whisper` (např.
-`ggml-large-v3-turbo-q5_0.bin` z huggingface.co/ggerganov/whisper.cpp); bez nich se mikrofon neukáže. Tichá
+z nastavení. Potřebuje `app-accessibility/whisper-cpp` (Gentoo: USE flag `whisper`) a ggml model
+v `~/.local/share/whisper`: **Nastavení → Services → Speech** ho stáhne (pro češtinu nejlepší Large v3 turbo), ukáže,
+co chybí, a diktování zapíná / vypíná. Dokud není vše, mikrofony se neukážou (Claude, poznámky, hlášení, Tox). Tichá
 nahrávka se nepřepisuje a věty, které si Whisper v tichu vymýšlí („Titulky vytvořil …“), se vynechají.
 
 Lokální model (Ollama s Open WebUI …) žádný kód nepotřebuje: tlačítko s funkcí **Web page in a new tab** a jeho
@@ -567,11 +574,11 @@ ho jen ty), **Copy public key**, **Contact info…** (jméno, stav, stavová zpr
   Tox musí běžet) a kam se ukládají **přijaté soubory**: prázdné = do profilu Toxu, nebo tvoje složka, volitelně
   se **složkou pro každý kontakt** (podle jeho jména); soubory si nechají své (očištěné) jméno a nikdy nepřepíšou
   jiný.
-  Složky se neposílají (zabal je tlačítkem pro archiv). Limit je 64 MB na soubor, stejně jako v toxchat-gtk a na Androidu.
+  Složky se neposílají (zabal je tlačítkem pro archiv). Limit je 64 MB na soubor.
 - **Přijaté soubory** se ukládají do složky příloh profilu; tlačítko *Show in the lister* je ukáže ve druhém listeru.
 - **Obrázky** (jpg, png, gif, webp) jsou v chatu vidět jako náhled (nejvýš 320 px); klik je otevře v prohlížeči obrázků OpusFM.
 - **Odkazy** ve zprávách jdou kliknout (otevřou se v prohlížeči). Volba **Link previews** v seznamu kontaktů k nim
-  ukáže kartu s titulkem, popisem a obrázkem stránky (OpenGraph). Je stejná jako v toxchat-gtk a ve výchozím stavu
+  ukáže kartu s titulkem, popisem a obrázkem stránky (OpenGraph). Ve výchozím stavu je
   vypnutá: stránka při stažení náhledu vidí tvoji IP adresu. Adresy do lokální sítě se nestahují nikdy.
 - **Hovor:** tlačítko 📞 *Call* v hlavičce chatu. Probíhající hovor je proužek nad lištou tlačítek
   (Zvednout / Odmítnout, Ztlumit, Zavěsit) a funguje, i když chat zavřeš nebo přepneš záložku.
@@ -583,9 +590,12 @@ ho jen ty), **Copy public key**, **Contact info…** (jméno, stav, stavová zpr
 - **← Contacts** vrátí seznam kontaktů, **📁 Folder** udělá ze záložky zase obyčejnou složku.
   Záložka s chatem se pamatuje jako ostatní záložky.
 
-**Profil** je společný s toxchat-gtk (`~/.local/share/toxchat-gtk`, jinak `$TOXCHAT_DIR`): stejné Tox ID,
-kontakty i historie. Oba programy **nesmí běžet zároveň** (braly by si Tox ID); když toxchat-gtk běží, OpusFM
-Tox nespustí a v záložce napíše proč. Profil zamčený heslem se odemkne oknem s heslem.
+**Profil** (tvoje Tox ID, kontakty, historie) je v `~/.local/share/opusfm/tox`; založí se při prvním otevření
+záložky. Když mají profil jiné Tox programy (qTox, uTox, toxic), záložka nejdřív nabídne jeden převzít (kopie: stejné
+Tox ID a kontakty, profil s heslem se na heslo zeptá; historie zůstane v tom programu), nebo založit nový. Kdo
+používá toxchat-gtk, tomu zůstane jeho profil (`~/.local/share/toxchat-gtk`): OpusFM vezme ten. Jeden profil
+**nesmí být online ve dvou programech zároveň** (braly by si Tox ID): dokud běží program, odkud profil je (qTox,
+toxchat-gtk …), OpusFM Tox nespustí a v záložce napíše proč. Profil zamčený heslem se odemkne oknem s heslem.
 Tox běží, dokud běží OpusFM (i schovaný v tray), takže zprávy a hovory chodí s upozorněním.
 
 ## Hromadné přejmenování

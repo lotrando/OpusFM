@@ -91,6 +91,9 @@ std::string program() {
     return from_vscode();
 }
 
+namespace { bool g_voice_on = true; }
+void set_voice_enabled(bool on) { g_voice_on = on; }
+
 void set_voice(const std::string &model, const std::string &language) {
     g_voice_model = model;
     g_voice_lang = language;
@@ -116,6 +119,7 @@ std::string voice_model() {
 }
 
 bool voice_available() {
+    if (!g_voice_on) return false;
     gchar *w = g_find_program_in_path("whisper-cli");
     gchar *r = g_find_program_in_path("pw-record");
     if (!r) r = g_find_program_in_path("parecord");
@@ -350,6 +354,7 @@ struct View {
     GtkWidget *root = nullptr, *title = nullptr, *list = nullptr, *scroll = nullptr, *input = nullptr;
     GtkWidget *send = nullptr, *stop = nullptr, *busy = nullptr, *busy_label = nullptr, *chips = nullptr;
     GtkWidget *welcome = nullptr;
+    GtkWidget *status = nullptr, *ibox = nullptr;   // the status line (like the lister's), the input box
     std::vector<std::string> attach;               // files for the next message
 
     GSubprocess *proc = nullptr;
@@ -425,8 +430,28 @@ GtkWidget *note(const std::string &text, const char *css) {
     return l;
 }
 
+// The status line (like the lister's and the other modules'): what Claude does, the files to send, the folder.
+void update_status(View *v, const std::string &what = "") {
+    if (!v->status) return;
+    std::string t = v->busy_now ? (what.empty() ? std::string("Claude is working…") : what) : std::string("Ready");
+    if (!v->attach.empty())
+        t += "  ·  " + std::to_string(v->attach.size()) + (v->attach.size() == 1 ? " file" : " files") + " to send";
+    t += "  ·  " + v->dir;
+    gtk_label_set_text(GTK_LABEL(v->status), t.c_str());
+}
+
+// The status line at the top (under the head) or at the bottom (under the input), as Settings put the lister's.
+void arrange_status(View *v) {
+    if (!v->status || !v->ibox) return;
+    GtkWidget *box = v->root;
+    if (FilePanel::status_at_bottom_) gtk_box_reorder_child_after(GTK_BOX(box), v->status, v->ibox);
+    else gtk_box_reorder_child_after(GTK_BOX(box), v->status, FilePanel::path_at_bottom_ ? nullptr : gtk_widget_get_first_child(box));
+    gtk_widget_set_margin_bottom(v->status, gtk_widget_get_next_sibling(v->status) ? 0 : 6);   // as the lister's
+}
+
 void set_busy(View *v, bool on, const std::string &what = "Claude is working…") {
     v->busy_now = on;
+    update_status(v, what);
     gtk_widget_set_visible(v->busy, on);
     gtk_label_set_text(GTK_LABEL(v->busy_label), what.c_str());
     gtk_widget_set_visible(v->stop, on);
@@ -891,6 +916,7 @@ void handle_line(View *v, const std::string &line) {
 // ---- what you say -----------------------------------------------------------------------------------------------
 
 void show_chips(View *v) {
+    update_status(v);
     while (GtkWidget *c = gtk_widget_get_first_child(v->chips)) gtk_box_remove(GTK_BOX(v->chips), c);
     for (size_t i = 0; i < v->attach.size(); ++i) {
         gchar *base = g_path_get_basename(v->attach[i].c_str());
@@ -1901,9 +1927,9 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         gtk_widget_add_css_class(emo, "claude-mic");           // the look of the microphone
         gtk_widget_set_valign(emo, GTK_ALIGN_END);
         gtk_box_append(GTK_BOX(composer), emo);
-        if (!voice_available()) gtk_widget_set_margin_end(emo, 5);
+        if (!(voice_available() && !voice_model().empty())) gtk_widget_set_margin_end(emo, 5);
     }
-    if (voice_available()) {
+    if (voice_available() && !voice_model().empty()) {   // a microphone only when dictation can work
         v->mic = gtk_button_new_from_icon_name("opusfm-mic-symbolic");
         gtk_widget_add_css_class(v->mic, "claude-mic");
         gtk_widget_add_css_class(v->mic, "flat");
@@ -1919,6 +1945,20 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_valign(v->send, GTK_ALIGN_END);            // by the last line, as high as one line
     gtk_box_append(GTK_BOX(irow), v->send);
     gtk_box_append(GTK_BOX(v->root), ibox);
+    v->ibox = ibox;
+    // the status line, like the lister's and the other modules' (Torrents, GitHub)
+    v->status = gtk_label_new("");
+    gtk_widget_add_css_class(v->status, "pane-status");
+    gtk_label_set_xalign(GTK_LABEL(v->status), 0.5f);
+    gtk_widget_set_hexpand(v->status, TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(v->status), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_width_chars(GTK_LABEL(v->status), 1);
+    gtk_widget_set_margin_start(v->status, 6);
+    gtk_widget_set_margin_end(v->status, 6);
+    gtk_box_append(GTK_BOX(v->root), v->status);
+    // placed when shown: the head moves itself (top / bottom) when it is mapped, the status line after it
+    g_signal_connect(v->status, "map", G_CALLBACK(+[](GtkWidget *, gpointer p) { arrange_status(static_cast<View *>(p)); }), v);
+    update_status(v);
 
     g_object_set_data(G_OBJECT(v->root), "focus", v->input);
     g_object_set_data(G_OBJECT(v->root), "claude-view", v);

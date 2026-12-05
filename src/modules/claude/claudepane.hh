@@ -36,6 +36,7 @@ void on_choice(std::function<void(const std::string &model, const std::string &e
 // ~/.local/share/whisper) and the language ("" = that of the system, "auto", "cs", "en" …).
 void set_voice(const std::string &model, const std::string &language);
 std::string voice_model();                        // the model that will be used ("" = none found)
+void set_voice_enabled(bool on);                   // Settings → Services → Speech: dictation on / off
 bool voice_available();                           // whisper-cli and a recorder (pw-record / parecord) are there
 
 // The program that will run: the configured one, else `claude` in PATH, ~/.local/bin, ~/.claude/local, or the one

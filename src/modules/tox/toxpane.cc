@@ -37,6 +37,7 @@ void send_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
 
 #include <algorithm>
 #include <ctime>
+#include <unistd.h>
 #include <glib/gstdio.h>
 #include <qrencode.h>
 #include <map>
@@ -61,6 +62,8 @@ struct View {
     // conversation
     GtkWidget *title = nullptr, *sub = nullptr, *call_btn = nullptr, *msgs = nullptr, *scroller = nullptr;
     GtkWidget *typing = nullptr, *entry = nullptr;
+    GtkWidget *chat_status = nullptr, *chat_in = nullptr;   // the status line of a conversation, the input row
+    int chat_count = 0;                     // messages shown in the conversation
     GtkWidget *av_slot = nullptr;           // the avatar of the contact (conversation) / own avatar (contacts)
     std::map<uint64_t, GtkWidget *> xfer;   // transfer uid → its bubble
     std::map<uint64_t, GtkWidget *> ticks;  // message id → its time line (✓ when delivered)
@@ -77,6 +80,10 @@ struct Svc {
     std::unique_ptr<tc::CallAudio> audio;
     std::string dir, error;
     bool asking = false;
+    // Tox profiles of other programs offered the first time (no own profile yet); "new" = the user wants a new one
+    struct Foreign { std::string proc, client, path; };
+    std::vector<Foreign> offer;
+    bool want_new = false;
     std::set<View *> views;
     std::map<std::pair<uint32_t, uint32_t>, uint64_t> receipt_to_mid;
     std::map<uint32_t, int> unread;
@@ -643,16 +650,90 @@ bool open_profile(const std::string &pass, GtkWindow *parent) {
     return true;
 }
 
+// A process of this name (its comm, as ps shows it) runs, other than OpusFM itself.
+bool process_running(const std::string &comm) {
+    GDir *d = g_dir_open("/proc", 0, nullptr);
+    if (!d) return false;
+    std::string me = std::to_string(getpid());
+    bool found = false;
+    while (const char *n = g_dir_read_name(d)) {
+        if (!g_ascii_isdigit(n[0]) || me == n) continue;
+        gchar *c = nullptr;
+        if (g_file_get_contents((std::string("/proc/") + n + "/comm").c_str(), &c, nullptr, nullptr)) {
+            g_strchomp(c);
+            found = comm == c;
+        }
+        g_free(c);
+        if (found) break;
+    }
+    g_dir_close(d);
+    return found;
+}
+
+// The Tox profiles of other Tox programs: qTox (~/.config/tox/<name>.tox, also its Flatpak), uTox (tox_save.tox),
+// toxic (toxic_profile.tox).
+std::vector<Svc::Foreign> foreign_profiles() {
+    std::vector<Svc::Foreign> out;
+    auto scan = [&out](const std::string &dir, bool flatpak) {
+        GDir *d = g_dir_open(dir.c_str(), 0, nullptr);
+        if (!d) return;
+        std::vector<std::string> names;
+        while (const char *n = g_dir_read_name(d))
+            if (g_str_has_suffix(n, ".tox")) names.push_back(n);
+        g_dir_close(d);
+        std::sort(names.begin(), names.end());
+        for (const std::string &n : names) {
+            std::string path = dir + "/" + n;
+            if (!g_file_test(path.c_str(), G_FILE_TEST_IS_REGULAR)) continue;
+            if (n == "toxic_profile.tox") out.push_back({"toxic", "toxic", path});
+            else if (n == "tox_save.tox") out.push_back({"utox", "uTox", path});
+            else out.push_back({"qtox", std::string("qTox") + (flatpak ? " (Flatpak)" : "") + ": " + n.substr(0, n.size() - 4), path});
+        }
+    };
+    scan(std::string(g_get_user_config_dir()) + "/tox", false);
+    scan(std::string(g_get_home_dir()) + "/.var/app/io.github.qtox.qTox/config/tox", true);
+    return out;
+}
+
 bool start(GtkWindow *parent) {
     Svc &s = S();
     if (s.core) return true;
     if (s.asking) return false;
+    // The profile: $TOXCHAT_DIR; else that of toxchat-gtk when there is one (the same Tox ID in both programs);
+    // else OpusFM's own folder (a new profile is made there the first time).
+    bool shared = false;
     if (s.dir.empty()) {
         const char *d = g_getenv("TOXCHAT_DIR");
-        s.dir = d && *d ? d : std::string(g_get_user_data_dir()) + "/toxchat-gtk";
+        std::string tc = std::string(g_get_user_data_dir()) + "/toxchat-gtk";
+        if (d && *d) s.dir = d;
+        else if (g_file_test((tc + "/profile.tox").c_str(), G_FILE_TEST_EXISTS)) { s.dir = tc; shared = true; }
+        else s.dir = std::string(g_get_user_data_dir()) + "/opusfm/tox";
+    } else {
+        shared = s.dir.size() >= 12 && s.dir.compare(s.dir.size() - 12, 12, "/toxchat-gtk") == 0;
     }
-    if (!g_getenv("TOXCHAT_DIR") && name_has_owner("cz.privatni.ToxChat")) {
-        s.error = "Tox Chat (toxchat-gtk) is running and uses the same profile. Quit it, then try again here.";
+    // No own profile yet: the profiles of other Tox programs are offered first (the view shows the choice).
+    s.offer.clear();
+    bool have = g_file_test((s.dir + "/profile.tox").c_str(), G_FILE_TEST_EXISTS);
+    if (!have && !shared && !s.want_new && !g_getenv("TOXCHAT_DIR")) {
+        s.offer = foreign_profiles();
+        if (!s.offer.empty()) { s.error.clear(); return false; }
+    }
+    // The program the profile came from (or is shared with) must not run with it: one Tox ID online twice makes
+    // both lose their connections and messages.
+    std::string proc, client;
+    if (shared) { proc = "toxchat-gtk"; client = "Tox Chat (toxchat-gtk)"; }
+    else {
+        gchar *t = nullptr;
+        if (g_file_get_contents((s.dir + "/imported_from").c_str(), &t, nullptr, nullptr)) {
+            gchar **f = g_strsplit(g_strchomp(t), "\t", 2);
+            if (f[0] && f[1]) { proc = f[0]; client = f[1]; }
+            g_strfreev(f);
+        }
+        g_free(t);
+    }
+    if (!proc.empty() && (process_running(proc) || (shared && name_has_owner("cz.privatni.ToxChat")))) {
+        s.error = client + " is running and uses the same Tox profile (the same Tox ID). One profile must not run in "
+                  "two programs at once: quit " + client + ", then try again here.";
         return false;
     }
     return open_profile("", parent);
@@ -1034,9 +1115,38 @@ GtkWidget *bubble(View *v, const tc::HistoryEntry &e, uint64_t uid = 0, uint64_t
     return b;
 }
 
+void update_chat_status(View *v);
+
 void append(View *v, GtkWidget *w) {
     gtk_box_append(GTK_BOX(v->msgs), w);
     scroll_bottom(v);
+    ++v->chat_count;
+    update_chat_status(v);
+}
+
+// The status line of a conversation (like the lister's and the other modules'): the messages, the contact, Tox.
+void update_chat_status(View *v) {
+    if (!v->chat_status || !S().core) return;
+    tc::Friend f;
+    std::string who = friend_by_pk(v->pk, &f) ? name_of(f) + (f.online ? " online" : " offline") : "unknown contact";
+    std::string t = std::to_string(v->chat_count) + (v->chat_count == 1 ? " message" : " messages") + "  ·  " + who +
+                    "  ·  Tox " + (S().core->connected() ? "connected" : "connecting…");
+    gtk_label_set_text(GTK_LABEL(v->chat_status), t.c_str());
+}
+
+// The status line at the top (under the head) or at the bottom (under the input), as Settings put the lister's.
+void arrange_chat(View *v) {
+    if (!v->chat_status || !v->chat_in) return;
+    GtkWidget *box = v->root;
+    if (FilePanel::status_at_bottom_) {
+        gtk_box_reorder_child_after(GTK_BOX(box), v->chat_status, v->chat_in);
+        gtk_widget_set_margin_top(v->chat_status, 0);
+        gtk_widget_set_margin_bottom(v->chat_status, 6);
+    } else {
+        gtk_box_reorder_child_after(GTK_BOX(box), v->chat_status, gtk_widget_get_first_child(box));   // under the head
+        gtk_widget_set_margin_top(v->chat_status, 0);
+        gtk_widget_set_margin_bottom(v->chat_status, 0);
+    }
 }
 
 void set_typing_state(View *v, bool on) {
@@ -1089,6 +1199,7 @@ void update_header(View *v) {
     if (v->call_btn) gtk_widget_set_sensitive(v->call_btn, f.online && S().core->av_available() &&
                                               S().core->call_state() == tc::CallState::Idle);
     v->panel->set_chat_title("Tox: " + nm);
+    update_chat_status(v);
 }
 
 void refresh_headers(uint32_t id) {
@@ -1314,12 +1425,25 @@ void build_chat(View *v) {
     g_signal_connect(send, "clicked", G_CALLBACK(on_send), v);
     gtk_box_append(GTK_BOX(in), send);
     gtk_box_append(GTK_BOX(v->root), in);
+    v->chat_in = in;
+    // the status line, like the lister's and the other modules' (Torrents, GitHub)
+    v->chat_status = gtk_label_new("");
+    gtk_widget_add_css_class(v->chat_status, "pane-status");
+    gtk_label_set_xalign(GTK_LABEL(v->chat_status), 0.5f);
+    gtk_widget_set_hexpand(v->chat_status, TRUE);
+    gtk_label_set_ellipsize(GTK_LABEL(v->chat_status), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(v->chat_status), 1);
+    gtk_widget_set_margin_start(v->chat_status, 6);
+    gtk_widget_set_margin_end(v->chat_status, 6);
+    gtk_box_append(GTK_BOX(v->root), v->chat_status);
+    arrange_chat(v);
     g_object_set_data(G_OBJECT(v->root), "focus", v->entry);
 
     {
         std::vector<tc::HistoryEntry> hist = S().hist->load(v->pk, 200);
-        for (size_t i = 0; i < hist.size(); ++i)   // link previews only for the last ~20 messages (as toxchat-gtk)
+        for (size_t i = 0; i < hist.size(); ++i)   // link previews only for the last ~20 messages
             gtk_box_append(GTK_BOX(v->msgs), bubble(v, hist[i], 0, 0, false, i + 20 >= hist.size()));
+        v->chat_count = static_cast<int>(hist.size());
     }
     tc::Friend f;
     if (friend_by_pk(v->pk, &f)) {
@@ -1746,7 +1870,7 @@ void build_contacts(View *v) {
     gtk_box_append(GTK_BOX(head), qr);
     GtkWidget *lp = gtk_check_button_new_with_label("Link previews");
     gtk_widget_set_tooltip_text(lp, "Show a preview (title, picture) of links in messages.\n"
-                                    "The web site then sees your IP address. The same switch as in toxchat-gtk.");
+                                    "The web site then sees your IP address.");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(lp), S().settings && S().settings->link_previews());
     gtk_widget_set_valign(lp, GTK_ALIGN_CENTER);
     g_signal_connect(lp, "toggled", G_CALLBACK(on_previews_toggled), nullptr);
@@ -1835,12 +1959,67 @@ void rebuild(View *v) {
     while (GtkWidget *c = gtk_widget_get_first_child(v->root)) gtk_box_remove(GTK_BOX(v->root), c);
     v->list = v->self_line = v->reqs = v->title = v->sub = v->call_btn = v->msgs = v->scroller = v->typing = v->entry = nullptr;
     v->head = v->body = v->status = v->strip = v->strip_btns = nullptr;
+    v->chat_status = v->chat_in = nullptr;
+    v->chat_count = 0;
     v->strip_col = nullptr;
     gtk_box_set_spacing(GTK_BOX(v->root), 0);           // the conversation has no gaps (the contacts: 4, like the lister)
     v->av_slot = nullptr;
     v->xfer.clear();
     v->ticks.clear();
     g_object_set_data(G_OBJECT(v->root), "focus", nullptr);
+    if (!S().core && !S().asking && !S().offer.empty()) {
+        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+        gtk_widget_set_vexpand(box, TRUE);
+        GtkWidget *l = label("Tox profiles of other Tox programs were found on this computer. OpusFM can take one "
+                             "(a copy: the same Tox ID and contacts; the history stays in that program), or make "
+                             "a new profile. A profile locked with a password asks for it.", nullptr, 0.5f);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(l), 70);
+        gtk_box_append(GTK_BOX(box), l);
+        for (size_t i = 0; i < S().offer.size(); ++i) {
+            GtkWidget *b = gtk_button_new_with_label(("Use the profile of " + S().offer[i].client).c_str());
+            gtk_widget_set_tooltip_text(b, S().offer[i].path.c_str());
+            gtk_widget_set_halign(b, GTK_ALIGN_CENTER);
+            g_object_set_data(G_OBJECT(b), "idx", GSIZE_TO_POINTER(i));
+            g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer vp) {
+                auto *v = static_cast<View *>(vp);
+                Svc &s = S();
+                size_t i = GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(btn), "idx"));
+                if (i >= s.offer.size()) return;
+                Svc::Foreign f = s.offer[i];
+                g_mkdir_with_parents(s.dir.c_str(), 0700);
+                GFile *from = g_file_new_for_path(f.path.c_str());
+                GFile *to = g_file_new_for_path((s.dir + "/profile.tox").c_str());
+                GError *e = nullptr;
+                bool ok = g_file_copy(from, to, G_FILE_COPY_NONE, nullptr, nullptr, nullptr, &e);
+                g_object_unref(from);
+                g_object_unref(to);
+                if (!ok) {
+                    fileops::show_message(window_of(v->root), "Tox", std::string("Cannot copy the profile: ") + (e ? e->message : "?"));
+                    if (e) g_error_free(e);
+                    return;
+                }
+                g_chmod((s.dir + "/profile.tox").c_str(), 0600);
+                std::string mark = f.proc + "\t" + (f.proc == "qtox" ? "qTox" : f.client) + "\n";
+                g_file_set_contents((s.dir + "/imported_from").c_str(), mark.c_str(), -1, nullptr);
+                s.offer.clear();
+                on_retry(nullptr, v);
+            }), v);
+            gtk_box_append(GTK_BOX(box), b);
+        }
+        GtkWidget *nb = gtk_button_new_with_label("Make a new profile");
+        gtk_widget_set_halign(nb, GTK_ALIGN_CENTER);
+        g_signal_connect(nb, "clicked", G_CALLBACK(+[](GtkButton *, gpointer vp) {
+            S().want_new = true;
+            S().offer.clear();
+            on_retry(nullptr, static_cast<View *>(vp));
+        }), v);
+        gtk_box_append(GTK_BOX(box), nb);
+        gtk_box_append(GTK_BOX(v->root), box);
+        v->panel->set_chat_title("Tox");
+        return;
+    }
     if (!S().core) {
         GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
         gtk_widget_set_valign(box, GTK_ALIGN_CENTER);

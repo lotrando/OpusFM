@@ -38,6 +38,7 @@
 #include "lister.hh"
 #include "state.hh"
 #include "imageview.hh"
+#include "speech.hh"
 #include "mpvview.hh"
 #include "batchrename.hh"
 #include "perms.hh"
@@ -2148,6 +2149,7 @@ void claude_apply() {
     claudepane::set_config(g_state.buttons.claude_path, g_state.buttons.claude_model, g_state.buttons.claude_perm,
                            g_state.buttons.claude_effort);
     claudepane::set_voice(g_state.buttons.claude_voice_model, g_state.buttons.claude_voice_lang);
+    claudepane::set_voice_enabled(g_state.buttons.voice_off != "1");
 }
 
 // Who is logged in (claude auth status), shown in the settings.
@@ -2290,6 +2292,125 @@ void about_help(GtkWidget *about, GtkWidget *option, const char *help) {
     side_label(l);
     gtk_widget_set_margin_top(l, 4);
     gtk_box_append(GTK_BOX(about), l);
+}
+
+// Settings → Services → Speech: dictation on / off, its model and language, the download of a model and what is
+// missing. The microphones (Claude tab, notes, the report, Tox) come only when all is there.
+struct SpeechUi { GtkWidget *state = nullptr, *bar = nullptr, *progress = nullptr, *get = nullptr, *pick = nullptr; };
+SpeechUi g_spui;
+
+void speech_show() {
+    if (!g_spui.state) return;
+    std::string model = claudepane::voice_model();
+    std::string t;
+    t += speech::whisper_found() ? "✓ whisper-cli (whisper.cpp) is installed\n"
+                                 : "✗ whisper-cli is missing: install app-accessibility/whisper-cpp (USE flag \"whisper\" of OpusFM)\n";
+    t += speech::recorder_found() ? "✓ a recorder (pw-record / parecord) is there\n"
+                                  : "✗ no recorder: install PipeWire (pw-record) or PulseAudio (parecord)\n";
+    t += model.empty() ? "✗ no speech model: download one below\n" : "✓ model: " + model + "\n";
+    t += speech::installed(speech::vad_model()) ? "✓ voice activity model (for Audio to Text / SRT)"
+                                                : "✗ the voice activity model (Audio to Text / SRT buttons) comes with a download";
+    bool ready = speech::whisper_found() && speech::recorder_found() && !model.empty();
+    if (g_state.buttons.voice_off == "1") t += "\n\nDictation is off: no microphones.";
+    else t += ready ? "\n\nThe microphones are shown (in windows and tabs opened from now on)."
+                    : "\n\nThe microphones stay hidden until everything above has a ✓.";
+    gtk_label_set_text(GTK_LABEL(g_spui.state), t.c_str());
+    bool run = speech::running();
+    if (g_spui.get) gtk_button_set_label(GTK_BUTTON(g_spui.get), run ? "Stop" : "Download");
+    if (g_spui.pick) gtk_widget_set_sensitive(g_spui.pick, !run);
+    if (g_spui.bar) {
+        gtk_widget_set_visible(g_spui.bar, run);
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(g_spui.bar), speech::progress_fraction());
+    }
+    if (g_spui.progress) gtk_label_set_text(GTK_LABEL(g_spui.progress), speech::progress_text().c_str());
+}
+
+void build_speech_card(GenCard sp) {
+    GtkWidget *on = gtk_check_button_new_with_label("Dictation with the microphone");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(on), g_state.buttons.voice_off != "1");
+    g_signal_connect(on, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer) {
+        g_state.buttons.voice_off = gtk_check_button_get_active(b) ? "" : "1";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        claude_apply();
+        speech_show();
+    }), nullptr);
+    gen_add(sp, tip(on, "Microphones in the Claude tab, the notes, the error report and the Tox chat: what you say "
+                        "is written down by whisper.cpp on this computer (nothing goes to the internet)"));
+
+    g_clui.voice = gtk_entry_new();
+    std::string found = claudepane::voice_model();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.voice), found.empty() ? "empty = the best one in ~/.local/share/whisper"
+                                                                          : ("empty = " + found).c_str());
+    gtk_editable_set_text(GTK_EDITABLE(g_clui.voice), g_state.buttons.claude_voice_model.c_str());
+    g_signal_connect(g_clui.voice, "activate", G_CALLBACK(+[](GtkEntry *, gpointer) {
+        claude_save_fields();
+        speech_show();
+    }), nullptr);
+    gen_add(sp, entry_row("Model", g_clui.voice));
+
+    static const char *const langs[] = {"The language of the system", "Czech", "English", "Recognize it", nullptr};
+    static const char *const lang_ids[] = {"", "cs", "en", "auto"};
+    GtkWidget *ld = gtk_drop_down_new_from_strings(langs);
+    guint sel = 0;
+    for (guint i = 0; i < G_N_ELEMENTS(lang_ids); ++i)
+        if (g_state.buttons.claude_voice_lang == lang_ids[i]) sel = i;
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ld), sel);
+    g_signal_connect(ld, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer ids) {
+        guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+        g_state.buttons.claude_voice_lang = i < 4 ? static_cast<const char *const *>(ids)[i] : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        claude_apply();
+    }), const_cast<char **>(lang_ids));
+    gen_add(sp, entry_row("Language", ld));
+
+    // the download of a model: pick one, Download (Stop while it runs), the progress under it
+    std::vector<const char *> names;
+    for (const auto &m : speech::models()) names.push_back(m.label);
+    names.push_back(nullptr);
+    g_spui.pick = gtk_drop_down_new_from_strings(names.data());
+    g_spui.get = gtk_button_new_with_label("Download");
+    g_signal_connect(g_spui.get, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) {
+        if (speech::running()) { speech::cancel(); return; }
+        std::string err;
+        int i = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(g_spui.pick)));
+        if (!speech::download(i, &err) && g_spui.progress) gtk_label_set_text(GTK_LABEL(g_spui.progress), err.c_str());
+        else speech_show();
+    }), nullptr);
+    GtkWidget *drow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(drow), gtk_label_new("Download"));
+    gtk_widget_set_hexpand(g_spui.pick, TRUE);
+    gtk_box_append(GTK_BOX(drow), g_spui.pick);
+    gtk_box_append(GTK_BOX(drow), g_spui.get);
+    gen_add(sp, tip(drow, "Downloads the speech model into ~/.local/share/whisper (from Hugging Face, with curl), and "
+                          "the small voice activity model with it. Large v3 turbo writes Czech best; it goes on when "
+                          "the settings are closed"));
+    g_spui.bar = gtk_progress_bar_new();
+    gen_add_field(sp, g_spui.bar);
+    g_spui.progress = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_spui.progress), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(g_spui.progress), TRUE);
+    gen_add_field(sp, g_spui.progress);
+
+    g_spui.state = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(g_spui.state), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(g_spui.state), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(g_spui.state), TRUE);
+    gen_add_field(sp, g_spui.state);
+    for (GtkWidget **w : {&g_spui.state, &g_spui.bar, &g_spui.progress, &g_spui.get, &g_spui.pick})
+        g_object_add_weak_pointer(G_OBJECT(*w), reinterpret_cast<gpointer *>(w));
+    speech::on_change(speech_show);                    // the weak pointers say when the settings are gone
+    speech_show();
+
+    GtkWidget *n = gtk_label_new(
+        "Dictation writes down what you say, on this computer: whisper.cpp (whisper-cli) and a speech model, "
+        "nothing goes to the internet. It needs the program (Gentoo: USE flag \"whisper\" of OpusFM, the package "
+        "app-accessibility/whisper-cpp from GURU), a recorder (PipeWire) and a model: download it here. Until all "
+        "is there, no microphone is shown. The same model serves the Audio to Text and Audio to SRT buttons.");
+    gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(n), TRUE);
+    about_text(about_card(sp), n);
 }
 
 GtkWidget *build_services_page() {
@@ -2638,30 +2759,6 @@ GtkWidget *build_services_page() {
             claude_apply();
         }), const_cast<char **>(perm_ids));
         gen_add(cl, entry_row("Permissions", pd));
-        // dictation (the microphone of the tab): whisper.cpp
-        g_clui.voice = gtk_entry_new();
-        std::string found = claudepane::voice_model();
-        gtk_entry_set_placeholder_text(GTK_ENTRY(g_clui.voice),
-                                       found.empty() ? "a ggml model of whisper.cpp (~/.local/share/whisper)"
-                                                     : ("empty = " + found).c_str());
-        gtk_editable_set_text(GTK_EDITABLE(g_clui.voice), g_state.buttons.claude_voice_model.c_str());
-        g_signal_connect(g_clui.voice, "activate", G_CALLBACK(+[](GtkEntry *, gpointer) { claude_save_fields(); }), nullptr);
-        gen_add(cl, entry_row("Dictation model", g_clui.voice));
-        static const char *const langs[] = {"The language of the system", "Czech", "English", "Recognize it", nullptr};
-        static const char *const lang_ids[] = {"", "cs", "en", "auto"};
-        GtkWidget *ld = gtk_drop_down_new_from_strings(langs);
-        sel = 0;
-        for (guint i = 0; i < G_N_ELEMENTS(lang_ids); ++i)
-            if (g_state.buttons.claude_voice_lang == lang_ids[i]) sel = i;
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(ld), sel);
-        g_signal_connect(ld, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer ids) {
-            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
-            g_state.buttons.claude_voice_lang = i < 4 ? static_cast<const char *const *>(ids)[i] : "";
-            std::string err;
-            bcfg::save(g_state.buttons, &err);
-            claude_apply();
-        }), const_cast<char **>(lang_ids));
-        gen_add(cl, entry_row("Dictation language", ld));
     }
     GtkWidget *crow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(crow), gtk_label_new(""));
@@ -2713,7 +2810,7 @@ GtkWidget *build_services_page() {
         ? "The Claude tab (the function \"claude\") runs Claude Code in the folder of the active lister, with your "
           "Claude account: Log in opens the login page in the browser (the e-mail is filled in). The program is found "
           "in PATH, ~/.local/bin, ~/.claude/local or in the Claude Code extension of VS Code. The microphone of the "
-          "tab (Ctrl+M) writes down what you say with whisper.cpp (whisper-cli) on this computer."
+          "tab (Ctrl+M) writes down what you say (see Speech below)."
         : "This OpusFM was built without Claude (USE flag \"claude\").");
     gtk_label_set_xalign(GTK_LABEL(cn), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(cn), TRUE);
@@ -2721,6 +2818,7 @@ GtkWidget *build_services_page() {
     about_text(ac, g_clui.found);
     about_text(ac, cn);
     claude_show_status();
+    build_speech_card(shared(gen_card(P[0], "Speech (Whisper)")));
     g_object_unref(labs);                              // the widgets in them keep them
     g_object_unref(flds);
     return sw;
@@ -3340,6 +3438,28 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
                                "gets. The name gets as much of it as it needs, the progress bar the rest"));
     }
 
+    {
+        GenCard ic = card(P[0], "Image viewer");
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *lbl = gtk_label_new("Mouse wheel");
+        gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+        gtk_widget_set_size_request(lbl, 190, -1);
+        const char *items[] = {"Zooms", "Goes to the previous / next picture", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.img_wheel == "browse" ? 1 : 0);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            bool browse = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1;
+            g_state.buttons.img_wheel = browse ? "browse" : "zoom";
+            imageview::set_wheel_browse(browse);
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), lbl);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(ic, tip(row, "What the mouse wheel does in the image viewer (F3 on a picture): zoom the picture in and out, "
+                             "or go to the previous / next picture of the folder (Ctrl + wheel zooms then). "
+                             "A big picture is moved by dragging it with the mouse"));
+    }
     GenCard pc = card(P[0], "Player");
     gen_add(pc, tip(hwdec_row(), "Videos decoded by the graphics card (faster, cooler) or by the processor (when the GPU makes trouble)"));
     {
@@ -4044,6 +4164,7 @@ GtkWidget *build_about_page() {
         const std::vector<Prog> progs = {
             {"mpv", {"mpv", "--version"}, "player (outside OpusFM)"},
             {"yt-dlp", {"yt-dlp", "--version"}, "YouTube"},
+            {"whisper-cli", {"whisper-cli", "--version"}, "dictation, Audio to Text / SRT (Settings → Services → Speech)"},
             {"avfsd", {"avfsd", "-V"}, "archives as folders (AVFS)"},
             {"kitty", {"kitty", "--version"}, "terminal"},
             {"ssh", {"ssh", "-V"}, "SSH, SFTP"},
@@ -4587,6 +4708,7 @@ void apply_ui_css() {
             bcfg::save(g_state.buttons, &err);
         });
     }
+    imageview::set_wheel_browse(c.img_wheel == "browse");
     textedit::set_wrap(c.text_wrap == "1");
     textedit::on_saved([](const std::string &path) {    // a saved file: new size, date and Git letter in its list
         gchar *dir = g_path_get_dirname(path.c_str());
@@ -7164,6 +7286,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
             bcfg::save(g_state.buttons, &err);
         });
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
+        claudepane::set_voice_enabled(early.voice_off != "1");
         torrentpane::set_progress(early.torrent_compact);
         torrentpane::set_columns(early.torrent_cols, [](const std::string &w) {   // the widths of its columns
             g_state.buttons.torrent_cols = w;

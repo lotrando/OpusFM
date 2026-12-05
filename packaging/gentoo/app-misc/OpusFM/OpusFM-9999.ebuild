@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif claude dseg +gif +github heif jxl +libsecret +mpv +sourceview +svg +torrent tox webkit +webp +yt-dlp"
+IUSE="+avfs avif claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +torrent tox webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -21,8 +21,8 @@ RDEPEND="
 	gif? ( x11-libs/gdk-pixbuf[gif] )
 	avif? ( media-libs/libavif[gdk-pixbuf] )
 	heif? ( media-libs/libheif[gdk-pixbuf] )
-	jxl? ( media-libs/libjxl[gdk-pixbuf] )
-	libsecret? ( app-crypt/libsecret )
+	jpegxl? ( media-libs/libjxl[gdk-pixbuf] )
+	keyring? ( app-crypt/libsecret )
 	mpv? ( media-video/mpv[libmpv(-)] )
 	sourceview? ( gui-libs/gtksourceview:5 )
 	svg? ( gnome-base/librsvg )
@@ -51,16 +51,22 @@ RDEPEND="
 	yt-dlp? ( net-misc/yt-dlp )
 "
 DEPEND="${RDEPEND}"
-# emoji in Tox chats and in web pages; the digital font of the calculator (run time only; dseg is in GURU)
+# emoji in Tox chats and in web pages; the digital font of the calculator; dictation (run time only; dseg and
+# whisper-cpp are in GURU; the speech model is downloaded in Settings → Services → Speech)
 RDEPEND+="
 	tox? ( media-fonts/noto-emoji )
 	webkit? ( media-fonts/noto-emoji )
 	dseg? ( media-fonts/dseg )
+	whisper? (
+		app-accessibility/whisper-cpp
+		media-video/pipewire
+		net-misc/curl
+	)
 "
 BDEPEND="virtual/pkgconfig"
 
 src_configure() {
-	local emesonargs=( $(meson_feature libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) )
+	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) )
 	meson_src_configure
 }
 

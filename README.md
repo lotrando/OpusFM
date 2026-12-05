@@ -77,8 +77,8 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 
 ### Gentoo
 
-An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags: `avfs`, `mpv`, `sourceview`, `libsecret`,
-`github`, `torrent` (on by default), `tox` and `claude` (off by default).
+An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags: `avfs`, `mpv`, `sourceview`, `keyring`,
+`github`, `torrent` (on by default), `tox`, `claude`, `whisper` (dictation) and `jpegxl` (off by default).
 
 For SFTP, FTP and SMB you need `gnome-base/gvfs` with `USE=fuse` (and `sftp` / `samba`).
 
@@ -100,6 +100,7 @@ Settings → About shows their versions and which programs are missing.
 |---|---|
 | `mpv` | a player outside OpusFM (without libmpv) |
 | `yt-dlp` | YouTube (search, play, download) |
+| `whisper-cli` (whisper.cpp), `curl` | dictation and Audio to Text / SRT; the model download (Settings → Services → Speech) |
 | `avfsd` | archives as folders (AVFS) |
 | `kitty` (or foot, alacritty, …) | terminal |
 | `ssh`, `git` | SSH, SFTP; Git functions and cloning |
@@ -281,7 +282,9 @@ cursor: Settings → Colors → Text cursor.
 ### Picture viewer
 
 *View picture* (`@image`): zoom, drag, rotate, full screen, previous / next picture of the folder. Delete moves
-the picture to the trash (asks).
+the picture to the trash (asks). A picture opens at its real size (1:1); a bigger one is shrunk to fit the
+window. Zoom with the + / − buttons, the keys or the mouse wheel; in Settings → *Image viewer* the wheel can
+go to the previous / next picture instead (Ctrl + wheel zooms then). A big picture is moved by dragging it.
 
 ### Player (mpv)
 
@@ -527,8 +530,9 @@ Claude Code extension of VS Code; another one can be set there. Your Claude acco
 
 **Dictation**: the microphone next to Send (or Ctrl+M) records you; a second click writes it down into the input
 with **whisper.cpp** (`whisper-cli`, on this computer, also on the GPU with Vulkan), in the language of the system
-or the one set in the settings. It needs `app-accessibility/whisper-cpp` and a ggml model in `~/.local/share/whisper`
-(e.g. `ggml-large-v3-turbo-q5_0.bin` from huggingface.co/ggerganov/whisper.cpp); without them there is no microphone.
+or the one set in the settings. It needs `app-accessibility/whisper-cpp` (Gentoo: USE flag `whisper`) and a ggml
+model in `~/.local/share/whisper`: **Settings → Services → Speech** downloads it (Large v3 turbo is the best for Czech),
+shows what is missing and turns dictation on / off. Until all is there, no microphone is shown (Claude, notes, report, Tox).
 A quiet recording is not written down, and the sentences Whisper makes up in silence ("Subtitles by …") are left out.
 
 A local model (Ollama with Open WebUI …) needs no code: a button with **Web page in a new tab** and its address
@@ -558,8 +562,12 @@ key), **Clear history…**, **Remove contact…** (also Delete; with or without 
   else a hint how to send files. The call bar by the player can be turned off: Settings → Services → Tox.
 - Avatars, presence, *Add contact*, *Copy my Tox ID* and a **QR code** of your Tox ID for a phone.
 
-The profile is shared with toxchat-gtk (`~/.local/share/toxchat-gtk`); the two must
-not run at the same time.
+The profile (your Tox ID, contacts, history) is in `~/.local/share/opusfm/tox`; it is made the first time the
+tab opens. When other Tox programs have profiles (qTox, uTox, toxic), the tab first offers to take one (a copy: the
+same Tox ID and contacts, a password is asked when it has one; the history stays in that program) or to make a new one.
+Who uses toxchat-gtk keeps its profile (`~/.local/share/toxchat-gtk`): OpusFM takes that one. A profile must never be
+online in two programs at once: while the program it came from runs (qTox, toxchat-gtk …), OpusFM does not start
+Tox and says why.
 
 ## Batch rename
 

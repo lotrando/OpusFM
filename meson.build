@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.236',
+  version : '0.8.237',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 
@@ -96,7 +96,7 @@ executable('opusfm',
    'src/tools/batchrename.cc', 'src/tools/calc.cc', 'src/tools/checksum.cc', 'src/tools/diffview.cc',
    'src/tools/dircompare.cc', 'src/tools/dirsize.cc', 'src/tools/findfiles.cc', 'src/tools/imageview.cc',
    'src/tools/mdview.cc', 'src/tools/mpvview.cc', 'src/tools/notes.cc', 'src/tools/perms.cc', 'src/tools/preview.cc',
-   'src/tools/syntaxtheme.cc', 'src/tools/termwin.cc', 'src/tools/textedit.cc', 'src/tools/voice.cc',
+   'src/tools/syntaxtheme.cc', 'src/tools/termwin.cc', 'src/tools/textedit.cc', 'src/tools/voice.cc', 'src/tools/speech.cc',
    'src/tools/ytview.cc',
    # src/modules/: the optional tabs (each switched by its USE flag)
    'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',

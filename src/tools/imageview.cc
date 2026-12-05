@@ -8,6 +8,7 @@
 #include <glib/gstdio.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
@@ -30,10 +31,12 @@ struct View {
     int rot = 0;                         // quarter turns clockwise
     double zoom = 1.0;
     bool fit = true, fullscreen = false;
+    bool fit_up = false;                 // fit also enlarges (Fit button); when opened only shrinks big pictures
     double drag_h = 0, drag_v = 0;
     std::string error;
 };
 
+bool g_wheel_browse = false;             // the wheel goes to the previous / next picture (Ctrl + wheel zooms)
 std::set<View *> g_live;                 // views that still exist (for delayed callbacks)
 
 void update_status(View *v);
@@ -41,14 +44,15 @@ void update_status(View *v);
 double fit_zoom(View *v) {
     int vw = gtk_widget_get_width(v->scroll), vh = gtk_widget_get_height(v->scroll);
     if (v->w <= 0 || v->h <= 0 || vw <= 0 || vh <= 0) return 1.0;
-    return std::min(static_cast<double>(vw) / v->w, static_cast<double>(vh) / v->h);
+    double z = std::min(static_cast<double>(vw) / v->w, static_cast<double>(vh) / v->h);
+    return v->fit_up ? z : std::min(z, 1.0);
 }
 
 void apply_layout(View *v) {
     GtkPicture *pic = GTK_PICTURE(v->pic);
     if (v->fit) {
         gtk_picture_set_can_shrink(pic, TRUE);
-        gtk_picture_set_content_fit(pic, GTK_CONTENT_FIT_CONTAIN);
+        gtk_picture_set_content_fit(pic, v->fit_up ? GTK_CONTENT_FIT_CONTAIN : GTK_CONTENT_FIT_SCALE_DOWN);
         gtk_widget_set_size_request(v->pic, -1, -1);
         gtk_widget_set_halign(v->pic, GTK_ALIGN_FILL);
         gtk_widget_set_valign(v->pic, GTK_ALIGN_FILL);
@@ -122,6 +126,7 @@ void load_current(View *v) {
     v->error.clear();
     v->rot = 0;
     v->fit = true;
+    v->fit_up = false;
     const std::string &path = v->files[v->idx];
     GError *e = nullptr;
     // SVG is rendered large (it is vector graphics); at its own small size it would be blurry when enlarged.
@@ -183,7 +188,7 @@ void update_status(View *v) {
             s += std::string("   |   ") + sz;
             g_free(sz);
         }
-        s += "   |   " + std::to_string(static_cast<int>(z * 100 + 0.5)) + " %" + (v->fit ? " (fit)" : "");
+        s += "   |   " + std::to_string(static_cast<int>(z * 100 + 0.5)) + " %" + (v->fit && (v->fit_up || z < 1.0) ? " (fit)" : "");
     }
     s += "   |   " + std::to_string(v->idx + 1) + " / " + std::to_string(v->files.size());
     gtk_label_set_text(GTK_LABEL(v->status), s.c_str());
@@ -238,6 +243,7 @@ void zoom_by(View *v, double factor) { set_zoom(v, (v->fit ? fit_zoom(v) : v->zo
 
 void fit_window(View *v) {
     v->fit = true;
+    v->fit_up = true;
     apply_layout(v);
 }
 
@@ -283,6 +289,8 @@ void on_btn_prev(GtkButton *, gpointer p) { go(static_cast<View *>(p), -1); }
 void on_btn_next(GtkButton *, gpointer p) { go(static_cast<View *>(p), 1); }
 void on_btn_fit(GtkButton *, gpointer p) { fit_window(static_cast<View *>(p)); }
 void on_btn_100(GtkButton *, gpointer p) { set_zoom(static_cast<View *>(p), 1.0); }
+void on_btn_zin(GtkButton *, gpointer p) { zoom_by(static_cast<View *>(p), 1.25); }
+void on_btn_zout(GtkButton *, gpointer p) { zoom_by(static_cast<View *>(p), 0.8); }
 void on_btn_rotl(GtkButton *, gpointer p) { rotate(static_cast<View *>(p), -1); }
 void on_btn_rotr(GtkButton *, gpointer p) { rotate(static_cast<View *>(p), 1); }
 void on_btn_trash(GtkButton *, gpointer p) { trash_current(static_cast<View *>(p)); }
@@ -322,8 +330,22 @@ gboolean on_key(GtkEventControllerKey *, guint key, guint, GdkModifierType, gpoi
     }
 }
 
-gboolean on_wheel(GtkEventControllerScroll *, double, double dy, gpointer p) {
+gboolean on_wheel(GtkEventControllerScroll *c, double, double dy, gpointer p) {
     View *v = static_cast<View *>(p);
+    GdkModifierType m = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(c));
+    if (g_wheel_browse && !(m & GDK_CONTROL_MASK)) {
+        // Previous / next picture (a touchpad's small steps are added up; at most one per 150 ms).
+        // A big picture is moved by dragging it with the mouse.
+        static double acc = 0;
+        static gint64 last = 0;
+        acc += dy;
+        if (std::abs(acc) >= 1.0) {
+            gint64 now = g_get_monotonic_time();
+            if (now - last > 150000) { go(v, acc > 0 ? 1 : -1); last = now; }
+            acc = 0;
+        }
+        return TRUE;
+    }
     if (dy < 0) zoom_by(v, 1.15);
     else if (dy > 0) zoom_by(v, 1.0 / 1.15);
     return TRUE;
@@ -345,7 +367,8 @@ void on_drag_update(GtkGestureDrag *, double dx, double dy, gpointer p) {
 void on_click(GtkGestureClick *, int n_press, double, double, gpointer p) {
     View *v = static_cast<View *>(p);
     if (n_press != 2) return;
-    if (v->fit) set_zoom(v, 1.0);
+    if (v->fit && !v->fit_up && fit_zoom(v) >= 1.0) fit_window(v);   // small picture shown 1:1: enlarge it
+    else if (v->fit) set_zoom(v, 1.0);
     else fit_window(v);
 }
 
@@ -445,6 +468,8 @@ void open(GtkWindow *parent, const std::string &path) {
     gtk_box_append(GTK_BOX(bar), tool_button("go-previous-symbolic", "Previous picture (Left)", G_CALLBACK(on_btn_prev), v));
     gtk_box_append(GTK_BOX(bar), tool_button("go-next-symbolic", "Next picture (Right, Space)", G_CALLBACK(on_btn_next), v));
     gtk_box_append(GTK_BOX(bar), v->status);
+    gtk_box_append(GTK_BOX(bar), tool_button("zoom-out-symbolic", "Zoom out (-)", G_CALLBACK(on_btn_zout), v));
+    gtk_box_append(GTK_BOX(bar), tool_button("zoom-in-symbolic", "Zoom in (+)", G_CALLBACK(on_btn_zin), v));
     gtk_box_append(GTK_BOX(bar), tool_button("zoom-fit-best-symbolic", "Fit to window (0)", G_CALLBACK(on_btn_fit), v));
     gtk_box_append(GTK_BOX(bar), tool_button("zoom-original-symbolic", "100 % (1)", G_CALLBACK(on_btn_100), v));
     gtk_box_append(GTK_BOX(bar), tool_button("object-rotate-left-symbolic", "Rotate left (L)", G_CALLBACK(on_btn_rotl), v));
@@ -485,5 +510,7 @@ void open(GtkWindow *parent, const std::string &path) {
     gtk_window_present(GTK_WINDOW(v->win));
     gtk_widget_grab_focus(v->win);
 }
+
+void set_wheel_browse(bool on) { g_wheel_browse = on; }
 
 }  // namespace imageview

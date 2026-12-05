@@ -155,7 +155,7 @@ std::string get(GKeyFile *kf, const char *group, const char *key) {
 static const char *kDefaultText = R"CFG([layout]
 owned=true
 rows=7
-cols=9
+cols=10
 banks=2
 path_rows=20
 
@@ -215,530 +215,653 @@ force_dark=0
 bg=rgb(165,29,45)
 
 [b0.0]
-key=F3
-label=F3 - View
-fg=rgb(246,211,45)
-left=view
-
-[b0.1]
-key=F4
-label=F4 - Edit
-fg=rgb(0,0,0)
-bg=rgb(255,163,72)
-left=edit
-right_label=New File Edit
-right_fg=rgb(255,163,72)
-right_bg=rgb(94,92,100)
-
-[b0.2]
-key=F5
-label=F5 - Copy
-fg=rgb(0,0,0)
-bg=rgb(246,211,45)
-left=copy
-right_label=Copy As
-right_fg=rgb(249,240,107)
-right_bg=rgb(94,92,100)
-right=copy_as
-
-[b0.3]
-key=F6
-label=F6 - Move
-fg=rgb(0,0,0)
-bg=rgb(255,120,0)
-left=move
-right_label=Move As
-right_fg=rgb(255,190,111)
-right_bg=rgb(94,92,100)
-right=move_as
-
-[b0.4]
-key=F7
-label=F7 - New Directory
-fg=rgb(255,255,255)
-bg=rgb(98,160,234)
-left=mkdir
-right_label=New File
-right_fg=rgb(153,193,241)
-right_bg=rgb(94,92,100)
-right=new_file
-
-[b0.5]
-label=F8 - Delete
-fg=rgb(255,255,255)
-bg=rgb(224,27,36)
-left=delete
-right_label=Move to Trash
-right_fg=rgb(246,97,81)
-right_bg=rgb(94,92,100)
-right=trash
-
-[b0.6]
 key=F2
 label=F2 - Rename
 fg=rgb(255,255,255)
-bg=rgb(145,65,172)
+bg=rgb(53,79,82)
 left=rename
 right_key=<Shift>F2
 right_label=Batch Rename
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
 right=batch_rename
 
-[b0.7]
-label=Preview
+[b0.1]
+key=F3
+label=F3 - View
+fg=rgb(152,185,176)
+left=view
+
+[b0.2]
+key=F4
+label=F4 - Edit
 fg=rgb(0,0,0)
-bg=rgb(220,138,221)
+bg=rgb(168,194,174)
+left=edit
+right_label=New File Edit
+right_fg=rgb(210,217,206)
+right_bg=rgb(79,92,100)
+right=new_file_edit
+
+[b0.3]
+key=F5
+label=F5 - Copy
+fg=rgb(255,255,255)
+bg=rgb(76,112,103)
+left=copy
+right_label=Copy As
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=copy_as
+
+[b0.4]
+key=F6
+label=F6 - Move
+fg=rgb(0,0,0)
+bg=rgb(114,156,123)
+left=move
+right_label=Move As
+right_fg=rgb(153,184,160)
+right_bg=rgb(79,92,100)
+right=move_as
+
+[b0.5]
+key=F7
+label=F7 - New Directory
+fg=rgb(0,0,0)
+bg=rgb(88,130,119)
+left=mkdir
+right_label=New File
+right_fg=rgb(150,183,187)
+right_bg=rgb(79,92,100)
+right=new_file
+
+[b0.6]
+label=F8 - Delete
+fg=rgb(255,255,255)
+bg=rgb(35,46,52)
+left=delete
+right_label=Move to Trash
+right_fg=rgb(194,203,188)
+right_bg=rgb(79,92,100)
+right=trash
+
+[b0.7]
+key=F9
+label=F9 - Preview
+fg=rgb(255,255,255)
+bg=rgb(72,94,107)
 left=preview
 right_label=Image Viewer
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
 right=image
 
 [b0.8]
-label=Fit Columns
+key=F10
+label=F10 - Fit Columns
 fg=rgb(0,0,0)
-bg=rgb(192,191,188)
+bg=rgb(202,209,198)
 left=columns_fit
 right_label=Reset Columns
 right_fg=rgb(255,255,255)
-right_bg=rgb(94,92,100)
+right_bg=rgb(79,92,100)
 right=columns_reset
 
 [b0.9]
-label=Select All
-fg=rgb(246,211,45)
-bg=rgb(53,132,228)
-left=select_all
-right_label=Select All Other
-right_fg=rgb(153,193,241)
-right_bg=rgb(94,92,100)
-right=select_all_other
-
-[b0.10]
-label=Select None
-fg=rgb(153,193,241)
-bg=rgb(53,132,228)
-left=select_none
-right_label=Select None Other
-right_fg=rgb(153,193,241)
-right_bg=rgb(94,92,100)
-right=select_none_other
-
-[b0.11]
-label=Invert Selection
-fg=rgb(0,0,0)
-bg=rgb(38,162,105)
-left=select_invert
-right_label=Invert Other
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=select_invert_other
-
-[b0.12]
-label=Hidden
-fg=rgb(255,120,0)
-left=hidden
-right_label=Hidden Other
-right_fg=rgb(255,163,72)
-right_bg=rgb(94,92,100)
-right=hidden_other
-
-[b0.13]
-label=Reload
-fg=rgb(0,0,0)
-bg=rgb(143,240,164)
-left=reload
-right_label=Reload Other
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=reload_other
-
-[b0.14]
-label=Parent
-fg=rgb(153,193,241)
-left=up
-right_label=Parent Other
-right_fg=rgb(153,193,241)
-right_bg=rgb(94,92,100)
-right=up_other
-
-[b0.15]
-label=Grid / List
-fg=rgb(229,165,10)
-bg=rgb(94,92,100)
-left=view_grid
-right_label=Undo
-right_fg=rgb(246,97,81)
-right_bg=rgb(94,92,100)
-right=undo
-
-[b0.16]
-label=Unpack
-fg=rgb(0,0,0)
-bg=rgb(38,162,105)
-left=shell for f in {a}; do 7z x "$f" -o{op}; done
-right_label=Unpack to Folders
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=shell for f in {a}; do mkdir -p {op}/"${f%.*}" && 7z x "$f" -o{op}/"${f%.*}"; done
-
-[b0.17]
-label=Apps
-fg=rgb(0,0,0)
-bg=rgb(153,193,241)
-left=apps
-right_label=Transmission
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=torrents
-
-[b0.18]
-label=New Tab
-fg=rgb(153,193,241)
-left=tab_new
-right_label=Close Tab
-right_fg=rgb(153,193,241)
-right_bg=rgb(94,92,100)
-right=tab_close
-
-[b0.19]
-label=Next Tab
-fg=rgb(153,193,241)
-left=tab_next
-right_label=Previous Tab
-right_fg=rgb(153,193,241)
-right_bg=rgb(94,92,100)
-right=tab_prev
-
-[b0.20]
-label=Swap Panels
-fg=rgb(192,97,203)
-left=swap
-right_label=Switch Lister
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
-right=switch_lister
-
-[b0.21]
-label=Mirror Panel
-fg=rgb(192,97,203)
-left=mirror
-right_label=Mirror Back
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
-right=mirror_back
-
-[b0.22]
-label=Copy Lister
-fg=rgb(192,97,203)
-left=lister_copy
-right_label=Copy Lister Back
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
-right=lister_copy_back
-
-[b0.23]
-label=Directory Sizes
-fg=rgb(246,211,45)
-left=dirsize
-
-[b0.24]
-key=<Control>f
-label=Find
-fg=rgb(249,240,107)
-bg=rgb(192,97,203)
-left=find
-
-[b0.25]
 label=GitHub
 fg=rgb(0,0,0)
-bg=rgb(143,240,164)
+bg=rgb(101,148,136)
 left=github
 
-[b0.26]
-label=Git Log
+[b0.10]
+label=Select All
+fg=rgb(152,185,176)
+bg=rgb(65,97,101)
+left=select_all
+right_label=Select All Other
+right_fg=rgb(150,183,187)
+right_bg=rgb(79,92,100)
+right=select_all_other
+
+[b0.11]
+label=Select None
+fg=rgb(150,183,187)
+bg=rgb(65,97,101)
+left=select_none
+right_label=Select None Other
+right_fg=rgb(150,183,187)
+right_bg=rgb(79,92,100)
+right=select_none_other
+
+[b0.12]
+label=Invert Selection
 fg=rgb(255,255,255)
-bg=rgb(38,162,105)
-left=git_log
-right_label=Git Status
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=git_status
+bg=rgb(63,94,86)
+left=select_invert
+right_label=Invert Other
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=select_invert_other
 
-[b0.27]
-label=Permissions
-fg=rgb(249,240,107)
-bg=rgb(191,64,64)
-left=perms
+[b0.13]
+label=Hidden
+fg=rgb(178,190,171)
+left=hidden
+right_label=Hidden Other
+right_fg=rgb(210,217,206)
+right_bg=rgb(79,92,100)
+right=hidden_other
 
-[b0.28]
-label=Comment
-fg=rgb(255,255,255)
-bg=rgb(129,61,156)
-left=comment
-right_label=Version
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
-right=version
-
-[b0.29]
-label=Checksum
-fg=rgb(53,132,228)
-bg=rgb(255,255,255)
-left=checksum
-
-[b0.30]
-label=Diff Text
-fg=rgb(38,162,105)
-bg=rgb(0,0,0)
-left=diff
-right_label=Compare
-right_fg=rgb(246,97,81)
-right_bg=rgb(94,92,100)
-right=compare
-
-[b0.31]
-label=Markdown
-fg=rgb(249,240,107)
-left=markdown
-right_label=Documentation
-right_fg=rgb(249,240,107)
-right_bg=rgb(94,92,100)
-right=documentation
-
-[b0.32]
-label=Play
+[b0.14]
+label=Reload
 fg=rgb(0,0,0)
-bg=rgb(255,120,0)
-left=play
-right_label=Play URL
-right_fg=rgb(255,190,111)
-right_bg=rgb(94,92,100)
-right=play_url
+bg=rgb(101,148,136)
+left=reload
+right_label=Reload Other
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=reload_other
 
-[b0.33]
-label=Symlink
-fg=rgb(0,0,0)
-bg=rgb(192,191,188)
-left=symlink
+[b0.15]
+label=Parent
+fg=rgb(150,183,187)
+left=up
+right_label=Parent Other
+right_fg=rgb(150,183,187)
+right_bg=rgb(79,92,100)
+right=up_other
 
-[b0.34]
-label=Git Pull
-fg=rgb(255,255,255)
-bg=rgb(38,162,105)
-left=git_pull
-right_label=Git Push
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=git_push
+[b0.16]
+label=Grid / List
+fg=rgb(153,184,160)
+bg=rgb(79,92,100)
+left=view_grid
 
-[b0.35]
+[b0.17]
 label=Git Publish
 fg=rgb(255,255,255)
-bg=rgb(38,162,105)
+bg=rgb(63,94,86)
 left=git_publish
 
-[b0.36]
-label=Create ZIP Recursive
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
-
-[b0.37]
-label=Create RAR Recursive
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell rar a -r {op}/{Rs{Name of the archive}{archive}}.rar {a}
-
-[b0.38]
-label=Create 7Z Recursive
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell 7z a {op}/{Rs{Name of the archive}{archive}}.7z {a}
-
-[b0.39]
-label=Create TAR.GZ
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell tar czf {op}/{Rs{Name of the archive}{archive}}.tar.gz {a}
-
-[b0.40]
-label=Create TAR.XZ
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell tar cJf {op}/{Rs{Name of the archive}{archive}}.tar.xz {a}
-
-[b0.41]
-label=Create TAR.ZST
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell tar --zstd -cf {op}/{Rs{Name of the archive}{archive}}.tar.zst {a}
-
-[b0.42]
-label=Create LHA
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell lha a {op}/{Rs{Name of the archive}{archive}}.lha {a}
-
-[b0.43]
-label=Git Commit
+[b0.18]
+label=Git Push
 fg=rgb(255,255,255)
-bg=rgb(38,162,105)
-left=git_commit
+bg=rgb(63,94,86)
+left=git_push
 
-[b0.44]
-label=Git Diff
-fg=rgb(255,255,255)
-bg=rgb(38,162,105)
-left=git_diff
-
-[b0.45]
-label=Create ZIP Separate
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell for f in {a}; do zip -r {op}/"${f%.*}.zip" "$f"; done
-
-[b0.46]
-label=Create RAR Separate
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell for f in {a}; do rar a -r {op}/"${f%.*}.rar" "$f"; done
-
-[b0.47]
-label=Create 7Z Separate
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell for f in {a}; do 7z a {op}/"${f%.*}.7z" "$f"; done
-
-[b0.48]
-label=Create TAR.GZ Separate
-fg=rgb(0,0,0)
-bg=rgb(238,170,68)
-left=shell for f in {a}; do tar czf {op}/"${f%.*}.tar.gz" "$f"; done
-
-[b0.49]
-label=Unpack LHA
-fg=rgb(0,0,0)
-bg=rgb(38,162,105)
-left=shell for f in {a}; do (cd {op} && lha x "$f"); done
-right_label=Unpack LHA to Folders
-right_fg=rgb(143,240,164)
-right_bg=rgb(94,92,100)
-right=shell for f in {a}; do d={op}/"$(basename "${f%.*}")"; mkdir -p "$d" && (cd "$d" && lha x "$f"); done
-
-[b0.50]
-label=YT Opus Audio
-fg=rgb(255,255,255)
-bg=rgb(246,97,81)
-left=shell progress: yt-dlp -f bestaudio --extract-audio --audio-format opus '{Rs{YouTube URL (audio)}{}}'
-
-[b0.51]
-label=YT MKV Video
-fg=rgb(255,255,255)
-bg=rgb(246,97,81)
-left=shell progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mkv '{Rs{YouTube URL (video)}{}}'
-
-[b0.52]
-label=YT MP4 Video
-fg=rgb(255,255,255)
-bg=rgb(246,97,81)
-left=shell progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mp4 '{Rs{YouTube URL (video)}{}}'
-
-[b0.53]
-key=<Control>comma
-label=Settings
-fg=rgb(245,194,17)
-left=settings
-right_label=Error Report
-right_fg=rgb(246,97,81)
-right_bg=rgb(94,92,100)
-right=report
-
-[b0.54]
-label=Terminal Here
-fg=rgb(224,27,36)
-bg=rgb(0,0,0)
-left=terminal
-right_label=Terminal Here as Root
-right_fg=rgb(224,27,36)
-right_bg=rgb(94,92,100)
-right=terminal_root
-
-[b0.55]
-label=Command Line
-fg=rgb(224,27,36)
-bg=rgb(0,0,0)
-left=cmdline
-right_label=OpusFM as Root
-right_fg=rgb(246,97,81)
-right_bg=rgb(94,92,100)
-right=as_root
-
-[b0.56]
-label=Run Script
-fg=rgb(87,227,137)
-bg=rgb(0,0,0)
-left=script
-right_label=Run Script as ROOT
-right_fg=rgb(246,97,81)
-right_bg=rgb(94,92,100)
-right=script_sudo
-
-[b0.57]
-label=SSH
-fg=rgb(0,0,0)
-bg=rgb(165,29,45)
-left=ssh
-
-[b0.58]
-label=Connections
-fg=rgb(0,0,0)
-bg=rgb(152,106,68)
-left=connect
-
-[b0.59]
-label=Tox
-fg=rgb(0,0,0)
-bg=rgb(38,162,105)
-left=tox
-
-[b0.60]
-label=Browser
-fg=rgb(0,0,0)
-bg=rgb(192,97,203)
-left=web https://opusfm.works
-right_label=Clear Webdata
-right_fg=rgb(220,138,221)
-right_bg=rgb(94,92,100)
-right=web_clear
-
-[b0.61]
-label=YT Viewer
-fg=rgb(255,255,255)
-bg=rgb(191,64,64)
-left=youtube
-
-[b0.62]
-label=Quit
-fg=rgb(246,97,81)
-bg=rgb(0,0,0)
-left=quit
-
-[b1.0]
+[b0.19]
 label=Claude
-fg=rgb(255,255,255)
-bg=rgb(193,95,60)
+fg=rgb(0,0,0)
+bg=rgb(178,190,171)
 left=claude
 
-[b1.1]
-label=Ollama
+[b0.20]
+label=New Tab
+fg=rgb(150,183,187)
+left=tab_new
+right_label=Close Tab
+right_fg=rgb(150,183,187)
+right_bg=rgb(79,92,100)
+right=tab_close
+
+[b0.21]
+label=Next Tab
+fg=rgb(150,183,187)
+left=tab_next
+right_label=Previous Tab
+right_fg=rgb(150,183,187)
+right_bg=rgb(79,92,100)
+right=tab_prev
+
+[b0.22]
+label=Swap Panels
+fg=rgb(151,173,185)
+left=swap
+right_label=Switch Lister
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
+right=switch_lister
+
+[b0.23]
+label=Mirror Panel
+fg=rgb(151,173,185)
+left=mirror
+right_label=Mirror Back
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
+right=mirror_back
+
+[b0.24]
+label=Copy Lister
+fg=rgb(151,173,185)
+left=lister_copy
+right_label=Copy Lister Back
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
+right=lister_copy_back
+
+[b0.25]
+label=Directory Sizes
+fg=rgb(152,185,176)
+left=dirsize
+
+[b0.26]
+key=<Control>f
+label=Find
+fg=rgb(152,185,176)
+bg=rgb(59,78,88)
+left=find
+
+[b0.27]
+label=Git Commit
 fg=rgb(255,255,255)
-bg=rgb(46,52,64)
-left=web http://localhost:8080
+bg=rgb(63,94,86)
+left=git_commit
+
+[b0.28]
+label=Git Log
+fg=rgb(255,255,255)
+bg=rgb(63,94,86)
+left=git_log
+right_label=Git Status
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=git_status
+
+[b0.29]
+label=Tox
+fg=rgb(0,0,0)
+bg=rgb(88,130,119)
+left=tox
+
+[b0.30]
+label=Permissions
+fg=rgb(0,0,0)
+bg=rgb(194,203,188)
+left=perms
+
+[b0.31]
+label=Comment
+fg=rgb(255,255,255)
+bg=rgb(41,61,63)
+left=comment
+right_label=Version
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
+right=version
+
+[b0.32]
+label=Checksum
+fg=rgb(0,0,0)
+bg=rgb(218,223,216)
+left=checksum
+
+[b0.33]
+label=Diff Text
+fg=rgb(150,183,187)
+bg=rgb(22,26,29)
+left=diff
+right_label=Compare
+right_fg=rgb(194,203,188)
+right_bg=rgb(79,92,100)
+right=compare
+
+[b0.34]
+label=Markdown
+fg=rgb(152,185,176)
+left=markdown
+right_label=Documentation
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=documentation
+
+[b0.35]
+label=Play
+fg=rgb(0,0,0)
+bg=rgb(114,156,123)
+left=play
+right_label=Play URL
+right_fg=rgb(153,184,160)
+right_bg=rgb(79,92,100)
+right=play_url
+
+[b0.36]
+label=Symlink
+fg=rgb(0,0,0)
+bg=rgb(202,209,198)
+left=symlink
+
+[b0.37]
+label=Git Pull
+fg=rgb(255,255,255)
+bg=rgb(63,94,86)
+left=git_pull
+
+[b0.38]
+label=Git Diff
+fg=rgb(255,255,255)
+bg=rgb(63,94,86)
+left=git_diff
+
+[b0.39]
+label=Transmission
+fg=rgb(255,255,255)
+bg=rgb(47,62,70)
+left=torrents
+
+[b0.40]
+label=Create ZIP Recursive
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+
+[b0.41]
+label=Create RAR Recursive
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell rar a -r {op}/{Rs{Name of the archive}{archive}}.rar {a}
+
+[b0.42]
+label=Create 7Z Recursive
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell 7z a {op}/{Rs{Name of the archive}{archive}}.7z {a}
+
+[b0.43]
+label=Create TAR.GZ
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell tar czf {op}/{Rs{Name of the archive}{archive}}.tar.gz {a}
+
+[b0.44]
+label=Create TAR.XZ
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell tar cJf {op}/{Rs{Name of the archive}{archive}}.tar.xz {a}
+
+[b0.45]
+label=Create TAR.ZST
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell tar --zstd -cf {op}/{Rs{Name of the archive}{archive}}.tar.zst {a}
+
+[b0.46]
+label=Create LHA
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell lha a {op}/{Rs{Name of the archive}{archive}}.lha {a}
+right=
+
+[b0.47]
+label=Undo
+fg=rgb(194,203,188)
+bg=rgb(79,92,100)
+left=undo
+
+[b0.48]
+label=Browser
+fg=rgb(255,255,255)
+bg=rgb(59,78,88)
+left=web https://opusfm.works
+right_label=Clear Webdata
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
+right=web_clear
+
+[b0.49]
+label=Notes
+fg=rgb(255,255,255)
+bg=rgb(63,94,86)
+left=notes
+
+[b0.50]
+label=Create ZIP Separate
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell for f in {a}; do zip -r {op}/"${f%.*}.zip" "$f"; done
+
+[b0.51]
+label=Create RAR Separate
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell for f in {a}; do rar a -r {op}/"${f%.*}.rar" "$f"; done
+
+[b0.52]
+label=Create 7Z Separate
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell for f in {a}; do 7z a {op}/"${f%.*}.7z" "$f"; done
+
+[b0.53]
+label=Create TAR.GZ Separate
+fg=rgb(0,0,0)
+bg=rgb(150,182,157)
+left=shell for f in {a}; do tar czf {op}/"${f%.*}.tar.gz" "$f"; done
+
+[b0.54]
+label=Unpack LHA
+fg=rgb(255,255,255)
+bg=rgb(63,94,86)
+left=shell for f in {a}; do (cd {op} && lha x "$f"); done
+right_label=Unpack LHA to Folders
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=shell for f in {a}; do d={op}/"$(basename "${f%.*}")"; mkdir -p "$d" && (cd "$d" && lha x "$f"); done
+
+[b0.55]
+label=Unpack
+fg=rgb(255,255,255)
+bg=rgb(63,94,86)
+left=shell for f in {a}; do 7z x "$f" -o{op}; done
+right_label=Unpack to Folders
+right_fg=rgb(152,185,176)
+right_bg=rgb(79,92,100)
+right=shell for f in {a}; do mkdir -p {op}/"${f%.*}" && 7z x "$f" -o{op}/"${f%.*}"; done
+
+[b0.56]
+label=YT Viewer
+fg=rgb(0,0,0)
+bg=rgb(194,203,188)
+left=youtube
+
+[b0.57]
+label=Connections
+fg=rgb(0,0,0)
+bg=rgb(99,141,108)
+left=connect
+
+[b0.58]
+label=Calculator
+fg=rgb(0,0,0)
+bg=rgb(132,169,140)
+left=calculator
+
+[b0.59]
+key=<Control>comma
+label=Settings
+fg=rgb(153,184,160)
+bg=rgb(79,92,100)
+left=settings
+right_label=Buttons Editor
+right=buttons_editor 2100x1310
+
+[b0.60]
+label=Terminal Here
+fg=rgb(151,173,185)
+bg=rgb(22,26,29)
+left=terminal
+right_label=Terminal Here as Root
+right_fg=rgb(255,255,255)
+right_bg=rgb(79,92,100)
+right=terminal_root
+
+[b0.61]
+label=Command Line
+fg=rgb(151,173,185)
+bg=rgb(22,26,29)
+left=cmdline
+right_label=OpusFM as Root
+right_fg=rgb(194,203,188)
+right_bg=rgb(79,92,100)
+right=as_root
+
+[b0.62]
+label=SSH
+fg=rgb(255,255,255)
+bg=rgb(22,30,33)
+left=ssh
+
+[b0.63]
+label=Run SH
+fg=rgb(152,185,176)
+bg=rgb(22,26,29)
+left=script
+right_label=Run SH as ROOT
+right_fg=rgb(194,203,188)
+right_bg=rgb(79,92,100)
+right=script_sudo
+
+[b0.64]
+label=Run Python
+fg=rgb(210,217,206)
+bg=rgb(22,26,29)
+left=shell python3 {F}
+right=
+
+[b0.65]
+label=YT Opus Audio
+fg=rgb(0,0,0)
+bg=rgb(210,217,206)
+left=shell progress: yt-dlp -f bestaudio --extract-audio --audio-format opus '{Rs{YouTube URL (audio)}{}}'
+
+[b0.66]
+label=YT MKV Video
+fg=rgb(0,0,0)
+bg=rgb(210,217,206)
+left=shell progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mkv '{Rs{YouTube URL (video)}{}}'
+
+[b0.67]
+label=YT MP4 Video
+fg=rgb(0,0,0)
+bg=rgb(210,217,206)
+left=shell progress: yt-dlp -f 'bv*+ba/b' --merge-output-format mp4 '{Rs{YouTube URL (video)}{}}'
+
+[b0.68]
+label=Apps
+fg=rgb(255,255,255)
+bg=rgb(77,115,119)
+left=apps
+
+[b0.69]
+label=Quit
+fg=rgb(194,203,188)
+bg=rgb(22,26,29)
+left=quit
+right_label=Error Report
+right_fg=rgb(246,97,81)
+right_bg=rgb(79,92,100)
+right=report
+
+[b1.0]
+label=Copy Back
+fg=rgb(255,255,255)
+bg=rgb(76,112,103)
+left=copy_back
+
+[b1.1]
+label=Move Back
+fg=rgb(0,0,0)
+bg=rgb(114,156,123)
+left=move_back
+
+[b1.2]
+label=Error Report
+fg=rgb(194,203,188)
+bg=rgb(79,92,100)
+left=report
+
+[b1.3]
+label=Empty Trash
+fg=rgb(255,255,255)
+bg=rgb(35,46,52)
+left=empty_trash
+
+[b1.4]
+label=Edit Path
+fg=rgb(150,183,187)
+left=enter_path
+
+[b1.5]
+label=Path Names
+fg=rgb(150,183,187)
+left=path_names
+
+[b1.6]
+label=Previous Bank
+fg=rgb(150,183,187)
+left=bank_prev
+
+[b1.7]
+label=Next Bank
+fg=rgb(150,183,187)
+left=bank_next
+
+[b1.8]
+label=HTML Viewer
+fg=rgb(152,185,176)
+left=html
 
 [b1.9]
 left=
+
+[b1.10]
+label=Shortcuts
+fg=rgb(153,184,160)
+bg=rgb(79,92,100)
+left=shortcuts
+
+[b1.11]
+label=Saved Servers
+fg=rgb(0,0,0)
+bg=rgb(99,141,108)
+left=connections
+
+[b1.12]
+label=Stop Player
+fg=rgb(0,0,0)
+bg=rgb(114,156,123)
+left=player_stop
+
+[b1.13]
+label=Audio to Text
+fg=rgb(0,0,0)
+bg=rgb(226,230,223)
+left=shell progress:ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/opusfm-whisper-$$.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin -mc 0 -sns --vad -vm ~/.local/share/whisper/ggml-silero-v5.1.2.bin -l cs -f /tmp/opusfm-whisper-$$.wav -otxt -of {FE}; rm -f /tmp/opusfm-whisper-$$.wav
+
+[b1.14]
+label=Audio to SRT
+fg=rgb(0,0,0)
+bg=rgb(226,230,223)
+left=shell progress:T={Rc{What to make}{Text (.txt)=-otxt|Subtitles (.srt)=-osrt|Text and subtitles=-otxt -osrt}}; L={Rc{Language of the recording}{Czech=cs|Detect automatically=auto|English=en|Slovak=sk|German=de|Polish=pl|French=fr|Spanish=es|Italian=it|Russian=ru|Japanese=ja|Korean=ko|Chinese=zh}{Create}}; S=.$L; [ "$L" = auto ] && S=; ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/opusfm-whisper-$$.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin -mc 0 -sns --vad -vm ~/.local/share/whisper/ggml-silero-v5.1.2.bin $T -l $L -f /tmp/opusfm-whisper-$$.wav -of {FE}"$S"; rm -f /tmp/opusfm-whisper-$$.wav
+
+[b1.15]
+label=Convert Audio
+fg=rgb(0,0,0)
+bg=rgb(226,230,223)
+left=shell progress:F={Rc{Format}{MP3=mp3|Opus=opus|OGG (Vorbis)=ogg|M4A (AAC)=m4a|FLAC (lossless)=flac}}; Q={Rc{Quality}{Low=128k|Medium=192k|High=320k}{Convert}}; ffmpeg -y -i {F} -b:a $Q {FE}.$F
+
+[b1.16]
+label=Convert Video
+fg=rgb(0,0,0)
+bg=rgb(226,230,223)
+left=shell progress:R={Rc{Resolution}{Original=ih|1080p=1080|720p=720|480p=480}{Convert}}; N=.${R}p; [ "$R" = ih ] && N=; ffmpeg -y -i {F} -vf scale=-2:$R -c:v libx264 -crf 23 -c:a aac {FE}$N.mp4
+
+[b1.17]
+label=Convert IMG
+fg=rgb(0,0,0)
+bg=rgb(226,230,223)
+left=shell progress:F={Rc{Format}{WebP=webp|JPG=jpg|PNG=png}}; W={Rc{Largest side}{Original=0|800 px=800|1280 px=1280|1920 px=1920|2560 px=2560}}; Q={Rc{Quality}{Small for web=75|Balanced=82|High=90}{Convert}}; for f in {A}; do S=-$W; G=$W; [ "$W" = 0 ] && S= && G=100000; o="${f%.*}$S.$F"; [ "$o" = "$f" ] && o="${f%.*}-web.$F"; X=; [ "$F" = jpg ] && X="-background white -flatten -interlace Plane"; magick "${f}[0]" -auto-orient -resize "${G}x${G}>" -strip $X -define webp:method=6 -quality $Q "$o"; done
 
 [b1000.0]
 label=HOME
@@ -1084,6 +1207,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.yt_audio = get(kf, "ui", "yt_audio");
     out.yt_layout = get(kf, "ui", "yt_layout");
     out.text_wrap = get(kf, "ui", "text_wrap");
+    out.img_wheel = get(kf, "ui", "img_wheel");
     out.path_pos = get(kf, "ui", "path_pos");
     out.nav_left = get(kf, "ui", "nav_left");
     out.fit_auto = get(kf, "ui", "fit_auto");
@@ -1148,6 +1272,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.claude_perm = get(kf, "claude", "permissions");
     out.claude_effort = get(kf, "claude", "effort");
     out.claude_voice_model = get(kf, "claude", "voice_model");
+    out.voice_off = get(kf, "claude", "voice_off");
     out.claude_voice_lang = get(kf, "claude", "voice_language");
     out.sysdir_bg = get(kf, "sysdirs", "bg");
 
@@ -1223,6 +1348,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.player_title.empty()) g_key_file_set_string(kf, "ui", "player_title", in.player_title.c_str());
     if (!in.yt_audio.empty())     g_key_file_set_string(kf, "ui", "yt_audio", in.yt_audio.c_str());
     if (!in.yt_layout.empty())    g_key_file_set_string(kf, "ui", "yt_layout", in.yt_layout.c_str());
+    if (!in.img_wheel.empty())    g_key_file_set_string(kf, "ui", "img_wheel", in.img_wheel.c_str());
     if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
     if (!in.fit_auto.empty())     g_key_file_set_string(kf, "ui", "fit_auto", in.fit_auto.c_str());
@@ -1285,6 +1411,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.claude_perm.empty())  g_key_file_set_string(kf, "claude", "permissions", in.claude_perm.c_str());
     if (!in.claude_effort.empty()) g_key_file_set_string(kf, "claude", "effort", in.claude_effort.c_str());
     if (!in.claude_voice_model.empty()) g_key_file_set_string(kf, "claude", "voice_model", in.claude_voice_model.c_str());
+    if (in.voice_off == "1") g_key_file_set_string(kf, "claude", "voice_off", "1");
     if (!in.claude_voice_lang.empty())  g_key_file_set_string(kf, "claude", "voice_language", in.claude_voice_lang.c_str());
     // the path column goes into paths.conf (pk), the rest stays in buttons.conf
     GKeyFile *pk = g_key_file_new();
