@@ -365,6 +365,106 @@ void check_sleep() {
     if (slept) on_wake("found by the clocks");
 }
 
+// Diagnostics of report #13 / #20 (a web view frozen in the morning, no suspend: a night with the screen locked and
+// the monitor off). Once a minute every view is asked a JS question (the web process answers?) and every shown view
+// waits for a frame (requestAnimationFrame: WebKit still draws?). Only changes are logged: a late answer, no answer,
+// and "draws again after N s"; every 30 minutes one line per view.
+struct Diag {
+    int id = 0;
+    gint64 js_sent = 0, js_ok = 0, raf_sent = 0, raf_ok = 0;   // monotonic µs, 0 = none
+    bool js_told = false, raf_told = false;                    // "no answer" already logged
+};
+std::map<GtkWidget *, Diag> g_diag;
+
+double secs(gint64 us) { return static_cast<double>(us) / G_USEC_PER_SEC; }
+
+const char *view_uri(GtkWidget *w) {
+    const gchar *u = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(w));
+    return u ? u : "-";
+}
+
+void diag_add(GtkWidget *wv) {
+    static int next = 0;
+    g_diag[wv].id = ++next;
+    g_signal_connect(wv, "notify::is-web-process-responsive", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+        auto *w = GTK_WIDGET(o);
+        auto it = g_diag.find(w);
+        dlog("webkit: view #%d: the web process %s (%s)", it != g_diag.end() ? it->second.id : 0,
+             webkit_web_view_get_is_web_process_responsive(WEBKIT_WEB_VIEW(w)) ? "answers again" : "stopped answering",
+             view_uri(w));
+    }), nullptr);
+}
+
+void diag_answer(GtkWidget *w, bool frame, bool ok, const char *err) {
+    auto it = g_diag.find(w);
+    if (it == g_diag.end()) return;
+    Diag &d = it->second;
+    gint64 now = g_get_monotonic_time();
+    gint64 &sent = frame ? d.raf_sent : d.js_sent;
+    bool &told = frame ? d.raf_told : d.js_told;
+    double dt = sent ? secs(now - sent) : 0;
+    if (!ok)
+        dlog("webkit: view #%d: %s failed after %.1f s: %s", d.id, frame ? "the frame wait" : "the JS question", dt,
+             err ? err : "?");
+    else if (told || dt > (frame ? 5.0 : 2.0))
+        dlog("webkit: view #%d %s after %.1f s (%s)", d.id, frame ? "draws again" : "answered JS", dt, view_uri(w));
+    if (ok) (frame ? d.raf_ok : d.js_ok) = now;
+    sent = 0;
+    told = false;
+}
+
+void diag_check(bool ask) {
+    gint64 now = g_get_monotonic_time();
+    for (auto &[key, d] : g_diag) {
+        GtkWidget *w = key;                             // not const: g_object_ref below
+        bool shown = gtk_widget_get_mapped(w);
+        if (d.js_sent && !d.js_told && now - d.js_sent > 10 * G_USEC_PER_SEC) {
+            dlog("webkit: view #%d: no JS answer for %.0f s (%s)", d.id, secs(now - d.js_sent), view_uri(w));
+            d.js_told = true;
+        }
+        if (d.raf_sent && !d.raf_told && now - d.raf_sent > 30 * G_USEC_PER_SEC) {
+            dlog("webkit: view #%d: no frame drawn for %.0f s, %s (%s)", d.id, secs(now - d.raf_sent),
+                 gtk_widget_get_mapped(w) ? "shown" : "hidden now", view_uri(w));
+            d.raf_told = true;
+        }
+        if (!ask) continue;
+        if (!d.js_sent) {
+            d.js_sent = now;
+            webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(w), "1", -1, nullptr, nullptr, nullptr,
+                [](GObject *src, GAsyncResult *res, gpointer) {
+                    GError *e = nullptr;
+                    JSCValue *v = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &e);
+                    diag_answer(GTK_WIDGET(src), false, v != nullptr, e ? e->message : nullptr);
+                    if (v) g_object_unref(v);
+                    if (e) g_error_free(e);
+                    g_object_unref(src);
+                }, g_object_ref(w));
+        }
+        if (shown && !d.raf_sent) {                     // a hidden view draws nothing: not asked
+            d.raf_sent = now;
+            webkit_web_view_call_async_javascript_function(WEBKIT_WEB_VIEW(w),
+                "return await new Promise(function (r) { requestAnimationFrame(function () { r(1); }); });", -1,
+                nullptr, nullptr, nullptr, nullptr, [](GObject *src, GAsyncResult *res, gpointer) {
+                    GError *e = nullptr;
+                    JSCValue *v = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(src), res, &e);
+                    diag_answer(GTK_WIDGET(src), true, v != nullptr, e ? e->message : nullptr);
+                    if (v) g_object_unref(v);
+                    if (e) g_error_free(e);
+                    g_object_unref(src);
+                }, g_object_ref(w));
+        }
+    }
+}
+
+void diag_summary() {
+    gint64 now = g_get_monotonic_time();
+    for (auto &[w, d] : g_diag)
+        dlog("webkit: view #%d %s, responsive %d, last JS answer %.0f s ago, last frame %.0f s ago%s (%s)", d.id,
+             gtk_widget_get_mapped(w) ? "shown" : "hidden", webkit_web_view_get_is_web_process_responsive(WEBKIT_WEB_VIEW(w)),
+             d.js_ok ? secs(now - d.js_ok) : -1.0, d.raf_ok ? secs(now - d.raf_ok) : -1.0,
+             d.raf_sent ? ", waiting for one" : "", view_uri(w));
+}
+
 // After a suspend (logind's PrepareForSleep false, or the clocks) and once a minute while views are open.
 void start_watch() {
     static bool started = false;
@@ -384,7 +484,10 @@ void start_watch() {
     g_timeout_add_seconds(10, [](gpointer) -> gboolean {
         static int tick = 0;
         check_sleep();
-        if (++tick % 6 == 0 && !g_ab.views.empty()) check_views("check of every minute");
+        ++tick;
+        diag_check(tick % 6 == 0);
+        if (tick % 180 == 0) diag_summary();
+        if (tick % 6 == 0 && !g_ab.views.empty()) check_views("check of every minute");
         return G_SOURCE_CONTINUE;
     }, nullptr);
 }
@@ -410,10 +513,12 @@ GtkWidget *make_view() {
     }), nullptr);
     if (!g_ab_started) start_adblock();
     g_ab.views.push_back(wv);
+    diag_add(wv);
     apply_filters(wv);
     g_signal_connect(wv, "destroy", G_CALLBACK(+[](GtkWidget *w, gpointer) {
         auto &v = g_ab.views;
         v.erase(std::remove(v.begin(), v.end(), w), v.end());
+        g_diag.erase(w);
     }), nullptr);
     g_signal_connect(wv, "decide-policy", G_CALLBACK(on_policy), nullptr);
     gtk_widget_set_hexpand(wv, TRUE);

@@ -159,18 +159,125 @@ std::string format(double v) {
 
 struct Calc {
     GtkWidget *win = nullptr, *entry = nullptr, *preview = nullptr, *history = nullptr, *sci = nullptr, *degbtn = nullptr;
+    GtkWidget *disp = nullptr, *big = nullptr;     // the display; its big line (the simple display)
     bool deg = true;
+    bool result = false;                           // the simple display shows a result ("=" was pressed, nothing typed since)
+    bool in_equals = false;
     std::string ans = "0";                         // the last result (Ans)
     // Hyprland: where the window was when Scientific changed (its centre is kept)
     std::string hypr_addr;
     int cx = 0, cy = 0, old_w = 0, wait_frames = 0;
 };
 
+bool g_detailed = false;                           // the display: detailed or simple (the switch in the head, set_detailed)
+void (*g_detail_saver)(bool) = nullptr;
+
+// the operators between two numbers (UTF-8 too); the simple display splits the expression at the last one
+const char *const k_ops[] = {"+", "-", "−", "×", "÷", "*", "/", "^"};
+
+// length of the operator at s[i], 0 = none
+size_t op_at(const std::string &s, size_t i) {
+    for (const char *o : k_ops)
+        if (s.compare(i, std::strlen(o), o) == 0) return std::strlen(o);
+    return 0;
+}
+
+// a binary operator (not the sign at the start, after "(", "e" of 1e-3 or after another operator)
+bool binary_at(const std::string &s, size_t i) {
+    if (!op_at(s, i)) return false;
+    size_t j = i;
+    while (j > 0 && s[j - 1] == ' ') --j;
+    if (j == 0 || s[j - 1] == '(') return false;
+    if ((s[j - 1] == 'e' || s[j - 1] == 'E') && j >= 2 && std::isdigit(static_cast<unsigned char>(s[j - 2]))) return false;
+    for (size_t k = 0; k < j; ) {                  // directly after another operator: a sign (2×-3)
+        size_t n = op_at(s, k);
+        if (n && k + n == j) return false;
+        k += n ? n : 1;
+    }
+    return true;
+}
+
+// "36*666666-2" → "36 × 666666 − 2": the operators as on the keys, with spaces
+std::string pretty(const std::string &e) {
+    std::string out;
+    for (size_t i = 0; i < e.size();) {
+        size_t n = op_at(e, i);
+        if (n && binary_at(e, i)) {
+            std::string o = e.substr(i, n);
+            if (o == "*") o = "×";
+            else if (o == "/") o = "÷";
+            else if (o == "-") o = "−";
+            while (!out.empty() && out.back() == ' ') out.pop_back();
+            out += " " + o + " ";
+            i += n;
+            while (i < e.size() && e[i] == ' ') ++i;
+        } else {
+            out += e[i++];
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+// where the last operator between two numbers is (npos = none); after = the index behind it
+size_t last_op(const std::string &e, size_t *after) {
+    size_t cut = std::string::npos;
+    for (size_t i = 0; i < e.size();) {
+        size_t n = op_at(e, i);
+        if (n && binary_at(e, i)) { cut = i; *after = i + n; }
+        i += n ? n : 1;
+    }
+    return cut;
+}
+
+// The simple display: small = the expression up to its last operator ("36 ×"), big = the number being typed;
+// right after an operator the value so far (2 + 3 + → 5); after "=" the expression above and the result big.
+void update_simple(Calc *c) {
+    if (g_detailed || !c->big) return;
+    std::string e = gtk_editable_get_text(GTK_EDITABLE(c->entry));
+    if (c->result) {                               // the history line was set by equals()
+        gtk_label_set_text(GTK_LABEL(c->big), e.empty() ? "0" : e.c_str());
+        return;
+    }
+    size_t after = 0, cut = last_op(e, &after);
+    std::string left = cut == std::string::npos ? "" : e.substr(0, after);
+    std::string right = cut == std::string::npos ? e : e.substr(after);
+    while (!right.empty() && right.front() == ' ') right.erase(0, 1);
+    std::string big = right;
+    if (big.empty() && cut != std::string::npos) { // just after an operator: the value so far
+        bool ok = false;
+        double v = evaluate(e.substr(0, cut), c->deg, &ok);
+        big = ok ? format(v) : pretty(e.substr(0, cut));
+    }
+    gtk_label_set_text(GTK_LABEL(c->history), left.empty() ? "" : pretty(left).c_str());
+    gtk_label_set_text(GTK_LABEL(c->big), big.empty() ? "0" : big.c_str());
+}
+
+// the simple or the detailed display shown
+void show_mode(Calc *c) {
+    gtk_widget_set_visible(c->big, !g_detailed);
+    gtk_widget_set_visible(c->entry, g_detailed);
+    gtk_widget_set_visible(c->preview, g_detailed);
+    if (g_detailed) gtk_widget_remove_css_class(c->disp, "simple");
+    else gtk_widget_add_css_class(c->disp, "simple");
+    if (g_detailed) {
+        gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
+    } else {
+        update_simple(c);
+    }
+}
+
 void update_preview(Calc *c) {
     std::string e = gtk_editable_get_text(GTK_EDITABLE(c->entry));
     bool ok = false;
     double v = e.empty() ? 0 : evaluate(e, c->deg, &ok);
-    gtk_label_set_text(GTK_LABEL(c->preview), e.empty() ? "" : ok ? ("= " + format(v)).c_str() : "…");
+    // a plain number (nothing to compute): no "= the same number" under it
+    std::string t = e;
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    char *end = nullptr;
+    if (!t.empty()) g_ascii_strtod(t.c_str(), &end);
+    bool plain = !t.empty() && end && *end == '\0' && std::strchr("0123456789.", t[0]);
+    gtk_label_set_text(GTK_LABEL(c->preview), e.empty() || (ok && (plain || format(v) == t)) ? "" : ok ? ("= " + format(v)).c_str() : "…");
 }
 
 void equals(Calc *c) {
@@ -180,16 +287,25 @@ void equals(Calc *c) {
     double v = evaluate(e, c->deg, &ok);
     if (!ok) {
         gtk_label_set_text(GTK_LABEL(c->preview), "Cannot compute this");
+        if (!g_detailed) gtk_label_set_text(GTK_LABEL(c->big), "Error");
         return;
     }
     c->ans = format(v);
-    gtk_label_set_text(GTK_LABEL(c->history), (e + " =").c_str());
+    gtk_label_set_text(GTK_LABEL(c->history), ((g_detailed ? e : pretty(e)) + " =").c_str());
+    c->in_equals = true;
+    c->result = true;                              // before the text: its "changed" keeps the line above
     gtk_editable_set_text(GTK_EDITABLE(c->entry), c->ans.c_str());
+    c->in_equals = false;
     gtk_editable_set_position(GTK_EDITABLE(c->entry), -1);
     gtk_label_set_text(GTK_LABEL(c->preview), "");
+    update_simple(c);
 }
 
 void insert(Calc *c, const std::string &t) {
+    // after a result a number starts anew, an operator goes on with the result
+    if (c->result && !t.empty() && !op_at(t, 0) && t[0] != '%' && t[0] != '!')
+        gtk_editable_set_text(GTK_EDITABLE(c->entry), "");
+    if (!g_detailed) gtk_editable_set_position(GTK_EDITABLE(c->entry), -1);   // the field is hidden: always at the end
     int pos = gtk_editable_get_position(GTK_EDITABLE(c->entry));
     gtk_editable_insert_text(GTK_EDITABLE(c->entry), t.c_str(), -1, &pos);
     gtk_editable_set_position(GTK_EDITABLE(c->entry), pos);
@@ -206,6 +322,22 @@ void press(Calc *c, const std::string &what) {
     } else if (what == "@back") {
         int pos = gtk_editable_get_position(ed);
         if (pos > 0) gtk_editable_delete_text(ed, pos - 1, pos);
+    } else if (what == "@neg" && !g_detailed) {    // ± the number being typed (or the result)
+        std::string e = gtk_editable_get_text(ed);
+        size_t after = 0;
+        size_t at = last_op(e, &after) == std::string::npos ? 0 : after;
+        while (at < e.size() && e[at] == ' ') ++at;
+        if (at >= e.size()) return;
+        bool keep = c->result;
+        if (e[at] == '-') e.erase(at, 1);
+        else if (e.compare(at, 3, "−") == 0) e.erase(at, 3);
+        else e.insert(at, "-");
+        gtk_editable_set_text(ed, e.c_str());
+        gtk_editable_set_position(ed, -1);
+        if (keep) {                                // still the result: an operator goes on with it
+            c->result = true;
+            update_simple(c);
+        }
     } else if (what == "@neg") {                   // ± the whole expression
         std::string e = gtk_editable_get_text(ed);
         if (e.empty()) return;
@@ -245,8 +377,14 @@ void ensure_css() {
     done = true;
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
-        ".calc-display { padding: 10px 14px; border-radius: 8px; background: alpha(currentColor, 0.06); }"
-        ".calc-history { opacity: 0.55; font-family: \"JetBrains Mono\", monospace; font-size: 11pt; min-height: 22px; }"
+        /* the display: dark, the digits in a light shade of the palette's accent (like an LCD), no blinking cursor
+           (typing still works) */
+        ".calc-display { padding: 10px 14px; border-radius: 8px; background: alpha(black, 0.30);"
+        "  color: mix(@theme_selected_bg_color, white, 0.45); }"
+        ".calc-display label, .calc-entry, .calc-entry text { color: mix(@theme_selected_bg_color, white, 0.45); }"
+        ".calc-entry text { caret-color: transparent; }"
+        ".calc-entry text placeholder { color: mix(@theme_selected_bg_color, white, 0.45); opacity: 0.55; }"
+        ".calc-history { opacity: 0.55; font-family: \"JetBrains Mono\", monospace; font-size: 14pt; min-height: 26px; }"
         ".calc-entry, .calc-entry text { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; background: none;"
         "  border: none; box-shadow: none; }"
         /* no blue frame around the number (the focus ring of the field / of the selectable result) */
@@ -255,19 +393,30 @@ void ensure_css() {
         /* the digital font (Settings: DSEG, media-fonts/dseg): 14 segments also have letters (sin, cos …) */
         ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text, .calc-display.digital .calc-preview,"
         " .calc-display.digital .calc-history { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
-        ".calc-preview { opacity: 0.6; font-family: \"JetBrains Mono\", monospace; font-size: 13pt; min-height: 26px; }"
+        /* the result line as big as the number typed, only lighter: the display reads as even lines */
+        ".calc-preview { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; min-height: 48px; }"
+        ".calc-display .calc-preview { color: mix(@theme_selected_bg_color, white, 0.80); }"
         /* the display keeps one height (empty lines and the digital font made it jump) */
         ".calc-entry { min-height: 48px; }"
         ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text { font-size: 30pt; }"
         ".calc-display.digital .calc-entry { min-height: 64px; }"
-        ".calc-display.digital .calc-preview { font-size: 12pt; }"
-        ".calc-display.digital .calc-history { font-size: 10pt; }"
+        ".calc-display.digital .calc-preview { font-size: 30pt; min-height: 64px; }"
+        /* the simple display: one big line (the number typed or the result), lighter */
+        ".calc-big { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; min-height: 48px; }"
+        ".calc-display .calc-big { color: mix(@theme_selected_bg_color, white, 0.80); }"
+        ".calc-display.digital .calc-big { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; font-size: 30pt;"
+        "  min-height: 64px; }"
+        ".calc-display.digital .calc-history { font-size: 14pt; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
-        ".calc-op { background: alpha(@accent_bg_color, 0.30); font-weight: 700; }"
+        /* the accent of the palette (Settings → Look): GTK's theme has no @accent_bg_color, the palette recolours
+           @theme_selected_bg_color (palette::theme_css) */
+        ".calc-op { background: alpha(@theme_selected_bg_color, 0.45); font-weight: 700; }"
         ".calc-fn { background: alpha(currentColor, 0.05); font-size: 12pt; }"
         ".calc-clear { background: alpha(@error_color, 0.35); }"
-        ".calc-eq { background: @accent_bg_color; color: @accent_fg_color; font-weight: 700; }");
+        /* Scientific / Details switched on: lit in the palette's accent (the theme showed no difference) */
+        ".calc-switch:checked { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        ".calc-eq { background: @theme_selected_bg_color; color: @theme_selected_fg_color; font-weight: 700; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -341,6 +490,11 @@ void keep_centre(Calc *c) {
 
 void set_digital(bool on) { g_digital = on; }
 
+void set_detailed(bool on, void (*saver)(bool)) {
+    g_detailed = on;
+    g_detail_saver = saver;
+}
+
 bool digital_font_installed() {
     PangoFontMap *fm = pango_cairo_font_map_get_default();
     PangoFontFamily **fams = nullptr;
@@ -372,12 +526,19 @@ void open(GtkWindow *parent) {
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hb), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0));
     GtkWidget *sci = gtk_toggle_button_new_with_label("Scientific");
     gtk_widget_set_tooltip_text(sci, "sin, cos, tan, ln, log, √, powers, n!, π, e, brackets");
+    gtk_widget_add_css_class(sci, "calc-switch");
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), sci);
     c->degbtn = gtk_toggle_button_new_with_label("DEG");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->degbtn), TRUE);
     gtk_widget_set_tooltip_text(c->degbtn, "Angles in degrees (DEG) or radians (RAD)");
     gtk_widget_set_visible(c->degbtn, FALSE);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), c->degbtn);
+    GtkWidget *det = gtk_toggle_button_new_with_label("Details");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(det), g_detailed);
+    gtk_widget_set_tooltip_text(det, "Off: a simple display like a pocket calculator (the number typed or the result)\n"
+                                     "On: the whole expression, and its result while typing");
+    gtk_widget_add_css_class(det, "calc-switch");
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), det);
     GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
     gtk_widget_set_tooltip_text(copy, "Copy the result");
     gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), copy);   // on the left with Scientific / DEG, the close alone
@@ -387,7 +548,7 @@ void open(GtkWindow *parent) {
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         set(box, 12);
 
-    GtkWidget *disp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget *disp = c->disp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_add_css_class(disp, "calc-display");
     if (g_digital) gtk_widget_add_css_class(disp, "digital");
     c->history = gtk_label_new("");
@@ -410,7 +571,17 @@ void open(GtkWindow *parent) {
     gtk_label_set_max_width_chars(GTK_LABEL(c->preview), 1);
     gtk_label_set_single_line_mode(GTK_LABEL(c->preview), TRUE);
     gtk_label_set_selectable(GTK_LABEL(c->preview), TRUE);
+    c->big = gtk_label_new("0");
+    gtk_widget_add_css_class(c->big, "calc-big");
+    gtk_label_set_xalign(GTK_LABEL(c->big), 1.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(c->big), PANGO_ELLIPSIZE_START);
+    gtk_label_set_width_chars(GTK_LABEL(c->big), 1);
+    gtk_label_set_max_width_chars(GTK_LABEL(c->big), 1);
+    gtk_label_set_single_line_mode(GTK_LABEL(c->big), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(c->big), TRUE);
+    gtk_widget_set_focusable(c->big, FALSE);        // the keys stay with the window (no cursor in it)
     gtk_box_append(GTK_BOX(disp), c->history);
+    gtk_box_append(GTK_BOX(disp), c->big);
     gtk_box_append(GTK_BOX(disp), c->entry);
     gtk_box_append(GTK_BOX(disp), c->preview);
     gtk_box_append(GTK_BOX(box), disp);
@@ -475,6 +646,7 @@ void open(GtkWindow *parent) {
         c->deg = gtk_toggle_button_get_active(t);
         gtk_button_set_label(GTK_BUTTON(t), c->deg ? "DEG" : "RAD");
         update_preview(c);
+        update_simple(c);
         gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
     }), c);
     g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
@@ -485,11 +657,21 @@ void open(GtkWindow *parent) {
         std::string t = ok ? format(v) : c->ans;
         gdk_clipboard_set_text(gtk_widget_get_clipboard(c->win), t.c_str());
     }), c);
-    g_signal_connect(c->entry, "changed", G_CALLBACK(+[](GtkEditable *, gpointer p) { update_preview(static_cast<Calc *>(p)); }), c);
+    g_signal_connect(det, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
+        g_detailed = gtk_toggle_button_get_active(t);
+        if (g_detail_saver) g_detail_saver(g_detailed);
+        show_mode(static_cast<Calc *>(p));
+    }), c);
+    g_signal_connect(c->entry, "changed", G_CALLBACK(+[](GtkEditable *, gpointer p) {
+        auto *c = static_cast<Calc *>(p);
+        if (!c->in_equals) c->result = false;
+        update_preview(c);
+        update_simple(c);
+    }), c);
     g_signal_connect(c->entry, "activate", G_CALLBACK(+[](GtkEntry *, gpointer p) { equals(static_cast<Calc *>(p)); }), c);
     GtkEventController *k = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
-    g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType, gpointer p) -> gboolean {
+    g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType st, gpointer p) -> gboolean {
         auto *c = static_cast<Calc *>(p);
         if (kv == GDK_KEY_Escape) {                // clear; empty: close
             if (*gtk_editable_get_text(GTK_EDITABLE(c->entry))) press(c, "@C");
@@ -500,10 +682,31 @@ void open(GtkWindow *parent) {
             equals(c);
             return TRUE;
         }
+        if (g_detailed) {                          // the field takes the keys; after a result a number starts anew
+            gunichar d = gdk_keyval_to_unicode(kv);
+            if (c->result && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && d && d < 128 &&
+                (std::isdigit(static_cast<int>(d)) || std::strchr(".,(", static_cast<int>(d))))
+                gtk_editable_set_text(GTK_EDITABLE(c->entry), "");
+            return FALSE;
+        }
+        // simple display: the field is hidden, the keys go to it from here
+        if (st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) return FALSE;
+        if (kv == GDK_KEY_Return) { equals(c); return TRUE; }
+        if (kv == GDK_KEY_BackSpace) { press(c, "@back"); return TRUE; }
+        if (kv == GDK_KEY_Delete) { press(c, "@C"); return TRUE; }
+        gunichar u = gdk_keyval_to_unicode(kv);
+        if (u == '*') { press(c, "×"); return TRUE; }
+        if (u == '/') { press(c, "÷"); return TRUE; }
+        if (u == ',') { press(c, "."); return TRUE; }
+        if (u && u < 128 && (std::isalnum(static_cast<int>(u)) || std::strchr(".+-%^()!", static_cast<int>(u)))) {
+            press(c, std::string(1, static_cast<char>(u)));
+            return TRUE;
+        }
         return FALSE;
     }), c);
     gtk_widget_add_controller(c->win, k);
     g_signal_connect(c->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<Calc *>(p); }), c);
+    show_mode(c);
     gtk_window_present(GTK_WINDOW(c->win));
     gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
 }

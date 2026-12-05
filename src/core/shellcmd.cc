@@ -116,7 +116,7 @@ bool parse_entry_flag(const std::string &tok, bool &other, bool &keep_sel, char 
 bool supported_token(const std::string &tok) {
     bool o, u, e;
     char k;
-    return tok == "p" || tok == "op" || tok == "lp" || tok == "rp" || tok == "scripts" || tok == "Rs" ||
+    return tok == "p" || tok == "op" || tok == "lp" || tok == "rp" || tok == "scripts" || tok == "Rs" || tok == "Rc" ||
            (tok.size() > 1 && tok[0] == 'v') || parse_entry_flag(tok, o, u, k, e);
 }
 
@@ -144,7 +144,7 @@ std::string expand(const std::string &tpl, const Sides &s, bool shell) {
 
         bool other, keep, noext;
         char kind;
-        if (tok.compare(0, 2, "Rs") == 0 && (tok.size() == 2 || tok[2] == '{')) {
+        if ((tok.compare(0, 2, "Rs") == 0 || tok.compare(0, 2, "Rc") == 0) && (tok.size() == 2 || tok[2] == '{')) {
             if (s.next_answer < s.answers.size()) out += s.answers[s.next_answer++];   // raw: the template adds quotes
         }
         else if (tok == "p")        out += q(s.cur);
@@ -497,9 +497,16 @@ Sides make_sides(const CtxP &ctx, bool need_other_entries, bool takedirs) {
     return sd;
 }
 
-struct Prompt { std::string info, def; };
+// A question of a button: {Rs{info}{default}} asks for a text; {Rc{info}{Label=value|Label=value}{button}} offers a
+// choice (all the choices of a button in one window; the value goes into the command, the label is shown).
+struct Prompt {
+    std::string info, def;
+    bool choice = false;
+    std::vector<std::pair<std::string, std::string>> opts;   // label, value
+    std::string button;                                       // the text of the OK button ("" = OK)
+};
 
-// Top-level {Rs{info}{default}} requesters of a template, in order.
+// Top-level {Rs{…}} / {Rc{…}} requesters of a template, in order.
 std::vector<Prompt> rs_prompts(const std::string &tpl) {
     std::vector<Prompt> out;
     for (size_t i = 0; i < tpl.size();) {
@@ -513,7 +520,8 @@ std::vector<Prompt> rs_prompts(const std::string &tpl) {
         if (j >= tpl.size()) break;
         std::string tok = tpl.substr(i + 1, j - i - 1);
         i = j + 1;
-        if (tok.compare(0, 3, "Rs{") != 0) continue;
+        bool choice = tok.compare(0, 3, "Rc{") == 0;
+        if (tok.compare(0, 3, "Rs{") != 0 && !choice) continue;
 
         std::vector<std::string> groups;               // the two {...} groups after "Rs"
         size_t pos = 2;
@@ -528,9 +536,88 @@ std::vector<Prompt> rs_prompts(const std::string &tpl) {
             groups.push_back(tok.substr(pos + 1, e - pos - 1));
             pos = e + 1;
         }
-        out.push_back({groups.size() > 0 ? groups[0] : "", groups.size() > 1 ? groups[1] : ""});
+        Prompt pr;
+        pr.info = groups.size() > 0 ? groups[0] : "";
+        pr.def = groups.size() > 1 ? groups[1] : "";
+        pr.choice = choice;
+        if (choice) {
+            gchar **items = g_strsplit(pr.def.c_str(), "|", -1);
+            for (gchar **it = items; *it; ++it) {
+                std::string item = *it, label = item, value = item;
+                if (size_t eq = item.find('='); eq != std::string::npos) {
+                    label = item.substr(0, eq);
+                    value = item.substr(eq + 1);
+                }
+                pr.opts.emplace_back(label, value);
+            }
+            g_strfreev(items);
+            if (groups.size() > 2) pr.button = groups[2];
+        }
+        out.push_back(pr);
     }
     return out;
+}
+
+// The last choice of each question is kept (~/.config/opusfm/choices.conf), so the dialog offers it again.
+std::string choices_path() { return std::string(g_get_user_config_dir()) + "/opusfm/choices.conf"; }
+
+std::string last_choice(const std::string &info) {
+    GKeyFile *kf = g_key_file_new();
+    std::string r;
+    if (g_key_file_load_from_file(kf, choices_path().c_str(), G_KEY_FILE_NONE, nullptr))
+        if (gchar *v = g_key_file_get_string(kf, "choices", info.c_str(), nullptr)) { r = v; g_free(v); }
+    g_key_file_free(kf);
+    return r;
+}
+
+void keep_choice(const std::string &info, const std::string &label) {
+    GKeyFile *kf = g_key_file_new();
+    g_key_file_load_from_file(kf, choices_path().c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr);
+    g_key_file_set_string(kf, "choices", info.c_str(), label.c_str());
+    g_key_file_save_to_file(kf, choices_path().c_str(), nullptr);
+    g_key_file_free(kf);
+}
+
+// All the choices of a button in one window: a row "question  [drop-down]" each; `done` gets the values (one per
+// choice, in order), nothing on Cancel.
+void ask_choices(GtkWindow *parent, const std::vector<Prompt> &ps, std::function<void(std::vector<std::string>)> done) {
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    auto drops = std::make_shared<std::vector<GtkWidget *>>();
+    std::string button = "OK";
+    int row = 0;
+    for (const Prompt &p : ps) {
+        if (!p.choice) continue;
+        if (!p.button.empty()) button = p.button;
+        GtkWidget *l = gtk_label_new(p.info.c_str());
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        std::vector<const char *> labels;
+        for (const auto &o : p.opts) labels.push_back(o.first.c_str());
+        labels.push_back(nullptr);
+        GtkWidget *dd = gtk_drop_down_new_from_strings(labels.data());
+        gtk_widget_set_hexpand(dd, TRUE);
+        std::string last = last_choice(p.info);
+        for (size_t k = 0; k < p.opts.size(); ++k)
+            if (p.opts[k].first == last) gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), static_cast<guint>(k));
+        gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), dd, 1, row, 1, 1);
+        drops->push_back(dd);
+        ++row;
+    }
+    fileops::ask_with(parent, "Options", "", grid, {"Cancel", button}, 0, 1, [ps, drops, done](int idx) {
+        if (idx != 1) return;
+        std::vector<std::string> vals;
+        size_t d = 0;
+        for (const Prompt &p : ps) {
+            if (!p.choice) continue;
+            guint k = gtk_drop_down_get_selected(GTK_DROP_DOWN((*drops)[d++]));
+            if (k >= p.opts.size()) k = 0;
+            keep_choice(p.info, p.opts[k].first);
+            vals.push_back(p.opts.empty() ? "" : p.opts[k].second);
+        }
+        done(vals);
+    });
 }
 
 void run_own(const CtxP &ctx, const std::string &com, bool separate, bool takedirs, bool dontcd,
@@ -569,10 +656,11 @@ void run_own(const CtxP &ctx, const std::string &com, bool separate, bool takedi
     std::vector<Prompt> prompts = rs_prompts(com);
     if (prompts.empty()) { launch({}); return; }
 
-    // Ask one question after the other.
-    auto answers = std::make_shared<std::vector<std::string>>();
+    // The choices first (all in one window), then the texts one after the other; the answers in the template's order.
+    auto answers = std::make_shared<std::vector<std::string>>(prompts.size());
     auto step = std::make_shared<std::function<void(size_t)>>();
     *step = [ctx, prompts, answers, step, sd, launch](size_t i) mutable {
+        while (i < prompts.size() && prompts[i].choice) ++i;   // answered already
         if (i >= prompts.size()) {
             auto done = *answers;
             auto self = step;
@@ -591,11 +679,18 @@ void run_own(const CtxP &ctx, const std::string &com, bool separate, bool takedi
         if (info.find("for the script") != std::string::npos && !sd.act.empty()) hkey += "|" + sd.act[0].path;
         fileops::prompt_text(ctx->env.active().window(), "Input", info.c_str(), def.c_str(),
                              [answers, next, i](const std::string &text) {
-                                 answers->push_back(text);
+                                 (*answers)[i] = text;
                                  if (*next) (*next)(i + 1);
                              }, may_be_empty, hkey);
     };
-    (*step)(0);
+    bool any_choice = std::any_of(prompts.begin(), prompts.end(), [](const Prompt &p) { return p.choice; });
+    if (!any_choice) { (*step)(0); return; }
+    ask_choices(ctx->env.active().window(), prompts, [prompts, answers, step](std::vector<std::string> vals) {
+        size_t v = 0;
+        for (size_t i = 0; i < prompts.size(); ++i)
+            if (prompts[i].choice) (*answers)[i] = vals[v++];
+        (*step)(0);
+    });
 }
 
 } // namespace

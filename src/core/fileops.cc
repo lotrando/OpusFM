@@ -1448,6 +1448,11 @@ void ask(GtkWindow *parent, const std::string &wtitle, const std::string &questi
     choose(parent, question, "", buttons, cancel_idx, default_idx, std::move(cb), wtitle, false);
 }
 
+void ask_with(GtkWindow *parent, const std::string &wtitle, const std::string &question, GtkWidget *body,
+              const std::vector<std::string> &buttons, int cancel_idx, int default_idx, std::function<void(int)> cb) {
+    choose(parent, question, "", buttons, cancel_idx, default_idx, std::move(cb), wtitle, true, body);
+}
+
 void start(Kind kind, std::vector<GFile *> sources, GFile *dest_dir, GtkWindow *parent,
            std::function<void()> on_finished) {
     auto *job = new Job(kind, std::move(sources), dest_dir, parent, std::move(on_finished));

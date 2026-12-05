@@ -143,7 +143,7 @@ struct View {
     std::string filter_text, filter_cat;
     std::vector<std::string> cats;
     bool turtle_setting = false;              // the button is being set from Transmission's state (no request)
-    bool alt_on = false;                      // the turtle is on, with these limits (kB/s)
+    bool alt_on = false;                      // the snail is on, with these limits (kB/s)
     int64_t alt_down = 0, alt_up = 0;
     double menu_x = 0, menu_y = 0;            // where the menu of the right click was (Speed limit… opens there)
     std::map<int64_t, Row> rows;
@@ -633,8 +633,8 @@ void update_status(View *v) {
         if (paused) s += "  ·  " + std::to_string(paused) + " paused";
         s += "  ·  " + speeds(v->down, v->up);
     }
-    if (v->alt_on)                                     // the turtle: all of Transmission slowed down
-        s += "  ·  🐢 slowed: ↓ " + std::to_string(v->alt_down) + " ↑ " + std::to_string(v->alt_up) + " kB/s";
+    if (v->alt_on)                                     // the snail: all of Transmission slowed down
+        s += "  ·  🐌 slowed: ↓ " + std::to_string(v->alt_down) + " ↑ " + std::to_string(v->alt_up) + " kB/s";
     gtk_label_set_text(GTK_LABEL(v->status), s.c_str());
 }
 
@@ -713,7 +713,7 @@ void update_categories(View *v) {
     if (keep == 0) v->filter_cat.clear();
 }
 
-// A small popover with two speeds in kB/s (Download, Upload) and Apply: the turtle's speeds, a torrent's limit.
+// A small popover with two speeds in kB/s (Download, Upload) and Apply: the snail's speeds, a torrent's limit.
 // `at` null = under `parent`; else that point of `parent`.
 void limits_popover(GtkWidget *parent, const GdkRectangle *at, const char *title, const char *note, int64_t down,
                     int64_t up, std::function<void(int64_t, int64_t)> apply) {
@@ -770,7 +770,7 @@ void limits_popover(GtkWidget *parent, const GdkRectangle *at, const char *title
     gtk_widget_grab_focus(sd);
 }
 
-// The turtle (alternative speed limits of Transmission): its state and limits from session-get.
+// The snail (alternative speed limits of Transmission): its state and limits from session-get.
 void read_turtle(View *v) {
     std::string body = request("session-get", [](JsonBuilder *b) {
         json_builder_set_member_name(b, "fields");
@@ -792,7 +792,7 @@ void read_turtle(View *v) {
         if (on) gtk_widget_add_css_class(w->turtle, "turtle-on");     // clearly orange while it slows down
         else gtk_widget_remove_css_class(w->turtle, "turtle-on");
         update_status(w);
-        std::string tip = std::string("Turtle: all of Transmission slowed down to ↓ ") + std::to_string(down) + " kB/s, ↑ " +
+        std::string tip = std::string("Snail (slow mode): all of Transmission slowed down to ↓ ") + std::to_string(down) + " kB/s, ↑ " +
                           std::to_string(up) + " kB/s" + (on ? "  (on)" : "  (off)") + "\nRight click: set these speeds";
         gtk_widget_set_tooltip_text(w->turtle, tip.c_str());
     });
@@ -1048,6 +1048,7 @@ gboolean on_key(GtkEventControllerKey *, guint key, guint, GdkModifierType mods,
     case GDK_KEY_KP_Delete: ask_remove(v); return TRUE;
     case GDK_KEY_Return:
     case GDK_KEY_KP_Enter: open_selected(v); return TRUE;
+    case GDK_KEY_Escape: gtk_list_box_unselect_all(GTK_LIST_BOX(v->list)); return TRUE;   // the totals again
     default: return FALSE;
     }
 }
@@ -1212,7 +1213,7 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
             /* the rows of the list add nothing of their own: the height is the row's (Settings → Row spacing) */
             "list.torrent-list > row { padding: 0; min-height: 0; }"
             ".torrent-paused .torrent-name { opacity: 0.6; }"
-            /* the turtle while it slows Transmission down: clearly orange */
+            /* the snail while it slows Transmission down: clearly orange */
             ".torrent-turtle.turtle-on, .torrent-turtle.turtle-on:hover { background: alpha(#ffa348, 0.30); color: #ffa348; }"
             /* the bar in the colour of the state (tone_colour) */
             "progressbar.torrent-done > trough > progress { background-color: #33d17a; }"
@@ -1265,20 +1266,20 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
         }), v);
         gtk_box_append(GTK_BOX(head), v->cat_dd);
     }
-    // the turtle: the alternative (slow) speed limits of Transmission on / off
+    // the snail: the alternative (slow) speed limits of Transmission on / off
     v->turtle = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(v->turtle), "opusfm-turtle-symbolic");
     gtk_widget_add_css_class(v->turtle, "flat");
     gtk_widget_set_focusable(v->turtle, FALSE);
     gtk_widget_set_valign(v->turtle, GTK_ALIGN_CENTER);
-    gtk_widget_set_tooltip_text(v->turtle, "Turtle: slow down to the alternative limits of Transmission");
+    gtk_widget_set_tooltip_text(v->turtle, "Snail (slow mode): slow all of Transmission down to its alternative limits\nRight click: set these speeds");
     gtk_widget_add_css_class(v->turtle, "torrent-turtle");
-    {   // right click: the turtle's speeds (Transmission's alt-speed-down / -up)
+    {   // right click: the snail's speeds (Transmission's alt-speed-down / -up)
         GtkGesture *rc = gtk_gesture_click_new();
         gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
         g_signal_connect(rc, "pressed", G_CALLBACK(+[](GtkGestureClick *, int, double, double, gpointer p) {
             auto *v = static_cast<View *>(p);
-            limits_popover(v->turtle, nullptr, "Turtle speeds (all of Transmission)", "While the turtle is on",
+            limits_popover(v->turtle, nullptr, "Snail speeds (all of Transmission)", "While the snail is on",
                            v->alt_down, v->alt_up, [v](int64_t d, int64_t u) {
                 if (v->dead) return;
                 std::string body = request("session-set", [&](JsonBuilder *b) {
@@ -1353,6 +1354,25 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rc), GDK_BUTTON_SECONDARY);
     g_signal_connect(rc, "pressed", G_CALLBACK(on_right_click), v);
     gtk_widget_add_controller(v->list, GTK_EVENT_CONTROLLER(rc));
+    // nothing selected again (the status line shows all the torrents and their total speed): a click into the empty
+    // space under the rows, Esc, or leaving the tab
+    GtkGesture *empty_click = gtk_gesture_click_new();
+    g_signal_connect(empty_click, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double x, double y, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        graphene_point_t in;
+        graphene_point_t out;
+        in.x = static_cast<float>(x);
+        in.y = static_cast<float>(y);
+        GtkWidget *sw = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+        if (!gtk_widget_compute_point(sw, v->list, &in, &out)) return;
+        if (out.y < 0 || out.y >= gtk_widget_get_height(v->list) ||
+            !gtk_list_box_get_row_at_y(GTK_LIST_BOX(v->list), static_cast<int>(out.y)))
+            gtk_list_box_unselect_all(GTK_LIST_BOX(v->list));
+    }), v);
+    gtk_widget_add_controller(sw, GTK_EVENT_CONTROLLER(empty_click));
+    g_signal_connect(sw, "unmap", G_CALLBACK(+[](GtkWidget *, gpointer p) {
+        gtk_list_box_unselect_all(GTK_LIST_BOX(static_cast<View *>(p)->list));
+    }), v);
     g_signal_connect(v->list, "selected-rows-changed", G_CALLBACK(+[](GtkListBox *, gpointer p) {
         update_status(static_cast<View *>(p));
     }), v);

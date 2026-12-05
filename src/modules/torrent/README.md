@@ -1,6 +1,6 @@
 # Torrents tab
 
-The torrents of a Transmission daemon over its RPC: columns, sorting, categories, priorities, speed limits, the turtle; magnet links and .torrent files go there.
+The torrents of a Transmission daemon over its RPC: columns, sorting, categories, priorities, speed limits, the snail (slow mode); magnet links and .torrent files go there.
 
 | | |
 |---|---|

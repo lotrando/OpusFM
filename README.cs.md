@@ -360,8 +360,12 @@ nastavení); znovu stejná klávesa nebo zavření záložky ho ukončí. Kláve
 ### Kalkulačka
 
 Funkce **`calculator`** otevře kalkulačku: běžná tlačítka a s přepínačem *Scientific* i sin / cos / tan a inverzní
-funkce, ln, log, √, mocniny, n!, π, e, závorky, stupně nebo radiány. Výsledek se ukazuje už při psaní; Enter nebo
-`=` ho potvrdí, Esc smaže (a když je prázdno, zavře ji), tlačítko kopírování dá výsledek do schránky. Píše se i
+funkce, ln, log, √, mocniny, n!, π, e, závorky, stupně nebo radiány. Dva displeje (přepínač *Details* v hlavičce,
+pamatuje se; zapnutý svítí): **jednoduchý** (výchozí, jako kalkulačka v mobilu: velké číslo, které píšeš, nebo výsledek,
+nad ním malým písmem příklad, `2 + 3 +` ukáže 5) nebo **podrobný** (celý příklad a jeho výsledek už při psaní).
+Enter nebo `=` výsledek potvrdí; číslo napsané potom začne znovu, operace pokračuje s výsledkem. Esc smaže (a když je
+prázdno, zavře ji), tlačítko kopírování dá výsledek do schránky. Číslice displeje mají světlý odstín barvy palety,
+tlačítka písmo tlačítek (Settings → Fonts → Buttons). Píše se i
 z klávesnice (`,` i `.` je desetinná čárka; funguje i `2π`, `3(4+1)`, `200*15%`). Displej může mít **digitální
 písmo** jako opravdová kalkulačka: Settings → Look → *Calculator display* → Digital (písmo DSEG, `media-fonts/dseg`
 z GURU; nainstaluje ho USE flag `dseg`).
@@ -446,13 +450,14 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   v listeru: Name (před jménem prstenec, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum přidání), Progress (% z velikosti), Priority a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **roztáhnout / zúžit** tažením za okraj
   nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se pamatují.
   V hlavičce: **Find a torrent** (text ve jménech), seznam **trackerů** (stránka, odkud torrent je; *All trackers*
-  ukáže všechny) a **želva**: náhradní (pomalé) limity rychlosti celé Transmission zapnout / vypnout; když je
-  zapnutá, tlačítko je oranžové a stavový řádek píše „🐢 slowed: ↓ … ↑ …“; pravé tlačítko na ní nastaví její
+  ukáže všechny) a **slimák** (zpomalení): náhradní (pomalé) limity rychlosti celé Transmission zapnout / vypnout; když je
+  zapnutý, tlačítko je oranžové a stavový řádek píše „🐌 slowed: ↓ … ↑ …“; pravé tlačítko na něm nastaví její
   rychlosti. Vlastní limit jednoho torrentu: pravé tlačítko → **Speed limit…** (0 = bez limitu; stavový řádek
   vybraného torrentu ho ukáže). Klik na nadpis řadí podle sloupce, druhý klik obráceně (šipka
   ukazuje směr); zapamatuje se. **Stavový řádek** jako u listeru (na stejném místě): počet torrentů,
   celková velikost, kolik se stahuje / seeduje / stojí a rychlosti ↓ ↑; vybraný torrent ukáže své údaje,
-  víc vybraných jejich počet, velikost a rychlosti. Záložka lícuje s listerem naproti (řádek cesty, záhlaví,
+  víc vybraných jejich počet, velikost a rychlosti; klik do prázdného místa pod
+  torrenty, Esc nebo odchod ze záložky výběr zruší (zase součty všech). Záložka lícuje s listerem naproti (řádek cesty, záhlaví,
   řádky, stavový řádek). **Průběh** (Settings → Services → Torrents): pruh pod názvem
   (dva řádky), malý prstenec před názvem, jehož čára se podle průběhu
   vyplňuje dokola, nebo nic; poslední dvě dávají jeden řádek
@@ -682,6 +687,7 @@ OpusFM je nahradí skutečnými hodnotami. Jména se samy dají do uvozovek, tak
 | `{uf}`, `{ua}` … | výběr po příkazu **zůstane** (předpona `u`; jinak se zruší) |
 | `{vHOME}` | proměnná prostředí (`v` + jméno) |
 | `{Rs{otázka}{výchozí}}` | před spuštěním se **zeptá** na text; vkládá se doslova, dej ho do apostrofů |
+| `{Rc{otázka}{Popis=hodnota\|Popis=hodnota}{tlačítko}}` | nabídne **výběr** (rozbalovací seznam); všechny výběry tlačítka jsou v jednom okně, ukazuje se popis, do příkazu jde hodnota; poslední volba se pamatuje; `{tlačítko}` (nepovinné) pojmenuje potvrzovací tlačítko |
 
 **Předpony příkazu** (na začátku pole):
 

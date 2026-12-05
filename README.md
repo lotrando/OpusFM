@@ -355,8 +355,12 @@ player is there from the start; beside the list, the search column is as wide as
 is exactly as high as its width needs (16:9, no black bars) and the search and the list get the rest.
 
 **Calculator** (the function `calculator`): the normal keys and, with *Scientific*, sin / cos / tan and their
-inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. The result shows while you type; Enter or `=`
-takes it, Esc clears (and closes when empty), the copy button puts the result into the clipboard. The keyboard
+inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. Two displays (the switch *Details* in its head,
+remembered; lit while on): **simple** (the default, like a pocket calculator: the number you type or the result big, the
+expression small above it, `2 + 3 +` shows 5) or **detailed** (the whole expression, and its result while you type).
+Enter or `=` takes the result; a number typed after it starts anew, an operator goes on with it. Esc clears (and closes
+when empty), the copy button puts the result into the clipboard. The digits of the display are in a light shade of the
+palette's colour, the keys in the font of the buttons (Settings → Fonts → Buttons). The keyboard
 works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
 display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
 font DSEG, `media-fonts/dseg` from GURU; the USE flag `dseg` installs it).
@@ -437,13 +441,14 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   every value stands under its title. The columns after Name can be **dragged wider / narrower** at the edge of
   their title, and **Fit Columns** fits them to the longest text (*Columns: reset* = the default widths); the
   widths are remembered. In the head: **Find a torrent** (a text in the names), a list of the **trackers** (the
-  site a torrent came from; *All trackers* shows all) and the **turtle**: the alternative (slow) speed limits of
-  all of Transmission on / off; while it is on the button is orange and the status line says "🐢 slowed: ↓ … ↑ …";
+  site a torrent came from; *All trackers* shows all) and the **snail** (slow mode): the alternative (slow) speed limits of
+  all of Transmission on / off; while it is on the button is orange and the status line says "🐌 slowed: ↓ … ↑ …";
   a right click on it sets its speeds. One torrent's own limit: right click → **Speed limit…** (0 = no limit; the
   status line of the selected torrent shows it). A click on a title sorts by it, another click the other way round (the
   arrow shows which); it is remembered. A **status line** like the lister's (in the same
   place): how many torrents, their size, how many download / seed / are paused and the speeds ↓ ↑; one selected
-  torrent shows its details, several their number, size and speeds. The tab lines up with the lister opposite
+  torrent shows its details, several their number, size and speeds; a click into the empty space under the
+  torrents, Esc or leaving the tab selects none again (the totals of all). The tab lines up with the lister opposite
   (path line, header, rows, status line).
   **Progress** (Settings → Services → Torrents): a bar under the name (two lines), a small ring before the name
   whose line goes round with the progress, or nothing; the last two give one line per torrent, as high as a lister row
@@ -642,6 +647,7 @@ Names are quoted automatically, so spaces and accents are fine.
 | `{uf}`, `{ua}` … | the selection **stays** after the command |
 | `{vHOME}` | an environment variable |
 | `{Rs{question}{default}}` | **asks** for a text before running (inserted as typed: put it in single quotes) |
+| `{Rc{question}{Label=value\|Label=value}{button}}` | offers a **choice** (a drop-down); all the choices of a button are in one window, the label is shown, the value goes into the command; the last choice is remembered; `{button}` (optional) names the OK button |
 
 **Prefixes:** `progress:` runs in the background with a small progress window (`yt-dlp`, `rsync
 --info=progress2`, `ffmpeg` …; a tall bar with the percentage inside, like a copy; a YouTube download names the
@@ -649,6 +655,7 @@ window and its chip after the video; **Minimize** or Esc puts it into the strip 
 
     Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
     Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+    Audio to Text shell progress:ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/a.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin {Rc{What to make}{Text=-otxt|Subtitles=-osrt}} -l {Rc{Language}{Czech=cs|Detect=auto|English=en}{Create}} -f /tmp/a.wav -of {FE}
 
 Everything is stored in `~/.config/opusfm/buttons.conf`, which can be edited by hand:
 

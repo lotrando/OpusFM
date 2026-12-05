@@ -51,4 +51,8 @@ void show_message(GtkWindow *parent, const std::string &title, const std::string
 void ask(GtkWindow *parent, const std::string &wtitle, const std::string &question,
          const std::vector<std::string> &buttons, int cancel_idx, int default_idx, std::function<void(int)> cb);
 
+// The same look with a widget of the caller in the window (e.g. choices of a button: {Rc{…}{…}} of shellcmd).
+void ask_with(GtkWindow *parent, const std::string &wtitle, const std::string &question, GtkWidget *body,
+              const std::vector<std::string> &buttons, int cancel_idx, int default_idx, std::function<void(int)> cb);
+
 } // namespace fileops

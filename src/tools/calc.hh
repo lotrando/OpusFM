@@ -14,6 +14,9 @@ void open(GtkWindow *parent);
 
 // The display in the digital font DSEG (Settings → Look → Fonts; media-fonts/dseg, USE flag dseg) or the system's.
 void set_digital(bool on);
+// The display: simple (like a pocket calculator: the number typed or the result big, the expression small above it)
+// or detailed (the whole expression, the result while typing). The switch in the calculator's head calls `saver`.
+void set_detailed(bool on, void (*saver)(bool));
 bool digital_font_installed();
 
 // The value of an expression ("2*sin(30)+1"); ok false = it cannot be computed. degrees: sin / cos / tan take degrees.

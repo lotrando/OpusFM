@@ -4512,8 +4512,19 @@ void apply_ui_css() {
         css += ".button-bar button, .task-bar .task-chip { min-height: " + std::to_string(std::max(0, 24 + dh)) + "px; padding-top: " +
                std::to_string(top) + "px; padding-bottom: " + std::to_string(bottom) + "px; }\n";
     }
-    if (std::string f = font_css(c.font_buttons); !f.empty())
+    if (std::string f = font_css(c.font_buttons); !f.empty()) {
         css += ".button-bar button, .button-bar button label, .task-chip, .task-chip label { " + f + " }\n";   // the chips of minimised windows alike
+        // the keys of the calculator in the same font, but their own (bigger) size; + - × ÷ = stay bold (calc.cc)
+        std::string fk = f;
+        if (size_t a = fk.find("font-size:"); a != std::string::npos) fk.erase(a, fk.find(';', a) + 2 - a);
+        std::string fw;
+        if (size_t a = fk.find("font-weight:"); a != std::string::npos) {
+            fw = fk.substr(a, fk.find(';', a) + 2 - a);
+            fk.erase(a, fw.size());
+        }
+        css += ".calc-key, .calc-key label { " + fk + " }\n";
+        if (!fw.empty()) css += ".calc-key:not(.calc-op):not(.calc-eq), .calc-key:not(.calc-op):not(.calc-eq) label { " + fw + " }\n";
+    }
     if (std::string f = font_css(c.font_tabs); !f.empty())
         css += "notebook > header > tabs > tab label { " + f + " }\n";
     if (std::string f = font_css(c.font_status); !f.empty())
@@ -7125,6 +7136,11 @@ void on_app_activate(GtkApplication *app, gpointer) {
         bcfg::load(early);
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         calc::set_digital(early.calc_font == "digital");
+        calc::set_detailed(early.calc_detail == "1", [](bool on) {   // the switch in the calculator's head: kept
+            g_state.buttons.calc_detail = on ? "1" : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
         taskbar::set_chip_width(std::atoi(early.chip_width.c_str()));
         toxpane::set_call_bar_shown(early.tox_call_bar != "0");
         toxpane::set_received(early.tox_received, early.tox_per_contact == "1");
