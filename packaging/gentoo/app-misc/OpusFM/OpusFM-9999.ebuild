@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +torrent tox webkit +webp whisper +yt-dlp"
+IUSE="+avfs avif cdr claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +torrent tox webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -54,6 +54,7 @@ DEPEND="${RDEPEND}"
 # emoji in Tox chats and in web pages; the digital font of the calculator; dictation (run time only; dseg and
 # whisper-cpp are in GURU; the speech model is downloaded in Settings → Services → Speech)
 RDEPEND+="
+	cdr? ( dev-libs/libisoburn )
 	tox? ( media-fonts/noto-emoji )
 	webkit? ( media-fonts/noto-emoji )
 	dseg? ( media-fonts/dseg )

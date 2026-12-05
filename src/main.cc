@@ -5,6 +5,7 @@
 #include "sizefmt.hh"
 #include "version.hh"
 #include "checksum.hh"
+#include "writeimage.hh"
 #include "toxpane.hh"
 #include "torrentpane.hh"
 #include "githubpane.hh"
@@ -4991,6 +4992,7 @@ const Cmd kCommands[] = {
     {"version",        "Version of the selected files (package, $VER:, library, --version)", nullptr},
     {"comment",        "Edit the comment of the selected files (like an Amiga file note)", nullptr},
     {"checksum",       "Checksums of the selected files (MD5, SHA-1, SHA-256, SHA-512; compare with a given sum)", nullptr},
+    {"write_image",    "Write the disk image under the cursor (.iso, .img) to a USB stick / memory card (dd) or burn it to a CD / DVD (xorriso)", nullptr},
     {"compare",        "Compare the folders of both listers (the subfolders too): selects what is only on one side or newer", nullptr},
     {"diff",           "Differences of two text files (two selected, or the same name in the other lister)", nullptr},
     {"view_grid",      "The active lister: list / grid of thumbnails (switches)", nullptr},
@@ -5089,7 +5091,7 @@ int cmd_group(const std::string &id) {
              "reload_other", "hidden", "hidden_other"},
             {"tab_new", "tab_close", "tab_next", "tab_prev", "switch_lister", "lister_copy", "lister_copy_back",
              "columns_fit", "columns_reset", "view_grid", "path_names", "preview", "bank_next", "bank_prev"},
-            {"version", "comment", "checksum", "compare", "diff", "dirsize", "find"},
+            {"version", "comment", "checksum", "write_image", "compare", "diff", "dirsize", "find"},
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
@@ -5821,6 +5823,22 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
             }
         if (paths.empty()) fileops::show_message(active_panel().window(), "Checksum", "Select one or more files first.");
         else checksum::open(active_panel().window(), paths);
+    };
+    if (id == "write_image") return [] {                   // the one selected file, or the one under the cursor
+        std::string path;
+        std::vector<GFile *> sel = active_panel().selected_files();
+        if (sel.size() == 1)
+            if (char *p = g_file_get_path(sel[0])) { path = p; g_free(p); }
+        for (GFile *f : sel) g_object_unref(f);
+        if (path.empty() && sel.size() <= 1)
+            if (GFile *f = active_panel().cursor_file()) {
+                if (char *p = g_file_get_path(f)) { path = p; g_free(p); }
+                g_object_unref(f);
+            }
+        if (path.empty())
+            fileops::show_message(active_panel().window(), "Write image",
+                                  "Put the cursor on one disk image (.iso, .img …) or select just that one.");
+        else writeimage::open(active_panel().window(), path);
     };
     if (id == "compare")   return [] { compare_dirs(); };
     if (id == "view_grid") return [] {

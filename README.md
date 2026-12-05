@@ -229,6 +229,13 @@ lister, or a file of the same name in the other lister's folder.
 
 **`checksum`**: MD5, SHA-1, SHA-256 and SHA-512 of the selected files, with a field to compare a given sum.
 
+**`write_image`** writes a disk image (.iso, .img …) to a **USB stick or memory card**, or burns it to a
+**CD / DVD / BD** (an internal or a USB disc writer): put the cursor on the image, press the button, choose the
+stick or the writer in the window and confirm. Only USB / removable disks and disc writers are offered, never a
+disk of the running system; a stick too small for the image is greyed out. A stick is unmounted and written with
+`dd`, a disc is burned with `xorriso` (a rewritable one is erased first, the disc is ejected at the end; USE `cdr`,
+dev-libs/libisoburn), both as root (the OpusFM password window asks), with a progress bar and Stop.
+
 ## Archives (AVFS)
 
 Enter on an archive (tar, tar.gz, tar.bz2, tar.xz, zip, rar, 7z, deb, rpm …) opens it as a folder. The path

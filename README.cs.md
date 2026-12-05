@@ -755,7 +755,7 @@ Starší `buttons.conf`, který sloupec ještě obsahuje, ho tam přestěhuje s�
 | Záložky a banky | New / Close / Next / Previous tab, Switch to the other lister, Next / Previous bank |
 | Nástroje | View, **Markdown viewer**, Edit, Image viewer, Play, **Preview window** |
 | Terminál a servery | **Terminal**, **Command line**, **SSH**, **Connect to a server**, **Saved servers** |
-| Soubory navíc | **Version** (`version`), **Edit comment** (`comment`), **Checksum** (`checksum`), **Compare folders** (`compare`), **Differences** (`diff`), **Grid of thumbnails** (`view_grid`), **Applications** (`apps`) |
+| Soubory navíc | **Version** (`version`), **Edit comment** (`comment`), **Checksum** (`checksum`), **Write image to USB / disc** (`write_image`: ISO / IMG na USB flešku nebo kartu přes `dd`, nebo vypálení na CD / DVD / BD v interní i USB vypalovačce přes `xorriso` (USE `cdr`); vybereš v okně, běží jako root s průběhem a tlačítkem Stop, systémové disky se nenabízejí), **Compare folders** (`compare`), **Differences** (`diff`), **Grid of thumbnails** (`view_grid`), **Applications** (`apps`) |
 | Ostatní | Run a command, Run an sh script, **Documentation**, Settings, Open OpusFM as root, Quit |
 
 Zkratky nastavené u tlačítka mají přednost před vestavěnými. Výchozí klávesy mají jen operace
