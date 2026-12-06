@@ -6,3 +6,4 @@ option('torrent', type : 'feature', value : 'auto', description : 'Torrents of a
 option('webkit', type : 'feature', value : 'auto', description : 'HTML pages shown live in the preview and in an own window (WebKitGTK 6)')
 option('github', type : 'feature', value : 'auto', description : 'Your GitHub repositories in a lister tab: list, filter, clone (libsoup, json-glib)')
 option('claude', type : 'feature', value : 'auto', description : 'Claude (Claude Code) as an assistant in a lister tab (json-glib; runs the claude program)')
+option('taglib', type : 'feature', value : 'auto', description : 'Edit Tags: the tags and covers of music files (TagLib 2)')

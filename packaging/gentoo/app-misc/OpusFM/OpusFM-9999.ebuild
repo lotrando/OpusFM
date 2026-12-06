@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif cdr claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +torrent tox webkit +webp whisper +yt-dlp"
+IUSE="+avfs avif cdr claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +taglib +torrent tox webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -26,6 +26,7 @@ RDEPEND="
 	mpv? ( media-video/mpv[libmpv(-)] )
 	sourceview? ( gui-libs/gtksourceview:5 )
 	svg? ( gnome-base/librsvg )
+	taglib? ( >=media-libs/taglib-2:= )
 	tox? (
 		net-libs/tox[av]
 		>=media-video/pipewire-0.3.50
@@ -67,7 +68,7 @@ RDEPEND+="
 BDEPEND="virtual/pkgconfig"
 
 src_configure() {
-	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) )
+	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) )
 	meson_src_configure
 }
 

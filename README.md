@@ -68,6 +68,7 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 |---|---|---|
 | `mpv` | built-in player | libmpv |
 | `sourceview` | syntax highlighting in the viewer and editor | GtkSourceView 5 |
+| `taglib` | Edit Tags: tags and covers of music files | TagLib 2 |
 | `libsecret` | passwords and tokens in the system keyring | libsecret |
 | `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
@@ -184,7 +185,7 @@ be set like a button's (Settings → Colors → Bottom bar).
 |---|---|
 | F5 | copy the selection into the other lister |
 | F6 | move the selection into the other lister |
-| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part, **a_b** turns spaces into underscores, **_ ↔ -** swaps underscores and dashes, **Clean** removes diacritics (č → c) and odd characters and makes doubled spaces / underscores / dots one, **↺** brings the name back as it was; **Alt+1 … Alt+7** press them in their order without the mouse (also in Move as / Copy as); `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), Cancel ends |
+| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part, **a_b** turns spaces into underscores, **_ ↔ -** swaps underscores and dashes, **Clean** removes diacritics (č → c) and odd characters and makes doubled spaces / underscores / dots one, **↺** brings the name back as it was; Settings → General → *Underscores in names* turns spaces into underscores by itself (new file, new directory, rename, copy / move as); **Alt+1 … Alt+7** press them in their order without the mouse (also in Move as / Copy as); `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), Cancel ends |
 | Shift+F6 | [batch rename](#batch-rename) |
 | F7 | new folder (functions `new_file` / `new_file_edit` make a new file) |
 | F8, Shift+Delete | delete for good (always asks) |
@@ -245,6 +246,22 @@ the real folder. **Copying out works; writing in (move, delete, rename, new fold
 OpusFM mounts the FUSE daemon `avfsd` on `~/.avfs` itself when it is in `PATH` (otherwise run `mountavfs`).
 `OPUSFM_AVFS` changes the mount point, `OPUSFM_AVFSD` the program; unmount with `fusermount -u ~/.avfs`.
 
+## Music tags
+
+**Edit Tags** (the function `tags`, a button of the second bank): the tags of the selected music files, or of the music in
+the selected folders: MP3, FLAC, M4A, OGG, Opus, WAV … Title, artist, album, year, genre, track, disc, comment and the cover.
+All files are selected at first: a year, genre or artist typed on the left goes into all of them; click a file (Ctrl, Shift =
+more) to change only that one. *From File Names* fills the track and title from names like `01 - Title.mp3`, *Number Tracks*
+numbers them. Changes are bold until **Save**; the sound itself is never touched. Needs TagLib 2 (USE `taglib`).
+
+## Audio CD
+
+An audio CD is the button **CD Audio** of the path column. Its tracks get the names of the songs from
+[MusicBrainz](https://musicbrainz.org) (like CDDB; only the lengths of the tracks are sent; needs `curl`).
+**F5 (Copy)** turns the selected tracks straight into the folder of the other lister: FLAC, MP3 (128 - 320 kbit/s or
+variable), Opus, M4A, OGG or WAV, with the song, artist and album written into the files, into a new folder
+*Artist - Album* with the front cover as `cover.jpg` and, when somebody scanned it, the booklet in the folder `Booklet` (needs `ffmpeg`, the cover `curl`). Dragging copies plain WAV files.
+
 ## Servers: SFTP, FTP, SMB, WebDAV
 
 Servers go through GVfs, as in GNOME's file managers, mounted as folders over GVfs FUSE, so copying,
@@ -300,6 +317,8 @@ go to the previous / next picture instead (Ctrl + wheel zooms then). A big pictu
 - The controls hide themselves after a moment without the mouse, in full screen too.
 - The files of the folder form the playlist. **Esc** closes (leaves full screen first).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
+- Beside the title and in the preview (F9): the format and bit rate, e.g. *MP3 320 kbit/s*, *MP3 variable ~245 kbit/s*,
+  *FLAC lossless 16 bit / 44.1 kHz* (needs `ffprobe` of ffmpeg).
 - **Dock / Undock:** the audio player folds into a strip at the bottom of the main window (cover, title,
   controls, playlist) and the music plays on. Multimedia keys and MPRIS work. Where it docks, together with the
   bar of a Tox call (always both in one place): Settings → Player & YouTube → *Docked player and Tox call*: at the very

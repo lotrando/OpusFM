@@ -72,6 +72,8 @@ struct Config {
     std::string fit_auto;                           // a folder that opens: "" / "1" fit the columns, "reset", "0" keep
     std::string nav_left, nav_right;                // ◀ ▶ by the path of the left / right lister: "left" (default), "right", "around", "hidden"
     std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width
+    std::string tags_button;                        // "1": the button Edit Tags was offered once (a deleted one stays deleted)
+    std::string name_underscores;                   // "1": spaces of new file names become underscores
     std::string img_wheel;                          // "browse": the image viewer's wheel goes to the previous / next picture (Ctrl + wheel zooms); else it zooms
     std::string text_wrap;                          // "1": word wrap in the text viewer / editor
     std::string yt_audio;                           // audio format of the YouTube downloads: "opus" (default), "mp3", "m4a" ...

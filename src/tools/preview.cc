@@ -3,6 +3,7 @@
 #include "syntaxtheme.hh"
 #include "mdview.hh"
 #include "webview.hh"
+#include "audioinfo.hh"
 #include "avfs.hh"
 
 #include <algorithm>
@@ -251,6 +252,14 @@ void show(Preview *p, const std::string &path) {
     } else if (ct && g_str_has_prefix(ct, "image/")) {
         gtk_picture_set_filename(GTK_PICTURE(p->pic), path.c_str());
         gtk_stack_set_visible_child_name(GTK_STACK(p->stack), "image");
+    } else if (ct && g_str_has_prefix(ct, "audio/") && !std::strstr(ct, "mpegurl") && !std::strstr(ct, "scpls")) {
+        std::string head = info_text(path, info);                // music: its format and bit rate, read in a thread
+        set_text(p, head);
+        audioinfo::probe(path, [p, path, head](const audioinfo::Info &a) {
+            if (!a.ok || g_preview != p || p->shown != path) return;
+            size_t at = head.find("\nPath:");
+            set_text(p, at == std::string::npos ? head + "\n" + a.lines : head.substr(0, at) + "\n" + a.lines + head.substr(at));
+        });
     } else {
         std::string content;
         if (read_text(path, &content)) set_text(p, content, path);       // with the syntax colours of its language

@@ -723,6 +723,12 @@ std::function<void()> shell_action(const Env &env, const std::string &command_in
     return [ctx, command, start] { run_own(ctx, command, false, false, false, start); };
 }
 
+void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name) {
+    auto ctx = std::make_shared<Ctx>();
+    ctx->env = env;
+    spawn_progress(ctx, cmd, workdir, name);
+}
+
 std::function<void()> shell_action_on(const Env &env, const std::string &command, const std::string &terminal,
                                       const std::string &file, std::string *why) {
     for (const auto &t : placeholders(command)) {

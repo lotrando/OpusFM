@@ -849,7 +849,7 @@ left=shell progress:T={Rc{What to make}{Text (.txt)=-otxt|Subtitles (.srt)=-osrt
 label=Convert Audio
 fg=rgb(0,0,0)
 bg=rgb(226,230,223)
-left=shell progress:F={Rc{Format}{MP3=mp3|Opus=opus|OGG (Vorbis)=ogg|M4A (AAC)=m4a|FLAC (lossless)=flac}}; Q={Rc{Quality}{Low=128k|Medium=192k|High=320k}{Convert}}; ffmpeg -y -i {F} -b:a $Q {FE}.$F
+left=shell progress:F={Rc{Format}{MP3=mp3|Opus=opus|OGG (Vorbis)=ogg|M4A (AAC)=m4a|FLAC (lossless)=flac}}; Q={Rc{Quality}{128 kbit/s=128k|192 kbit/s=192k|256 kbit/s=256k|320 kbit/s=320k|Variable (the best)=v}{Convert}}; case $F$Q in flac*) set_q=;; mp3v) set_q="-q:a 0";; oggv) set_q="-q:a 7";; m4av) set_q="-q:a 2";; opusv) set_q="-b:a 160k";; *) set_q="-b:a $Q";; esac; for f in {A}; do d=$(dirname "$f"); case "$f" in */gvfs/cdda:*) d={op};; esac; o="$d/$(basename "${f%.*}").$F"; [ "$f" = "$o" ] && o="$d/$(basename "${f%.*}") $Q.$F"; ffmpeg -nostdin -y -i "$f" $set_q "$o" || exit 1; done
 
 [b1.16]
 label=Convert Video
@@ -862,6 +862,12 @@ label=Convert IMG
 fg=rgb(0,0,0)
 bg=rgb(226,230,223)
 left=shell progress:F={Rc{Format}{WebP=webp|JPG=jpg|PNG=png}}; W={Rc{Largest side}{Original=0|800 px=800|1280 px=1280|1920 px=1920|2560 px=2560}}; Q={Rc{Quality}{Small for web=75|Balanced=82|High=90}{Convert}}; for f in {A}; do S=-$W; G=$W; [ "$W" = 0 ] && S= && G=100000; o="${f%.*}$S.$F"; [ "$o" = "$f" ] && o="${f%.*}-web.$F"; X=; [ "$F" = jpg ] && X="-background white -flatten -interlace Plane"; magick "${f}[0]" -auto-orient -resize "${G}x${G}>" -strip $X -define webp:method=6 -quality $Q "$o"; done
+
+[b1.18]
+label=Edit Tags
+fg=rgb(0,0,0)
+bg=rgb(226,230,223)
+left=tags
 
 [b1000.0]
 label=HOME
@@ -1037,6 +1043,11 @@ namespace {
 const char *const kOvKeys[2][4] = {{"label", "fg", "bg", "left"}, {"right_label", "right_fg", "right_bg", "right"}};
 const char *const kOvHot[2] = {"key", "right_key"};
 
+const char *const kOldConvertAudio =
+    R"cmd(progress:F={Rc{Format}{MP3=mp3|Opus=opus|OGG (Vorbis)=ogg|M4A (AAC)=m4a|FLAC (lossless)=flac}}; Q={Rc{Quality}{Low=128k|Medium=192k|High=320k}{Convert}}; ffmpeg -y -i {F} -b:a $Q {FE}.$F)cmd";
+const char *const kNewConvertAudio =
+    R"cmd(progress:F={Rc{Format}{MP3=mp3|Opus=opus|OGG (Vorbis)=ogg|M4A (AAC)=m4a|FLAC (lossless)=flac}}; Q={Rc{Quality}{128 kbit/s=128k|192 kbit/s=192k|256 kbit/s=256k|320 kbit/s=320k|Variable (the best)=v}{Convert}}; case $F$Q in flac*) set_q=;; mp3v) set_q="-q:a 0";; oggv) set_q="-q:a 7";; m4av) set_q="-q:a 2";; opusv) set_q="-b:a 160k";; *) set_q="-b:a $Q";; esac; for f in {A}; do d=$(dirname "$f"); case "$f" in */gvfs/cdda:*) d={op};; esac; o="$d/$(basename "${f%.*}").$F"; [ "$f" = "$o" ] && o="$d/$(basename "${f%.*}") $Q.$F"; ffmpeg -nostdin -y -i "$f" $set_q "$o" || exit 1; done)cmd";
+
 Override read_override(GKeyFile *kf, const char *group) {
     Override o;
     for (int s = 0; s < 2; ++s) {
@@ -1049,6 +1060,8 @@ Override read_override(GKeyFile *kf, const char *group) {
         if ((sd.has_fg = has(kf, group, kOvKeys[s][1])))    sd.fg = get(kf, group, kOvKeys[s][1]);
         if ((sd.has_bg = has(kf, group, kOvKeys[s][2])))    sd.bg = get(kf, group, kOvKeys[s][2]);
         if ((sd.has_func = has(kf, group, kOvKeys[s][3])))  sd.func = parse(get(kf, group, kOvKeys[s][3]));
+        // Convert Audio as it was before 0.8.241 (saved unchanged): the new one (bit rates, all selected files, from a CD)
+        if (sd.has_func && sd.func.arg == kOldConvertAudio) sd.func.arg = kNewConvertAudio;
     }
     return o;
 }
@@ -1112,6 +1125,28 @@ bool parse_text(const std::string &text, Config &out) {
 }
 }  // namespace
 
+// Once: the button Edit Tags into the first empty place behind Convert Audio (a set from before 0.8.241).
+static void add_tags_button(Config &c) {
+    if (!c.owned || !c.tags_button.empty()) return;
+    for (const auto &s : c.slots)
+        if (s.second.side[0].func.id == "tags") return;
+    for (const auto &s : c.slots) {
+        if (s.first.first == kPathBank || s.second.side[0].label != "Convert Audio") continue;
+        Override o = s.second;
+        o.side[0].label = "Edit Tags";
+        o.side[0].func = Func{"tags", ""};
+        o.side[0].has_key = false;
+        o.side[1] = Side{};
+        for (int i = s.first.second + 1; i < c.rows * c.cols; ++i)
+            if (!c.find(s.first.first, i) || !c.find(s.first.first, i)->any()) {
+                c.tags_button = "1";
+                c.slots[{s.first.first, i}] = o;         // ends the loop: the set has changed
+                return;
+            }
+        return;
+    }
+}
+
 bool load(Config &out) {
     GKeyFile *kf = g_key_file_new();
     if (!g_key_file_load_from_file(kf, path().c_str(), G_KEY_FILE_NONE, nullptr)) {
@@ -1120,6 +1155,7 @@ bool load(Config &out) {
     }
     parse(kf, out);
     g_key_file_free(kf);
+    add_tags_button(out);
 
     gchar *text = nullptr;
     if (g_file_get_contents(paths_path().c_str(), &text, nullptr, nullptr)) {
@@ -1207,6 +1243,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.yt_audio = get(kf, "ui", "yt_audio");
     out.yt_layout = get(kf, "ui", "yt_layout");
     out.text_wrap = get(kf, "ui", "text_wrap");
+    out.tags_button = get(kf, "ui", "tags_button");
+    out.name_underscores = get(kf, "ui", "name_underscores");
     out.img_wheel = get(kf, "ui", "img_wheel");
     out.path_pos = get(kf, "ui", "path_pos");
     out.nav_left = get(kf, "ui", "nav_left");
@@ -1348,6 +1386,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.player_title.empty()) g_key_file_set_string(kf, "ui", "player_title", in.player_title.c_str());
     if (!in.yt_audio.empty())     g_key_file_set_string(kf, "ui", "yt_audio", in.yt_audio.c_str());
     if (!in.yt_layout.empty())    g_key_file_set_string(kf, "ui", "yt_layout", in.yt_layout.c_str());
+    if (!in.tags_button.empty()) g_key_file_set_string(kf, "ui", "tags_button", in.tags_button.c_str());
+    if (!in.name_underscores.empty()) g_key_file_set_string(kf, "ui", "name_underscores", in.name_underscores.c_str());
     if (!in.img_wheel.empty())    g_key_file_set_string(kf, "ui", "img_wheel", in.img_wheel.c_str());
     if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());

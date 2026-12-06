@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.240',
+  version : '0.8.241',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 
@@ -25,6 +25,14 @@ if libmpv.found()
   add_project_arguments('-DOPUSFM_LIBMPV_VERSION="' + libmpv.version() + '"', language : 'cpp')
 endif
 # Passwords of saved servers in the system keyring (optional).
+# Edit Tags: the tags and covers of music files (optional)
+taglib = dependency('taglib', version : '>=2.0', required : get_option('taglib'))
+zlib = dependency('zlib', required : false)
+if taglib.found()
+  add_project_arguments('-DHAVE_TAGLIB=1', language : 'cpp')
+  add_project_arguments('-DOPUSFM_TAGLIB_VERSION="' + taglib.version() + '"', language : 'cpp')
+endif
+
 libsecret = dependency('libsecret-1', required : get_option('libsecret'))
 if libsecret.found()
   add_project_arguments('-DHAVE_LIBSECRET=1', language : 'cpp')
@@ -93,16 +101,16 @@ executable('opusfm',
    # src/ui/: shared parts of the look
    'src/ui/buttonbar.cc', 'src/ui/buttoned.cc', 'src/ui/ftedit.cc',
    # src/tools/: built-in tools
-   'src/tools/batchrename.cc', 'src/tools/calc.cc', 'src/tools/checksum.cc', 'src/tools/diffview.cc',
+   'src/tools/audiocd.cc', 'src/tools/audioinfo.cc', 'src/tools/batchrename.cc', 'src/tools/calc.cc', 'src/tools/checksum.cc', 'src/tools/diffview.cc',
    'src/tools/dircompare.cc', 'src/tools/dirsize.cc', 'src/tools/findfiles.cc', 'src/tools/imageview.cc',
    'src/tools/mdview.cc', 'src/tools/mpvview.cc', 'src/tools/notes.cc', 'src/tools/perms.cc', 'src/tools/preview.cc',
-   'src/tools/syntaxtheme.cc', 'src/tools/termwin.cc', 'src/tools/textedit.cc', 'src/tools/voice.cc', 'src/tools/speech.cc',
+   'src/tools/syntaxtheme.cc', 'src/tools/tagedit.cc', 'src/tools/termwin.cc', 'src/tools/textedit.cc', 'src/tools/voice.cc', 'src/tools/speech.cc',
    'src/tools/writeimage.cc', 'src/tools/ytview.cc',
    # src/modules/: the optional tabs (each switched by its USE flag)
    'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',
    'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
   ] + tox_src,
-  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w],
+  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w],
   # the sources: src/core (the file manager itself), src/ui (shared parts of the look), src/tools (built-in tools),
   # src/modules/* (the optional tabs: apps, claude, github, torrent, web, tox); headers are included by their name
   include_directories : include_directories('src', 'src/core', 'src/ui', 'src/tools', 'src/modules/apps',

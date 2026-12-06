@@ -323,6 +323,15 @@ void on_case_clicked(GtkButton *btn, gpointer p) {
     gtk_widget_grab_focus(GTK_WIDGET(e));
 }
 
+bool g_underscores = false;             // spaces of file names -> underscores (a setting)
+
+// The questions for the name of a file or folder (the other ones keep their spaces)
+bool asks_file_name(const char *title) {
+    for (const char *t : {"Rename", "New directory", "New file", "Copy as", "Move as"})
+        if (std::strcmp(title, t) == 0) return true;
+    return g_str_has_prefix(title, "Rename (");          // several, one after another
+}
+
 void ask_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
               std::function<void(const std::string &)> cb, bool allow_empty = false, const std::string &history = "") {
     auto *dlg = new TextDialog;
@@ -354,6 +363,19 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
     GtkWidget *label = gtk_label_new(prompt);
     gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
     dlg->entry = gtk_entry_new();
+    const std::string orig_text = init_text;             // ↺ gives it back
+    if (g_underscores && asks_file_name(title)) {
+        std::replace(init_text.begin(), init_text.end(), ' ', '_');
+        // a space typed or pasted: an underscore at once (↺ switches it off for this window)
+        GtkEditable *inner = gtk_editable_get_delegate(GTK_EDITABLE(dlg->entry));
+        g_signal_connect(inner, "insert-text", G_CALLBACK(+[](GtkEditable *e, const char *t, int len, int *pos, gpointer en) {
+            std::string s = len < 0 ? std::string(t) : std::string(t, static_cast<size_t>(len));
+            if (s.find(' ') == std::string::npos || g_object_get_data(G_OBJECT(en), "spaces")) return;
+            std::replace(s.begin(), s.end(), ' ', '_');
+            g_signal_stop_emission_by_name(e, "insert-text");
+            gtk_editable_insert_text(e, s.c_str(), static_cast<int>(s.size()), pos);
+        }), dlg->entry);
+    }
     gtk_editable_set_text(GTK_EDITABLE(dlg->entry), init_text.c_str());
     gtk_entry_set_activates_default(GTK_ENTRY(dlg->entry), TRUE);
     GtkWidget *hist_btn = nullptr;
@@ -446,9 +468,10 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
         GtkWidget *orig = gtk_button_new_from_icon_name("edit-undo-symbolic");
         gtk_widget_set_focusable(orig, FALSE);
         gtk_widget_set_tooltip_text(orig, "The name as it was - Alt+7");
-        g_object_set_data_full(G_OBJECT(orig), "orig", g_strdup(init_text.c_str()), g_free);
+        g_object_set_data_full(G_OBJECT(orig), "orig", g_strdup(orig_text.c_str()), g_free);
         g_signal_connect(orig, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer p) {
             auto *e = GTK_EDITABLE(p);
+            g_object_set_data(G_OBJECT(e), "spaces", GINT_TO_POINTER(1));
             const char *o = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "orig"));
             std::string t = o ? o : "";
             gtk_editable_set_text(e, t.c_str());
@@ -1482,6 +1505,9 @@ void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const
                  std::function<void(const std::string &)> cb, bool allow_empty, const std::string &history) {
     ask_text(parent, title, prompt, initial, std::move(cb), allow_empty, history);
 }
+
+void set_underscores(bool on) { g_underscores = on; }
+bool underscores() { return g_underscores; }
 
 void set_dialog_closed_hook(std::function<void()> hook) { g_dialog_closed = std::move(hook); }
 

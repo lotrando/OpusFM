@@ -40,6 +40,10 @@ void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const
                  std::function<void(const std::string &)> cb, bool allow_empty = false,
                  const std::string &history = "");   // history: remembers the answers (↑ ↓, ▾); "" = no
 
+// Settings → General: spaces typed into a file name become underscores (new file / folder, rename, copy as, move as).
+void set_underscores(bool on);
+bool underscores();
+
 // The remembered answers of a question (newest first, as prompt_text's `history` keeps them) / remember one more.
 std::vector<std::string> history_load(const std::string &key);
 void history_save(const std::string &key, const std::string &answer);

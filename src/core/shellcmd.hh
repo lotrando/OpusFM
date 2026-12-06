@@ -34,4 +34,7 @@ std::function<void()> shell_action(const Env &env, const std::string &command,
 std::function<void()> shell_action_on(const Env &env, const std::string &command, const std::string &terminal,
                                       const std::string &file, std::string *why);
 
+// A ready shell command with the progress window (it shows the "NN%" of the output); both listers are read again at the end.
+void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name);
+
 } // namespace shellcmd

@@ -67,6 +67,7 @@ USE flagy:
 | `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
 | `claude` | vypnuto | záložka Claude (asistent pracující ve složce) | `dev-libs/json-glib`; program `claude` (Claude Code) |
 | `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
+| `taglib` | zapnuto | Edit Tags: tagy a obaly hudby | `>=media-libs/taglib-2` |
 | `keyring` | zapnuto | hesla a tokeny v systémové klíčence | `app-crypt/libsecret` |
 | `whisper` | vypnuto | diktování mikrofonem, tlačítka Audio to Text / SRT | `app-accessibility/whisper-cpp` (GURU), `media-video/pipewire`, `net-misc/curl` |
 | `jpegxl` | vypnuto | obrázky JPEG XL | `media-libs/libjxl[gdk-pixbuf]` |
@@ -180,7 +181,7 @@ Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colors → Bo
 |---|---|
 | F5 | kopírovat výběr do druhého panelu |
 | F6 | přesunout výběr do druhého panelu |
-| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části, **a_b** změní mezery na podtržítka, **_ ↔ -** prohodí podtržítka a pomlčky, **Clean** odstraní diakritiku (č → c) a divné znaky a zdvojené mezery / podtržítka / tečky udělá jednou, **↺** vrátí jméno, jak bylo; **Alt+1 … Alt+7** je stisknou v jejich pořadí bez myši (i v Move as / Copy as); u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), Cancel řadu ukončí |
+| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části, **a_b** změní mezery na podtržítka, **_ ↔ -** prohodí podtržítka a pomlčky, **Clean** odstraní diakritiku (č → c) a divné znaky a zdvojené mezery / podtržítka / tečky udělá jednou, **↺** vrátí jméno, jak bylo; Settings → General → *Underscores in names* mění mezery na podtržítka samo (nový soubor, složka, přejmenování, Copy / Move as); **Alt+1 … Alt+7** je stisknou v jejich pořadí bez myši (i v Move as / Copy as); u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), Cancel řadu ukončí |
 | Shift+F6 | [hromadné přejmenování](#hromadné-přejmenování) |
 | F7 | nová složka |
 | F8, Shift+Delete | smazat natrvalo (vždy se ptá) |
@@ -233,6 +234,21 @@ archivu vrátí do skutečné složky a označí archiv. **Z archivu se dá kop�
 
 Program sám připojí FUSE démona `avfsd` na `~/.avfs`, pokud je v PATH (jinak spusť `mountavfs`). Mountpoint
 mění `OPUSFM_AVFS`, program `OPUSFM_AVFSD`; odpojení: `fusermount -u ~/.avfs`. Potřebuješ přístup k `/dev/fuse`.
+
+## Tagy hudby
+
+**Edit Tags** (funkce `tags`, tlačítko v druhé bance): tagy označených hudebních souborů, nebo hudby v označených složkách:
+MP3, FLAC, M4A, OGG, Opus, WAV … Název, interpret, album, rok, žánr, skladba, disk, komentář a obal. Na začátku jsou označené
+všechny soubory: rok, žánr nebo interpret napsaný vlevo platí pro všechny; kliknutím na soubor (Ctrl, Shift = víc) změníš jen
+ten. *From File Names* doplní číslo a název z názvů jako `01 - Název.mp3`, *Number Tracks* skladby očísluje. Změny jsou tučně,
+dokud nedáš **Save**; samotný zvuk se nemění. Potřebuje TagLib 2 (USE `taglib`).
+
+## Zvukové CD
+
+Zvukové CD je v sloupci cest tlačítko **CD Audio**. Skladby dostanou názvy z [MusicBrainz](https://musicbrainz.org)
+(obdoba CDDB; posílají se jen délky skladeb; potřebuje `curl`). **F5 (Copy)** převede označené skladby rovnou do složky
+druhého listeru: FLAC, MP3 (128 - 320 kbit/s nebo variabilní), Opus, M4A, OGG nebo WAV, s názvem, interpretem a albem
+v souborech, do nové složky *Interpret - Album* i s předním obalem jako `cover.jpg`, a pokud ho někdo naskenoval, s bukletem ve složce `Booklet` (potřebuje `ffmpeg`, obal `curl`). Přetažení myší kopíruje obyčejné WAV.
 
 ## Servery: SFTP, FTP, SMB, WebDAV
 
@@ -302,6 +318,8 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
 - **Esc** zavře okno (na celé obrazovce nejdřív ji opustí). Ostatní klávesy jdou do mpv podle tvého `input.conf`.
 - **Audio** se otevře v malém okně: lišta s názvem a ovládání. Pokud je ve složce `cover`, `folder` nebo
   `front` s příponou jpg / jpeg / png / webp, ukáže se obal. Tlačítko vpravo otevře **seznam skladeb**.
+- Vedle názvu a v náhledu (F9) je formát a datový tok, např. *MP3 320 kbit/s*, *MP3 variable ~245 kbit/s*,
+  *FLAC lossless 16 bit / 44.1 kHz* (potřebuje `ffprobe` z ffmpeg).
 - **Dock / Undock:** tlačítko se šipkou dolů (**Dock**) sklopí audio přehrávač do dolní části hlavního okna jako
   proužek: miniatura obalu 32 × 32, název skladby, ovládání, seznam skladeb a tlačítko **Undock**, které přehrávač vrátí jako okno.
   Hudba hraje dál a správce souborů se používá normálně. Kam se dokuje, spolu s pruhem hovoru v Toxu (vždy oba

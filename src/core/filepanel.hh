@@ -201,6 +201,7 @@ private:
     void install_shortcuts();
     void update_status();
     void after_loaded();
+    void name_cd_tracks();
     int  find_position(const char *name) const;
     void select_position(guint pos);
 
@@ -253,6 +254,7 @@ private:
     bool        free_busy_ = false;               // a question for the free space is on the way (in the background)
     std::string free_for_;                        // the folder free_bytes_ belongs to
 
+    std::shared_ptr<int> alive_ = std::make_shared<int>(0);   // an answer that comes later sees whether the panel lives
     GtkDirectoryList  *dir_list_  = nullptr;  // owned by the model chain
     GtkFilter         *filter_    = nullptr;  // owned by the model chain
     GtkSelectionModel *selection_ = nullptr;  // owned by the column view

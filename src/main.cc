@@ -1,6 +1,7 @@
 // OpusFM – a modern GTK dual-panel file manager inspired by Directory Opus: tabs, a button bank with
 // banks, keyboard control, edge strips, AVFS.
 
+#include "audiocd.hh"
 #include "avfs.hh"
 #include "sizefmt.hh"
 #include "version.hh"
@@ -15,6 +16,7 @@
 #include "gitops.hh"
 #include "appspane.hh"
 #include "syntaxtheme.hh"
+#include "tagedit.hh"
 #include "dircompare.hh"
 #include "diffview.hh"
 #include "tray.hh"
@@ -134,7 +136,19 @@ struct PlaceTab {
 // `dir` in lister `i`: the tab that shows it, otherwise a new tab.
 void open_place_tab(int i, GFile *dir, bool inside) {
     Lister &L = *g_state.lister[i];
-    if (L.select_dir_tab(dir, inside)) L.grab_list_focus();
+    if (L.select_dir_tab(dir, inside)) {
+        // a tab that was open before the medium was there (a CD, a USB stick, a server) shows an empty list: read it again
+        FilePanel &p = L.current();
+        if (!p.is_chat() && !p.is_loading()) {
+            bool empty = true;
+            for (GFileInfo *i : p.entries()) {
+                empty = false;
+                g_object_unref(i);
+            }
+            if (empty) p.reload();
+        }
+        L.grab_list_focus();
+    }
     else L.new_tab(dir);
 }
 
@@ -181,6 +195,8 @@ void touched(FilePanel *p) {
     GFile *d = p ? p->current_dir() : nullptr;
     if (d && !g_file_is_native(d)) p->reload();
 }
+
+shellcmd::Env make_env();
 
 void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
     using fileops::Kind;
@@ -236,6 +252,25 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
     if (files.empty()) {
         fileops::show_message(src.window(), "Nothing selected", "Select one or more entries first.");
         return;
+    }
+    if (char *sd = src.current_dir() ? g_file_get_path(src.current_dir()) : nullptr) {   // an audio CD: into FLAC, MP3 …
+        std::string sdir = sd;
+        g_free(sd);
+        if (kind == Kind::Copy && audiocd::is_cd(sdir)) {
+            char *dd = dst.current_dir() ? g_file_get_path(dst.current_dir()) : nullptr;
+            std::string to = dd ? dd : "";
+            g_free(dd);
+            std::vector<std::string> tracks;
+            for (GFile *f : files) {
+                if (char *p = g_file_get_path(f)) { tracks.push_back(p); g_free(p); }
+                g_object_unref(f);
+            }
+            if (to.empty() || audiocd::is_cd(to))
+                fileops::show_message(src.window(), "Nothing to copy into", "Open a folder in the other lister first.");
+            else
+                audiocd::copy(make_env(), tracks, to, src.window());
+            return;
+        }
     }
     FilePanel *sp = &src, *dp = &dst;
     fileops::start(kind, std::move(files), dst.current_dir(), src.window(), [kind, sp, dp] {
@@ -3257,6 +3292,13 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }), "The close button of the window hides OpusFM into the tray; Quit ends it"));
+    gen_add(window, tip(check("Underscores in names", g_state.buttons.name_underscores == "1", [](bool on) {
+        g_state.buttons.name_underscores = on ? "1" : "";
+        fileops::set_underscores(on);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "Spaces in the names of files and folders become underscores when you make or rename them (New file, New "
+        "directory, Rename, Copy as, Move as); the arrow button of the dialog gives the name back as it was"));
     gen_add(window, tip(check("Show the keys pressed", g_state.buttons.show_keys == "1", [](bool on) {
         g_state.buttons.show_keys = on ? "1" : "";
         std::string err;
@@ -3868,6 +3910,7 @@ void refresh_disks() {
     GList *mounts = g_volume_monitor_get_mounts(vm);
     for (GList *l = mounts; l; l = l->next) {
         GMount *mnt = G_MOUNT(l->data);
+        if (g_mount_is_shadowed(mnt)) continue;
         GFile *root = g_mount_get_root(mnt);
         char *path = g_file_get_path(root);
         char *name = g_mount_get_name(mnt);
@@ -4130,6 +4173,11 @@ GtkWidget *build_about_page() {
         put(g, r++, "GtkSourceView", OPUSFM_SOURCEVIEW_VERSION, "syntax colors in the editor");
 #else
         put(g, r++, "GtkSourceView", "not built in", "syntax colors in the editor");
+#endif
+#ifdef OPUSFM_TAGLIB_VERSION
+        put(g, r++, "TagLib", OPUSFM_TAGLIB_VERSION, "tags of music files");
+#else
+        put(g, r++, "TagLib", "not built in", "tags of music files");
 #endif
 #ifdef OPUSFM_LIBSECRET_VERSION
         put(g, r++, "libsecret", OPUSFM_LIBSECRET_VERSION, "passwords in the keyring");
@@ -4709,6 +4757,7 @@ void apply_ui_css() {
             bcfg::save(g_state.buttons, &err);
         });
     }
+    fileops::set_underscores(c.name_underscores == "1");
     imageview::set_wheel_browse(c.img_wheel == "browse");
     textedit::set_wrap(c.text_wrap == "1");
     textedit::on_saved([](const std::string &path) {    // a saved file: new size, date and Git letter in its list
@@ -4807,6 +4856,10 @@ void load_css() {
         " background: alpha(#3584e4, 0.22); border-bottom: 2px solid alpha(#3584e4, 0.7); }"
         ".pane columnview > header > button:hover { background: alpha(#3584e4, 0.4); }"
         ".button-area { padding: 2px 0 0 0; }"   /* below: the status bar has its own 3 px: the same gap as above and at the sides */
+        /* the control row of the player's own window: room around the buttons (docked: the strip has its own) */
+        ".player-bar { padding: 7px 10px; }"
+        ".player-bar button { min-height: 24px; min-width: 24px; padding: 3px 5px; }"
+        ".player-dock .player-bar { padding: 0; }"
         ".player-dock { padding: 3px 8px; background: alpha(#000, 0.25); }"
         ".player-dock scale trough { background-color: alpha(currentColor, 0.22); min-height: 5px; border-radius: 3px; }"
         ".player-dock scale highlight { min-height: 5px; border-radius: 3px; }"
@@ -4992,6 +5045,7 @@ const Cmd kCommands[] = {
     {"version",        "Version of the selected files (package, $VER:, library, --version)", nullptr},
     {"comment",        "Edit the comment of the selected files (like an Amiga file note)", nullptr},
     {"checksum",       "Checksums of the selected files (MD5, SHA-1, SHA-256, SHA-512; compare with a given sum)", nullptr},
+    {"tags",           "Edit the tags of the selected music files (title, artist, album, year, genre, cover; many at once)", nullptr},
     {"write_image",    "Write the disk image under the cursor (.iso, .img) to a USB stick / memory card (dd) or burn it to a CD / DVD (xorriso)", nullptr},
     {"compare",        "Compare the folders of both listers (the subfolders too): selects what is only on one side or newer", nullptr},
     {"diff",           "Differences of two text files (two selected, or the same name in the other lister)", nullptr},
@@ -5091,7 +5145,7 @@ int cmd_group(const std::string &id) {
              "reload_other", "hidden", "hidden_other"},
             {"tab_new", "tab_close", "tab_next", "tab_prev", "switch_lister", "lister_copy", "lister_copy_back",
              "columns_fit", "columns_reset", "view_grid", "path_names", "preview", "bank_next", "bank_prev"},
-            {"version", "comment", "checksum", "write_image", "compare", "diff", "dirsize", "find"},
+            {"version", "comment", "checksum", "tags", "write_image", "compare", "diff", "dirsize", "find"},
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
@@ -6296,6 +6350,21 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         if (paths.empty()) fileops::show_message(active_panel().window(), "Checksum", "Select one or more files first.");
         else checksum::open(active_panel().window(), paths);
     };
+    if (id == "tags")  return [] {                         // the selected files / folders, or the one under the cursor
+        FilePanel *panel = &active_panel();
+        std::vector<std::string> paths;
+        std::vector<GFile *> sel = panel->is_chat() ? std::vector<GFile *>() : panel->selected_files();
+        if (sel.empty() && !panel->is_chat())
+            if (GFile *f = panel->cursor_file()) sel.push_back(f);
+        for (GFile *f : sel) {
+            if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
+            g_object_unref(f);
+        }
+        tagedit::open(active_panel().window(), paths, [] {
+            for (int i = 0; i < 2; ++i)
+                if (g_state.lister[i]) touched(&g_state.lister[i]->current());
+        });
+    };
     if (id == "write_image") return [] {                   // the one selected file, or the one under the cursor
         std::string path;
         std::vector<GFile *> sel = active_panel().selected_files();
@@ -6767,7 +6836,9 @@ std::string network_label(GMount *m) {
     GFile *rt = m ? g_mount_get_root(m) : nullptr;
     if (!rt) return "";
     std::string out;
-    if (!g_file_has_uri_scheme(rt, "file")) {
+    if (g_file_has_uri_scheme(rt, "cdda")) {
+        out = "CD Audio";
+    } else if (!g_file_has_uri_scheme(rt, "file")) {
         char *uri = g_file_get_uri(rt);
         GUri *u = uri ? g_uri_parse(uri, G_URI_FLAGS_NONE, nullptr) : nullptr;
         if (u) {
@@ -6808,6 +6879,7 @@ std::string media_signature() {
     g_list_free_full(vols, g_object_unref);
     GList *mounts = g_volume_monitor_get_mounts(vm);
     for (GList *l = mounts; l; l = l->next) {
+        if (g_mount_is_shadowed(G_MOUNT(l->data))) continue;      // an audio CD: its volume shows it already
         GVolume *v = g_mount_get_volume(G_MOUNT(l->data));
         if (v) { g_object_unref(v); continue; }
         sig += "mount|" + mount_root_path(G_MOUNT(l->data)) + "\n";
@@ -6833,7 +6905,14 @@ void volume_mounted(GObject *src, GAsyncResult *res, gpointer data) {
     if (m) {
         std::string p = mount_root_path(m);
         g_object_unref(m);
-        if (!p.empty()) goto_path(go->other ? other_panel() : active_panel(), p.c_str());
+        if (!p.empty()) {
+            FilePanel &panel = go->other ? other_panel() : active_panel();
+            char *cur = panel.current_dir() ? g_file_get_path(panel.current_dir()) : nullptr;
+            bool there = cur && p == cur && !panel.is_chat();
+            g_free(cur);
+            if (there) panel.reload();                   // stood in it already (empty until now)
+            else goto_path(panel, p.c_str());
+        }
     }
     media_check();
 }
@@ -6990,6 +7069,7 @@ std::string mount_icon(GMount *m) {
     std::string sc = scheme ? scheme : "";
     g_free(scheme);
     if (root) g_object_unref(root);
+    if (sc == "cdda") return "opusfm-disc-symbolic";
     if (sc == "sftp" || sc == "ssh") return "opusfm-server-symbolic";
     if (sc == "ftp" || sc == "ftps") return "opusfm-cloud-symbolic";
     if (sc == "smb") return "opusfm-network-symbolic";
@@ -7064,7 +7144,16 @@ std::vector<ButtonSpec> media_specs() {
         } else if (g_volume_can_mount(v)) {
             dlog("media: %s (not mounted)", nm.c_str());
             ButtonSpec b;
-            b.label = nm.size() > 10 ? nm.substr(0, 10) : nm;
+            if (GFile *ar = g_volume_get_activation_root(v)) {
+                if (g_file_has_uri_scheme(ar, "cdda")) nm = "CD Audio";
+                g_object_unref(ar);
+            }
+            b.label = nm;
+            if (g_utf8_strlen(nm.c_str(), -1) > 10) {
+                gchar *cut = g_utf8_substring(nm.c_str(), 0, 10);
+                b.label = cut;
+                g_free(cut);
+            }
             shown_labels.insert(b.label);
             std::shared_ptr<GVolume> vp(static_cast<GVolume *>(g_object_ref(v)), g_object_unref);
             b.on_left = [vp] { mount_and_go(vp, false); };
@@ -7084,12 +7173,13 @@ std::vector<ButtonSpec> media_specs() {
 
     GList *mounts = g_volume_monitor_get_mounts(vm);
     for (GList *l = mounts; l; l = l->next) {
+        if (g_mount_is_shadowed(G_MOUNT(l->data))) continue;      // an audio CD: its volume shows it already
         GVolume *v = g_mount_get_volume(G_MOUNT(l->data));
         if (v) { g_object_unref(v); continue; }
         std::string p = mount_root_path(G_MOUNT(l->data));
         char *name = g_mount_get_name(G_MOUNT(l->data));
         dlog("media: mount %s", p.c_str());
-        if (!p.empty()) add_dir(p, name ? name : "?", G_MOUNT(l->data));
+        if (!p.empty() && !shown_paths.count(p)) add_dir(p, name ? name : "?", G_MOUNT(l->data));
         g_free(name);
     }
     g_list_free_full(mounts, g_object_unref);
@@ -8337,6 +8427,9 @@ std::string built_parts() {
 #endif
 #ifdef HAVE_LIBSECRET
     add("libsecret");
+#endif
+#ifdef HAVE_TAGLIB
+    add("taglib");
 #endif
 #ifdef HAVE_TORRENT
     add("torrent");

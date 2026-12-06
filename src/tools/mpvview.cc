@@ -2,6 +2,8 @@
 
 #include "debuglog.hh"
 #include "closebtn.hh"
+#include "audiocd.hh"
+#include "audioinfo.hh"
 
 #include <glib/gstdio.h>
 
@@ -85,6 +87,8 @@ struct Player {
     GtkWidget *host = nullptr;           // embedded in another window (YouTube viewer): the box that holds the picture
     int64_t pos = -1, count = 0;
     std::string title;
+    std::string quality_of;                // audio: the file whose format and bit rate are shown
+    GtkWidget *quality = nullptr, *dock_quality = nullptr;
     std::vector<std::string> chap_titles;  // a file with chapters (CUE album image): the track list shows these
     int64_t chapter = -1;
     std::string cover;                     // audio: the picture of the album ("" = none), for the tray icon
@@ -95,11 +99,35 @@ Player *g_cur_audio = nullptr;             // the audio player the tray icon sho
 std::function<void()> g_play_hook;
 void notify_play() { if (g_play_hook) g_play_hook(); }
 
+extern std::set<Player *> g_live;
+
+// Music: "MP3 320 kbit/s", "FLAC lossless …" beside the title.
+void show_quality(Player *p) {
+    if (!p->audio || p->pos < 0 || p->pos >= (int64_t)p->files.size() || p->files[p->pos] == p->quality_of) return;
+    std::string path = p->quality_of = p->files[p->pos];
+    auto put = [](Player *q, const std::string &t) {
+        for (GtkWidget *l : {q->quality, q->dock_quality})
+            if (l) {
+                gtk_label_set_text(GTK_LABEL(l), t.c_str());
+                gtk_widget_set_visible(l, !t.empty());
+            }
+    };
+    if (path.empty() || path[0] != '/') { put(p, ""); return; }
+    audioinfo::probe(path, [p, path, put](const audioinfo::Info &a) {
+        if (g_live.count(p) && p->quality_of == path) put(p, a.brief);
+    });
+}
+
 void update_info(Player *p) {
     std::string t = p->title;
     bool chap = p->chap_titles.size() > 1;
     if (chap && p->chapter >= 0 && p->chapter < (int64_t)p->chap_titles.size()) t = p->chap_titles[p->chapter];
     if (!p->audio && p->count > 1 && p->pos >= 0) t = std::to_string(p->pos + 1) + " / " + std::to_string(p->count) + "   " + t;
+    show_quality(p);
+    if (p->audio && p->pos >= 0 && p->pos < (int64_t)p->files.size()) {      // a track of an audio CD: the song's name
+        std::string cd = audiocd::track_name(p->files[p->pos]);
+        if (!cd.empty()) t = cd;
+    }
     if (p->info) gtk_label_set_text(GTK_LABEL(p->info), t.c_str());
     if (p->dock_title) gtk_label_set_text(GTK_LABEL(p->dock_title), t.c_str());
     int64_t sel = chap ? p->chapter : p->pos;
@@ -625,6 +653,10 @@ void build_dock_box(Player *p, const std::string &cover) {
     gtk_label_set_max_width_chars(GTK_LABEL(p->dock_title), g_title_chars);
     undock_click(p, p->dock_title);
     gtk_box_append(GTK_BOX(p->dock_box), p->dock_title);
+    p->dock_quality = gtk_label_new("");
+    gtk_widget_add_css_class(p->dock_quality, "dim-label");
+    gtk_widget_set_visible(p->dock_quality, FALSE);
+    gtk_box_append(GTK_BOX(p->dock_box), p->dock_quality);
     p->bar_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(p->bar_slot, TRUE);
     gtk_box_append(GTK_BOX(p->dock_box), p->bar_slot);
@@ -1105,6 +1137,9 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         p->close_btn = x;
     }
     gtk_widget_add_css_class(bar, "osd");
+    gtk_widget_add_css_class(bar, "player-bar");
+    for (GtkWidget *c = gtk_widget_get_first_child(bar); c; c = gtk_widget_get_next_sibling(c))
+        gtk_widget_set_valign(c, GTK_ALIGN_CENTER);      // the buttons keep their own height
     gtk_widget_set_margin_start(bar, 0);
     gtk_widget_set_margin_end(bar, 0);
     GtkEventController *bar_motion = gtk_event_controller_motion_new();
@@ -1136,6 +1171,13 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     GtkWidget *info_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(info_box, "osd");
     gtk_box_append(GTK_BOX(info_box), p->info);
+    if (p->audio) {
+        p->quality = gtk_label_new("");
+        gtk_widget_add_css_class(p->quality, "dim-label");
+        gtk_widget_set_margin_end(p->quality, 14);
+        gtk_widget_set_visible(p->quality, FALSE);
+        gtk_box_append(GTK_BOX(info_box), p->quality);
+    }
     gtk_revealer_set_child(GTK_REVEALER(p->top_rev), info_box);
     gtk_widget_set_can_target(p->top_rev, FALSE);
     if (p->audio) { gtk_widget_set_can_target(p->top_rev, TRUE); gtk_widget_set_valign(p->top_rev, GTK_ALIGN_FILL); gtk_widget_set_valign(p->revealer, GTK_ALIGN_FILL); }
@@ -1147,7 +1189,8 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         gtk_list_box_set_selection_mode(GTK_LIST_BOX(p->list), GTK_SELECTION_SINGLE);
         for (size_t i = 0; i < p->files.size(); ++i) {
             gchar *base = g_path_get_basename(p->files[i].c_str());
-            std::string txt = base;
+            std::string txt = audiocd::track_name(p->files[i]);
+            if (txt.empty()) txt = base;
             g_free(base);
             GtkWidget *l = gtk_label_new(txt.c_str());
             gtk_label_set_xalign(GTK_LABEL(l), 0);

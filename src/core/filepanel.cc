@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include "audiocd.hh"
+
 #include <map>
 
 namespace {
@@ -2101,6 +2103,46 @@ void FilePanel::on_loading_changed(GObject *, GParamSpec *, gpointer self) {
     p->after_loaded();
 }
 
+// An audio CD: the tracks get the names of their songs (found on the Internet, a moment later).
+void FilePanel::name_cd_tracks() {
+    char *cp = cur_ ? g_file_get_path(cur_) : nullptr;
+    std::string dir = cp ? cp : "";
+    g_free(cp);
+    if (!audiocd::is_cd(dir)) return;
+    audiocd::lookup(dir, [this, alive = std::weak_ptr<int>(alive_), dir] {
+        if (alive.expired()) return;                     // the panel was closed meanwhile
+        GtkDirectoryList *dl = dir_list_;
+        char *now = closing_ || !cur_ ? nullptr : g_file_get_path(cur_);
+        bool same = now && dir == now && !gtk_directory_list_is_loading(dl);
+        g_free(now);
+        guint n = same ? g_list_model_get_n_items(G_LIST_MODEL(dl)) : 0;
+        bool changed = false;
+        for (guint i = 0; i < n; ++i) {
+            auto *info = G_FILE_INFO(g_list_model_get_item(G_LIST_MODEL(dl), i));
+            std::string t = audiocd::track_name(dir + "/" + g_file_info_get_name(info));
+            if (!t.empty() && t + ".wav" != g_file_info_get_display_name(info)) {
+                g_file_info_set_display_name(info, (t + ".wav").c_str());
+                refilter_hide_.insert(info);             // the row is made again (like a changed file)
+                changed = true;
+            }
+            g_object_unref(info);
+        }
+        if (changed) {                                   // the rows are sorted and drawn again
+            std::string at;                              // the cursor stays on its track
+            if (GFileInfo *info = info_at(cursor_)) {
+                if (const char *nm = g_file_info_get_name(info)) at = nm;
+                g_object_unref(info);
+            }
+            gtk_filter_changed(filter_, GTK_FILTER_CHANGE_MORE_STRICT);
+            refilter_hide_.clear();
+            gtk_filter_changed(filter_, GTK_FILTER_CHANGE_LESS_STRICT);
+            if (int pos = at.empty() ? -1 : find_position(at.c_str()); pos >= 0) cursor_ = static_cast<guint>(pos);
+            if (!grid_mode_ && !chat_ && auto_fit_ == 1) fit_columns();
+            update_status();
+        }
+    });
+}
+
 void FilePanel::after_loaded() {
     free_stamp_ = 0;                  // ask for the free space again
     if (!col_on(kGitColumn)) git_branch_.clear();   // the branch comes with the Git column's status
@@ -2141,6 +2183,7 @@ void FilePanel::after_loaded() {
         }
     }
     pending_select_.clear();
+    name_cd_tracks();
     apply_size_cache();
     if (!grid_mode_ && !chat_) {                         // Settings → Listers → Columns
         if (auto_fit_ == 1) fit_columns();               // everything of the new folder readable
@@ -2856,5 +2899,6 @@ std::string FilePanel::dir_name() const {
     while (shown.size() > 1 && shown.back() == '/') shown.pop_back();
     if (shown == "/") return "/";
     size_t slash = shown.find_last_of('/');
-    return slash == std::string::npos ? shown : shown.substr(slash + 1);
+    std::string name = slash == std::string::npos ? shown : shown.substr(slash + 1);
+    return g_str_has_prefix(name.c_str(), "cdda:") ? "CD Audio" : name;
 }
