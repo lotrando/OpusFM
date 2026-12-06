@@ -23,7 +23,7 @@ void ensure_css() {
     done = true;
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
-        ".task-bar { padding: 7px 4px 0 4px; }"   /* the same edge as the buttons below; as far from the listers as from the buttons */
+        ".task-bar { padding: 3px 4px 0 4px; }"   /* the same edge as the buttons below; 3 px as between them (below: dock_gap) */
         ".task-chip { padding: 4px 12px; }"   /* the theme's button (as the buttons of the bar); main.cc adds their height and font */
         ".task-chip progressbar trough, .task-chip progressbar progress { min-height: 6px; border-radius: 3px; }"
         ".task-chip .task-pct { font-feature-settings: \"tnum\"; opacity: 0.8; }");

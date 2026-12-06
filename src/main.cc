@@ -43,6 +43,7 @@
 #include "imageview.hh"
 #include "speech.hh"
 #include "mpvview.hh"
+#include "playercolors.hh"
 #include "batchrename.hh"
 #include "perms.hh"
 #include "findfiles.hh"
@@ -787,9 +788,18 @@ void apply_dark_mode(bool dark) {
 
 // Where the docked player and the bar of a Tox call stand (Settings → Player), always both in one place: above the
 // buttons (under the listers: call, player) or at the very bottom (under the bottom bar, one strip with it).
-struct DockPlace { GtkWidget *vbox = nullptr, *above_after = nullptr, *strip = nullptr, *host = nullptr, *call = nullptr,
+struct DockPlace { GtkWidget *bottom = nullptr; GtkWidget *vbox = nullptr, *above_after = nullptr, *strip = nullptr, *host = nullptr, *call = nullptr,
                    *tasks = nullptr; };
 DockPlace g_dock_place;
+
+// The gap over the buttons: 6 px with the 2 px of .button-area; under a docked player or minimised jobs the 3 px the buttons have between them.
+void dock_gap() {
+    DockPlace &d = g_dock_place;
+    if (!d.bottom || !d.host) return;
+    bool tasks = d.tasks && gtk_widget_get_visible(d.tasks), above = gtk_widget_get_parent(d.host) == d.vbox;
+    gtk_widget_set_margin_top(d.bottom, above && (tasks || gtk_widget_get_visible(d.host)) ? 1 : 4);
+    gtk_widget_set_margin_top(d.host, tasks ? 3 : 0);   // under the minimised jobs alike
+}
 
 void place_dock(bool above) {
     DockPlace &d = g_dock_place;
@@ -807,6 +817,7 @@ void place_dock(bool above) {
         }
         g_object_unref(w);
     }
+    dock_gap();
 }
 
 // The two listers keep their ratio whenever the window changes its width (maximized at the start, a second window
@@ -3536,6 +3547,22 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         gtk_box_append(GTK_BOX(row), dd);
         gen_add(pc, tip(row, "Where the docked player and the bar of a Tox call stand (always both in one place)"));
     }
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Player window colors"));
+        const char *items[] = {"System (GTK)", "OpusFM", nullptr};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), g_state.buttons.player_colors == "opusfm" ? 1 : 0);
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            bool own = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1;
+            g_state.buttons.player_colors = own ? "opusfm" : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+            playercolors::set_system(!own);              // at once, also while it plays
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(pc, tip(row, "The music player in its own window: in the colors of the desktop, or of OpusFM"));
+    }
     if (tray_cover_row) gen_add(pc, tray_cover_row);
     GenCard pc_player = pc;
     {   // YouTube: the layout of the viewer and the format of the audio downloads
@@ -4747,6 +4774,7 @@ void apply_ui_css() {
     FilePanel::set_up_mode(up_mode_from(c.up_mode));
     mpvview::set_hwdec(c.mpv_hwdec);
     mpvview::set_prefer_docked(c.player_docked == "1");
+    playercolors::set_system(c.player_colors != "opusfm");
     mpvview::set_title_width(c.player_title.empty() ? 40 : std::atoi(c.player_title.c_str()));
     static bool dock_hook = false;                         // saved when the player is docked / undocked
     if (!dock_hook) {
@@ -4857,8 +4885,11 @@ void load_css() {
         ".pane columnview > header > button:hover { background: alpha(#3584e4, 0.4); }"
         ".button-area { padding: 2px 0 0 0; }"   /* below: the status bar has its own 3 px: the same gap as above and at the sides */
         /* the control row of the player's own window: room around the buttons (docked: the strip has its own) */
-        ".player-bar { padding: 7px 10px; }"
-        ".player-bar button { min-height: 24px; min-width: 24px; padding: 3px 5px; }"
+        ".player-sheet { background-color: alpha(@theme_bg_color, 0.72); }"
+        ".player-sheet .dim-label { opacity: 0.8; }"
+        ".player-sheet list, .player-sheet list row:not(:selected):not(:hover) { background: none; }"
+        ".player-bar { padding: 5px 10px; }"
+        "revealer .player-bar button { min-height: 24px; min-width: 24px; padding: 3px 5px; }"
         ".player-dock .player-bar { padding: 0; }"
         ".player-dock { padding: 3px 8px; background: alpha(#000, 0.25); }"
         ".player-dock scale trough { background-color: alpha(currentColor, 0.22); min-height: 5px; border-radius: 3px; }"
@@ -6634,7 +6665,17 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     }
     if (id == "shell") {
         if (arg.empty()) { if (why) *why = "no command given"; return {}; }
-        return shellcmd::shell_action(env, arg, g_state.terminal, why);
+        auto run = shellcmd::shell_action(env, arg, g_state.terminal, why);
+        if (!run || arg.find("/gvfs/cdda:") == std::string::npos) return run;
+        // Convert Audio in an audio CD: the window of Copy (F5), so the songs get their names, tags and the cover
+        return [run] {
+            FilePanel &p = active_panel();
+            char *d = !p.is_chat() && p.current_dir() ? g_file_get_path(p.current_dir()) : nullptr;
+            bool cd = d && audiocd::is_cd(d);
+            g_free(d);
+            if (cd) op_run(fileops::Kind::Copy, p, other_panel());
+            else run();
+        };
     }
     if (id == "script_sudo")   // the selected file as root: sudo asks for the password in the terminal
         return shellcmd::shell_action(env, "tab: f={F}; set -- {Rs{Parameters for the script (empty = none):}{}}; "
@@ -8154,7 +8195,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     g_media_col = media_scroll;
     apply_path_side();                               // Settings: the path column on the right of the buttons
 
-    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the gaps: dock_gap, and 4 px over the bottom strip
     gtk_widget_add_css_class(bottom, "button-area");
     // the listers and (Settings → Player: above the buttons) a Tox call and the docked player right under them,
     // without the 4 px gap of the window's rows: the frame of the active lister sits on the player
@@ -8163,6 +8204,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_box_append(GTK_BOX(top_block), paned_box);
     gtk_box_append(GTK_BOX(vbox), top_block);
     g_dock_place.vbox = top_block;
+    g_dock_place.bottom = bottom;
     g_dock_place.above_after = paned_box;
     g_dock_place.call = toxpane::call_bar();             // a Tox call (hidden without one): placed by place_dock
     g_dock_place.tasks = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);   // minimised copy / command windows (taskbar)
@@ -8181,7 +8223,10 @@ void on_app_activate(GtkApplication *app, gpointer) {
     // colour (Settings → Colours → Bottom bar) they make one strip
     GtkWidget *bottom_strip = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(bottom_strip), status_box);
+    gtk_widget_set_margin_top(bottom_strip, 4);
     gtk_box_append(GTK_BOX(vbox), bottom_strip);
+    for (GtkWidget *w : {dock_host, g_dock_place.tasks})
+        g_signal_connect(w, "notify::visible", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer) { dock_gap(); }), nullptr);
     g_dock_place.strip = bottom_strip;
     g_dock_place.host = dock_host;
     place_dock(g_state.buttons.player_dock_pos == "above");   // the very bottom, or above the buttons

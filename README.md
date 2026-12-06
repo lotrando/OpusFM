@@ -260,7 +260,7 @@ An audio CD is the button **CD Audio** of the path column. Its tracks get the na
 [MusicBrainz](https://musicbrainz.org) (like CDDB; only the lengths of the tracks are sent; needs `curl`).
 **F5 (Copy)** turns the selected tracks straight into the folder of the other lister: FLAC, MP3 (128 - 320 kbit/s or
 variable), Opus, M4A, OGG or WAV, with the song, artist and album written into the files, into a new folder
-*Artist - Album* with the front cover as `cover.jpg` and, when somebody scanned it, the booklet in the folder `Booklet` (needs `ffmpeg`, the cover `curl`). Dragging copies plain WAV files.
+*Artist - Album* with the front cover as `cover.jpg` and, when somebody scanned it, the booklet in the folder `Booklet` (needs `ffmpeg`, the cover `curl`). The button Convert Audio opens the same window. With `cdparanoia` installed, damaged places are read again and `rip.log` says how each track was read. Dragging copies plain WAV files.
 
 ## Servers: SFTP, FTP, SMB, WebDAV
 
@@ -329,6 +329,8 @@ go to the previous / next picture instead (Ctrl + wheel zooms then). A big pictu
   Delete = off). Without music the keys do what they did before (Ctrl+P: the Preview window). The multimedia
   keys of the keyboard go through the system (MPRIS) and work always; in text fields (the path, search) the keys
   stay the text's.
+- The player in its own window: the **right button** on the cover shows what is known about the song, the list button the
+  tracks, both over the cover. Its colors come from the system, or from OpusFM (Settings → Player & YouTube → *Player window colors*).
 
   | Key (default) | Does |
   |---|---|

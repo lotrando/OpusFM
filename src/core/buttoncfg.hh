@@ -80,6 +80,7 @@ struct Config {
     std::string player_title;                       // characters: width of the track title of the docked player (default 40)
     std::string player_docked;                      // "1": the audio player starts docked at the bottom
     std::string player_dock_pos;                    // the docked player: "" at the very bottom, "above" above the buttons
+    std::string player_colors;                      // the player's own window: "" the colours of the system, "opusfm" of OpusFM
     std::string tox_call_bar;
     std::string tox_received, tox_per_contact;      // the folder of received files ("" = the profile's), "1" = per contact                       // "0" = no call bar by the player during a Tox call (default shown)
     std::string module_single;                      // "0" = a module may be open in more tabs (default: one tab each)

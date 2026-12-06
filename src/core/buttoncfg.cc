@@ -1238,6 +1238,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.tox_received = get(kf, "tox", "received");
     out.tox_per_contact = get(kf, "tox", "per_contact");
     out.player_dock_pos = get(kf, "ui", "player_dock");
+    out.player_colors = get(kf, "ui", "player_colors");
     for (int i = 0; i < 6; ++i) out.player_keys[i] = get(kf, "player_keys", kPlayerKeyNames[i]);
     out.player_title = get(kf, "ui", "player_title");
     out.yt_audio = get(kf, "ui", "yt_audio");
@@ -1380,6 +1381,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.tox_received.empty()) g_key_file_set_string(kf, "tox", "received", in.tox_received.c_str());
     if (!in.tox_per_contact.empty()) g_key_file_set_string(kf, "tox", "per_contact", in.tox_per_contact.c_str());
     if (!in.player_dock_pos.empty()) g_key_file_set_string(kf, "ui", "player_dock", in.player_dock_pos.c_str());
+    if (!in.player_colors.empty()) g_key_file_set_string(kf, "ui", "player_colors", in.player_colors.c_str());
     for (int i = 0; i < 6; ++i)
         if (!in.player_keys[i].empty())
             g_key_file_set_string(kf, "player_keys", kPlayerKeyNames[i], in.player_keys[i].c_str());

@@ -189,6 +189,7 @@ FlagUse flag_use(const std::string &tpl) {
 struct Job {
     CtxP ctx;
     std::string cmd, name, line;
+    std::string fail_title;                       // run_progress: the message of a failure (its "! " lines)
     std::string title;                            // what is being downloaded (yt-dlp's file name), shown in the title
     std::deque<std::string> last;                 // the last lines of output (shown if the command fails)
     GPid pid = 0;
@@ -207,6 +208,12 @@ void job_finish(const JobP &j) {
     j->ctx->env.active().reload();
     j->ctx->env.other().reload();
     if (j->cancelled || g_spawn_check_wait_status(j->status, nullptr)) return;
+    if (!j->fail_title.empty()) {
+        std::string t;
+        for (const auto &l : j->last) t += l + "\n";
+        j->ctx->env.info(j->fail_title, t);
+        return;
+    }
     int code = WIFEXITED(j->status) ? WEXITSTATUS(j->status) : -1;
     std::string text = "Command: " + j->cmd + "\n\n";
     text += code == 127 ? "The program was not found (is it in PATH of this program?)."
@@ -255,14 +262,20 @@ void job_line(const JobP &j, std::string l) {
         taskbar::set_title(GTK_WINDOW(j->win), t);
         break;
     }
+    if (!j->fail_title.empty()) {
+        if (l.compare(0, 2, "! ") == 0) j->last.push_back(l.substr(2));
+        return;
+    }
     if (pc == std::string::npos || l.compare(0, 10, "[download]") != 0) {      // progress lines are not worth keeping
         j->last.push_back(l);
         if (j->last.size() > 8) j->last.pop_front();
     }
 }
 
-void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &workdir, const std::string &name) {
+void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &workdir, const std::string &name,
+                    const std::string &fail_title = "") {
     auto j = std::make_shared<Job>();
+    j->fail_title = fail_title;
     j->ctx = ctx;
     j->cmd = cmd;
     j->name = name;
@@ -723,10 +736,11 @@ std::function<void()> shell_action(const Env &env, const std::string &command_in
     return [ctx, command, start] { run_own(ctx, command, false, false, false, start); };
 }
 
-void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name) {
+void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name,
+                  const std::string &fail_title) {
     auto ctx = std::make_shared<Ctx>();
     ctx->env = env;
-    spawn_progress(ctx, cmd, workdir, name);
+    spawn_progress(ctx, cmd, workdir, name, fail_title);
 }
 
 std::function<void()> shell_action_on(const Env &env, const std::string &command, const std::string &terminal,

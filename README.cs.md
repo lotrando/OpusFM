@@ -248,7 +248,7 @@ dokud nedáš **Save**; samotný zvuk se nemění. Potřebuje TagLib 2 (USE `tag
 Zvukové CD je v sloupci cest tlačítko **CD Audio**. Skladby dostanou názvy z [MusicBrainz](https://musicbrainz.org)
 (obdoba CDDB; posílají se jen délky skladeb; potřebuje `curl`). **F5 (Copy)** převede označené skladby rovnou do složky
 druhého listeru: FLAC, MP3 (128 - 320 kbit/s nebo variabilní), Opus, M4A, OGG nebo WAV, s názvem, interpretem a albem
-v souborech, do nové složky *Interpret - Album* i s předním obalem jako `cover.jpg`, a pokud ho někdo naskenoval, s bukletem ve složce `Booklet` (potřebuje `ffmpeg`, obal `curl`). Přetažení myší kopíruje obyčejné WAV.
+v souborech, do nové složky *Interpret - Album* i s předním obalem jako `cover.jpg`, a pokud ho někdo naskenoval, s bukletem ve složce `Booklet` (potřebuje `ffmpeg`, obal `curl`). Tlačítko Convert Audio otevře stejné okno. S nainstalovaným `cdparanoia` se poškozená místa čtou znovu a `rip.log` řekne, jak se která skladba přečetla. Přetažení myší kopíruje obyčejné WAV.
 
 ## Servery: SFTP, FTP, SMB, WebDAV
 
@@ -330,6 +330,8 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
   v **Settings → Player & YouTube → Keys** (klik do pole a stisk klávesy; Backspace = výchozí, Delete = vypnout).
   Bez hudby dělají klávesy to, co dřív (Ctrl+P: náhledové okno). Multimediální klávesy klávesnice jdou přes
   systém (MPRIS) a fungují vždycky; v textových polích (cesta, hledání) klávesy patří textu.
+- Přehrávač ve vlastním okně: **pravé tlačítko** na obalu ukáže informace o písničce, tlačítko seznamu skladby, obojí přes obal.
+  Barvy má ze systému, nebo z OpusFM (Settings → Player & YouTube → *Player window colors*).
 
   | Klávesa (výchozí) | Udělá |
   |---|---|

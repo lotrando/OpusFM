@@ -16,6 +16,8 @@ bool is_cd(const std::string &path);                     // the folder of an aud
 // Reads what disc it is and finds its names (in a thread; remembered in ~/.cache/opusfm/cd). `done` in the main loop.
 void lookup(const std::string &dir, std::function<void()> done);
 
+std::string song(const std::string &path);               // "Artist - Title" of a track ("" = not known)
+std::string album(const std::string &path);              // the album of a track ("" = not known)
 std::string track_name(const std::string &path);         // "01 - Title" of a track ("" = not known / not a CD track)
 
 // Copy (F5) of tracks: asks for the format, then converts them into `dest` with a progress window.

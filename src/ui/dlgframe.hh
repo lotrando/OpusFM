@@ -77,6 +77,14 @@ inline GtkWidget *button_row() {
     gtk_widget_add_css_class(row, "dlg-buttons");
     gtk_widget_set_halign(row, GTK_ALIGN_END);
     gtk_widget_set_valign(row, GTK_ALIGN_END);
+    // A window a little taller than its content (the compositor's doing): the buttons stay at its bottom. Where something
+    // above them takes the room (a list, a text), they leave it to that.
+    g_signal_connect(row, "map", G_CALLBACK(+[](GtkWidget *w, gpointer) {
+        GtkWidget *box = gtk_widget_get_parent(w);
+        for (GtkWidget *c = box ? gtk_widget_get_first_child(box) : nullptr; c; c = gtk_widget_get_next_sibling(c))
+            if (c != w && gtk_widget_compute_expand(c, GTK_ORIENTATION_VERTICAL)) return;
+        gtk_widget_set_vexpand(w, TRUE);
+    }), nullptr);
     return row;
 }
 

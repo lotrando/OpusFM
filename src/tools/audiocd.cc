@@ -22,7 +22,7 @@ namespace audiocd {
 
 namespace {
 
-struct Track { std::string title, artist; int seconds = 0; };
+struct Track { std::string title, artist; int seconds = 0, start = 0, sectors = 0; };   // start: the sector on the disc
 struct Disc {
     std::string toc;                                     // "1+10+180605+150+…": what MusicBrainz is asked with
     std::string artist, album;
@@ -46,11 +46,16 @@ int track_no(const std::string &path) {
     return std::sscanf(path.c_str() + (s == std::string::npos ? 0 : s + 1), "Track %d", &n) == 1 ? n : 0;
 }
 
-bool read_toc(const std::string &dir, Disc *d) {
+std::string device_of(const std::string &dir) {           // "/dev/sr0"
     size_t h = dir.find("host=");
-    if (h == std::string::npos) return false;
+    if (h == std::string::npos) return "";
     std::string dev = dir.substr(h + 5);
-    dev = "/dev/" + dev.substr(0, dev.find_first_of(",/"));
+    return "/dev/" + dev.substr(0, dev.find_first_of(",/"));
+}
+
+bool read_toc(const std::string &dir, Disc *d) {
+    std::string dev = device_of(dir);
+    if (dev.empty()) return false;
     int fd = open(dev.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return false;
     cdrom_tochdr hdr{};
@@ -82,7 +87,10 @@ bool read_toc(const std::string &dir, Disc *d) {
     for (size_t i = 0; i < audio.size(); ++i) {
         d->toc += "+" + std::to_string(audio[i].lba + 150);
         int end = i + 1 < audio.size() ? audio[i + 1].lba : leadout;
-        d->tracks[audio[i].no].seconds = (end - audio[i].lba) / 75;
+        Track &t = d->tracks[audio[i].no];
+        t.seconds = (end - audio[i].lba) / 75;
+        t.start = audio[i].lba;
+        t.sectors = end - audio[i].lba;
     }
     return true;
 }
@@ -380,6 +388,20 @@ std::string track_name(const std::string &path) {
     return std::string(num) + " - " + (own ? t->second.artist + " - " : "") + title;
 }
 
+std::string album(const std::string &path) {
+    auto it = g_discs.find(cd_dir(path));
+    return it == g_discs.end() ? "" : it->second.album;
+}
+
+std::string song(const std::string &path) {
+    auto it = g_discs.find(cd_dir(path));
+    if (it == g_discs.end()) return "";
+    auto t = it->second.tracks.find(track_no(path));
+    if (t == it->second.tracks.end() || t->second.title.empty()) return "";
+    const std::string &who = t->second.artist.empty() ? it->second.artist : t->second.artist;
+    return (who.empty() ? "" : who + " - ") + t->second.title;
+}
+
 void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, const std::string &dest, GtkWindow *parent) {
     if (gchar *ff = g_find_program_in_path("ffmpeg")) g_free(ff);
     else {
@@ -429,7 +451,7 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
         fileops::history_save("cd-format", f.label);
         std::string dir = dest + (sub.empty() ? "" : (dest.back() == '/' ? "" : "/") + sub);
 
-        struct One { std::string from, to, title, artist; int no, sec; };
+        struct One { std::string from, to, title, artist; int no, sec, start, sectors; };
         std::vector<One> all;
         int total = 0, exist = 0;
         for (const std::string &p : tracks) {
@@ -437,7 +459,13 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
             o.from = p;
             o.no = track_no(p);
             auto t = disc.tracks.find(o.no);
-            if (t != disc.tracks.end()) { o.title = t->second.title; o.artist = t->second.artist; }
+            o.start = o.sectors = 0;
+            if (t != disc.tracks.end()) {
+                o.title = t->second.title;
+                o.artist = t->second.artist;
+                o.start = t->second.start;
+                o.sectors = t->second.sectors;
+            }
             if (o.artist.empty()) o.artist = disc.artist;
             o.sec = t != disc.tracks.end() ? std::max(1, t->second.seconds) : 240;
             total += o.sec;
@@ -454,19 +482,58 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
             if (g_file_test(o.to.c_str(), G_FILE_TEST_EXISTS)) ++exist;
             all.push_back(o);
         }
-        std::string args = f.args;
-        auto run = [env, all, total, dir, args, disc, sub](bool overwrite) {
+        std::string args = f.args, label = f.label;
+        // cdparanoia (optional) reads bad places again, mends them and tells about them: a protocol is written
+        std::string prog;
+        for (const char *p : {"cdparanoia", "cd-paranoia"})
+            if (gchar *w = prog.empty() ? g_find_program_in_path(p) : nullptr) { prog = w; g_free(w); }
+        std::string dev = device_of(cd_dir(tracks.front()));
+        for (const One &o : all)
+            if (o.sectors <= 0) prog.clear();            // the disc's table is not known
+        if (dev.empty()) prog.clear();
+        std::string log = dir + (sub.empty() ? "/CD rip.log" : "/rip.log");
+        auto run = [env, all, total, dir, args, label, disc, sub, prog, dev, log](bool overwrite) {
             // one ffmpeg after another; its position is turned into the percentage of the whole. A half written file
             // (Cancel, an error) is removed.
-            std::string cmd = "O=; BAD=0; trap '[ -n \"$O\" ] && rm -f \"$O\"; exit 143' TERM INT; mkdir -p " + q(dir) + " || exit 1; "
-                "rip() { O=$2; export T=\"$3\"; "
-                "{ ffmpeg -nostdin -v error -y -i \"$1\" -map_metadata -1 " + args +
+            std::string cmd = "O=; BAD=0; ERR=0; trap '[ -n \"$O\" ] && rm -f \"$O\"; exit 143' TERM INT; mkdir -p " + q(dir) + " || exit 1; ";
+            const std::string meta = " -map_metadata -1 " + args +
                 " -metadata title=\"$6\" -metadata artist=\"$7\" -metadata track=\"$8\" -metadata album=" + q(disc.album) +
-                " -metadata album_artist=" + q(disc.artist) + " -progress pipe:1 \"$O\" || rm -f \"$O\"; } | "
-                "awk -F= -v d=\"$4\" -v n=\"$5\" -v all=" + std::to_string(total) +
-                " '/^out_time_us=/ { s = $2 / 1000000; if (s < 0) s = 0; if (s > n) s = n; "
-                "printf \"%d%%   %s\\n\", (d + s) * 100 / all, ENVIRON[\"T\"]; fflush() }'; "
-                "[ -s \"$O\" ] || BAD=$((BAD+1)); O=; }; ";
+                " -metadata album_artist=" + q(disc.artist) + " ";
+            if (!prog.empty()) {
+                cmd += "LOG=" + q(log) + "; { echo 'OpusFM - copy from CD Audio'; date '+Date:    %Y-%m-%d %H:%M'; " +
+                       "echo " + q("Disc:    " + (disc.album.empty() ? std::string("(not known)") : disc.artist + " - " + disc.album)) + "; " +
+                       "echo " + q("Drive:   " + dev) + "\" $(cat /sys/block/" + dev.substr(5) + "/device/model 2>/dev/null)\"; " +
+                       "echo " + q("Format:  " + label) + "; " + q(prog) + " -V 2>&1 | head -n 1 | sed 's/^/Read by: /'; echo; } >> \"$LOG\" || exit 1; ";
+                // awk reads what cdparanoia tells ("##: CODE [what] @ POSITION", in 16-bit samples from the start of the
+                // disc): the percentage for the window, a line for the protocol. Codes: -2 (libcdio: 14) written, 4 scratch, 5 repaired,
+                // 6 skipped (not read), 10 / 11 mended dropped / doubled samples, 12 read error (read again).
+                cmd += "rip() { O=$2; export T=\"$3\" NAME=\"${2##*/}\" LOG; "
+                       "{ " + q(prog) + " -e -d " + q(dev) + " \"${8%%/*}\" - 2>&3 | "
+                       "ffmpeg -nostdin -v error -y -i pipe:0" + meta + "\"$O\" 1>&2 || rm -f \"$O\"; } 3>&1 | "
+                       "awk -v d=\"$4\" -v n=\"$5\" -v st=\"$9\" -v len=\"${10}\" -v all=" + std::to_string(total) +
+                       " 'function mmss(p) { s = int((p - st * 1176) / 88200); if (s < 0) s = 0; return sprintf(\"%d:%02d\", s / 60, s % 60) } "
+                       "BEGIN { last = -1; seen = -99 } "
+                       "/^##: / { c = $2; p = $NF + 0; "
+                       "if (c == -2 || c == 14) { w = p; x = int((d + n * (w / 1176 - st) / len) * 100 / all); if (x < 0) x = 0; if (x > 100) x = 100; "
+                       "if (x != last) { last = x; printf \"%d%%   %s\\n\", x, ENVIRON[\"T\"]; fflush() } } "
+                       "else if (c == 6) { skip++; t = mmss(p); if (t != seen) { seen = t; if (++places <= 8) where = where (where == \"\" ? \"\" : \", \") t } } "
+                       "else if (c == 4 || c == 5 || c == 10 || c == 11) fixed++; "
+                       "else if (c == 12) again++ } "
+                       "END { m = \"OK\"; if (fixed || again) m = \"OK, mended places: \" (fixed + again); "
+                       "if (w / 1176 < st + len - 3) m = \"ERROR: only a part of the track was read\"; "
+                       "if (skip) m = \"ERROR: could not be read at \" where (places > 8 ? \" ...\" : \"\"); "
+                       "printf \"%-60s %s\\n\", ENVIRON[\"NAME\"], m >> ENVIRON[\"LOG\"]; "
+                       "if (m ~ /^ERROR/) exit 3 }'; "
+                       "R=$?; if [ ! -s \"$O\" ]; then BAD=$((BAD+1)); printf '%-60s %s\\n' \"$NAME\" 'NOT COPIED' >> \"$LOG\"; echo \"! $NAME: not copied\"; "
+                       "elif [ $R -ne 0 ]; then ERR=$((ERR+1)); echo \"! $NAME: read with errors\"; fi; O=; }; ";
+            } else {
+                cmd += "rip() { O=$2; export T=\"$3\"; "
+                       "{ ffmpeg -nostdin -v error -y -i \"$1\"" + meta + "-progress pipe:1 \"$O\" || rm -f \"$O\"; } | "
+                       "awk -F= -v d=\"$4\" -v n=\"$5\" -v all=" + std::to_string(total) +
+                       " '/^out_time_us=/ { s = $2 / 1000000; if (s < 0) s = 0; if (s > n) s = n; "
+                       "printf \"%d%%   %s\\n\", (d + s) * 100 / all, ENVIRON[\"T\"]; fflush() }'; "
+                       "[ -s \"$O\" ] || { BAD=$((BAD+1)); echo \"! ${2##*/}: not copied\"; }; O=; }; ";
+            }
             // the front cover into the album's folder (the player shows cover.jpg); none found: nothing happens
             if (!sub.empty() && !disc.release.empty()) {
                 std::string jpg = dir + "/cover.jpg", part = dir + "/.cover.part", urls = "release/" + disc.release + "/front-1200 ";
@@ -497,11 +564,17 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
                 if (overwrite || !g_file_test(o.to.c_str(), G_FILE_TEST_EXISTS))
                     cmd += "rip " + q(o.from) + " " + q(o.to) + " " + q(what) + " " + std::to_string(done) + " " +
                            std::to_string(o.sec) + " " + q(o.title) + " " + q(o.artist) + " " +
-                           q(std::to_string(o.no) + (disc.tracks.empty() ? "" : "/" + std::to_string(disc.tracks.size()))) + "; ";
+                           q(std::to_string(o.no) + (disc.tracks.empty() ? "" : "/" + std::to_string(disc.tracks.size()))) + " " +
+                           std::to_string(o.start) + " " + std::to_string(o.sectors) + "; ";
                 done += o.sec;
             }
-            cmd += "[ $BAD -eq 0 ] || { echo \"$BAD track(s) could not be copied\"; exit 1; }";
-            shellcmd::run_progress(env, cmd, g_get_home_dir(), "CD Audio");
+            if (!prog.empty())
+                cmd += "{ echo; if [ $((BAD+ERR)) -eq 0 ]; then echo 'All tracks were read without errors.'; "
+                       "else echo \"Tracks with errors: $((BAD+ERR))\"; fi; echo; } >> \"$LOG\"; "
+                       "[ $((BAD+ERR)) -eq 0 ] || { echo " + q("! Details: " + log) + "; exit 1; }";
+            else
+                cmd += "[ $BAD -eq 0 ] || exit 1";
+            shellcmd::run_progress(env, cmd, g_get_home_dir(), "Converting CD Audio to " + label.substr(0, label.find(" (")), "The CD was not read without errors");
         };
         if (!exist) { run(true); return; }
         g_idle_add_once([](gpointer p) {                 // when this dialog has gone

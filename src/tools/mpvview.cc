@@ -4,6 +4,7 @@
 #include "closebtn.hh"
 #include "audiocd.hh"
 #include "audioinfo.hh"
+#include "playercolors.hh"
 
 #include <glib/gstdio.h>
 
@@ -13,6 +14,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,6 +79,8 @@ struct Player {
     GtkWidget *list = nullptr;           // audio: list of the tracks
     GtkWidget *list_btn = nullptr;       // audio: button that opens the track list (a popover)
     GtkWidget *list_pop = nullptr;
+    GtkWidget *list_sw = nullptr;        // the scrolled list: in the popover (docked) or in list_rev (the window)
+    GtkWidget *list_rev = nullptr;       // slides up from the bottom of the cover, edge to edge
     bool audio = false;                  // audio file: small window with a track list, bars stay visible
     GtkWidget *bar = nullptr;            // the control row (moves between the window and the dock)
     GtkWidget *dock_box = nullptr;       // audio: the docked player: cover, title, [bar], Undock, close
@@ -87,6 +92,14 @@ struct Player {
     GtkWidget *host = nullptr;           // embedded in another window (YouTube viewer): the box that holds the picture
     int64_t pos = -1, count = 0;
     std::string title;
+    std::string artist;                    // from the tags ("" = none)
+    GtkWidget *page = nullptr;             // audio: about the song (a revealer over the cover, the right button)
+    GtkWidget *page_box = nullptr, *page_grid = nullptr, *page_lyrics = nullptr;
+    bool page_alone = false;               // no cover: the page is hidden when it is not shown
+    std::string tech;                      // the format, bit rate … of the file ("Label:  value" lines)
+    std::string cue_file, cue_album;       // the CUE sheet itself (a mended copy of it may be played)
+    std::string cue_artist;                // the artist of the whole CUE sheet (its tracks may not name theirs)
+    std::string chap_artist;               // the artist of the track of a CUE sheet
     std::string quality_of;                // audio: the file whose format and bit rate are shown
     GtkWidget *quality = nullptr, *dock_quality = nullptr;
     std::vector<std::string> chap_titles;  // a file with chapters (CUE album image): the track list shows these
@@ -101,6 +114,7 @@ void notify_play() { if (g_play_hook) g_play_hook(); }
 
 extern std::set<Player *> g_live;
 
+void fill_page(Player *p);
 // Music: "MP3 320 kbit/s", "FLAC lossless …" beside the title.
 void show_quality(Player *p) {
     if (!p->audio || p->pos < 0 || p->pos >= (int64_t)p->files.size() || p->files[p->pos] == p->quality_of) return;
@@ -112,9 +126,13 @@ void show_quality(Player *p) {
                 gtk_widget_set_visible(l, !t.empty());
             }
     };
+    p->tech.clear();
     if (path.empty() || path[0] != '/') { put(p, ""); return; }
     audioinfo::probe(path, [p, path, put](const audioinfo::Info &a) {
-        if (g_live.count(p) && p->quality_of == path) put(p, a.brief);
+        if (!g_live.count(p) || p->quality_of != path) return;
+        put(p, a.brief);
+        p->tech = a.lines;
+        fill_page(p);
     });
 }
 
@@ -128,7 +146,17 @@ void update_info(Player *p) {
         std::string cd = audiocd::track_name(p->files[p->pos]);
         if (!cd.empty()) t = cd;
     }
-    if (p->info) gtk_label_set_text(GTK_LABEL(p->info), t.c_str());
+    std::string top = t;                             // music: "Artist - Title" at the top of the window
+    if (p->audio) {
+        std::string song = p->pos >= 0 && p->pos < (int64_t)p->files.size() ? audiocd::song(p->files[p->pos]) : "";
+        if (!song.empty()) top = song;
+        else {
+            const std::string &who = !p->chap_artist.empty() ? p->chap_artist : !p->cue_artist.empty() ? p->cue_artist : p->artist;
+            if (chap && t.size() > 4 && g_ascii_isdigit(t[0]) && g_ascii_isdigit(t[1]) && t[2] == ' ') top = t.substr(4);   // "01  Title"
+            if (!who.empty() && !top.empty() && top.find(who) == std::string::npos) top = who + " - " + top;
+        }
+    }
+    if (p->info) gtk_label_set_text(GTK_LABEL(p->info), top.c_str());
     if (p->dock_title) gtk_label_set_text(GTK_LABEL(p->dock_title), t.c_str());
     int64_t sel = chap ? p->chapter : p->pos;
     if (p->list && sel >= 0) {
@@ -139,9 +167,187 @@ void update_info(Player *p) {
             p->updating = false;
         }
     }
-    std::string w = (t.empty() ? std::string("OpusFM player") : t + " - OpusFM player");
+    std::string w = (top.empty() ? std::string("OpusFM player") : top + " - OpusFM player");
     gtk_window_set_title(GTK_WINDOW(p->win), w.c_str());
+    fill_page(p);
     if (p == g_cur_audio) notify_play();
+}
+
+// Music, the right button on the cover: what is known about the song, over the cover.
+void fill_page(Player *p) {
+    if (!p->page || !p->h || !gtk_revealer_get_reveal_child(GTK_REVEALER(p->page))) return;
+    std::map<std::string, std::string> tag;
+    mpv_node n;
+    if (mpv_get_property(p->h, "metadata", MPV_FORMAT_NODE, &n) >= 0) {
+        if (n.format == MPV_FORMAT_NODE_MAP && n.u.list)
+            for (int i = 0; i < n.u.list->num; ++i)
+                if (n.u.list->values[i].format == MPV_FORMAT_STRING && n.u.list->values[i].u.string) {
+                    gchar *k = g_ascii_strdown(n.u.list->keys[i], -1);
+                    tag[k] = n.u.list->values[i].u.string;
+                    g_free(k);
+                }
+        mpv_free_node_contents(&n);
+    }
+    std::string path = p->pos >= 0 && p->pos < (int64_t)p->files.size() ? p->files[p->pos] : "";
+    std::string title = tag["title"].empty() ? p->title : tag["title"], artist = tag["artist"], album = tag["album"], track = tag["track"];
+    if (p->chap_titles.size() > 1 && p->chapter >= 0 && p->chapter < (int64_t)p->chap_titles.size()) {   // a CUE sheet
+        title = p->chap_titles[p->chapter];
+        if (title.size() > 4 && title[2] == ' ') title.erase(0, 4);
+        track = std::to_string(p->chapter + 1) + "/" + std::to_string(p->chap_titles.size());
+        if (!p->cue_album.empty()) album = p->cue_album;
+    }
+    if (!p->chap_artist.empty()) artist = p->chap_artist;
+    else if (!p->cue_artist.empty()) artist = p->cue_artist;
+    if (std::string song = audiocd::song(path); !song.empty()) {                                          // an audio CD
+        size_t d = song.find(" - ");
+        if (d != std::string::npos) artist = song.substr(0, d);
+        title = d == std::string::npos ? song : song.substr(d + 3);
+        album = audiocd::album(path);
+    }
+
+    while (GtkWidget *w = gtk_widget_get_first_child(p->page_grid)) gtk_grid_remove(GTK_GRID(p->page_grid), w);
+    int y = 0;
+    auto row = [&](const char *name, const std::string &val) {
+        if (val.empty() || !g_utf8_validate(val.c_str(), -1, nullptr)) return;
+        GtkWidget *a = gtk_label_new(name), *b = gtk_label_new(val.c_str());
+        gtk_widget_add_css_class(a, "dim-label");
+        gtk_label_set_xalign(GTK_LABEL(a), 0);
+        gtk_label_set_yalign(GTK_LABEL(a), 0);
+        gtk_label_set_xalign(GTK_LABEL(b), 0);
+        gtk_label_set_wrap(GTK_LABEL(b), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(b), PANGO_WRAP_WORD_CHAR);
+        gtk_widget_set_hexpand(b, TRUE);
+        if (!y) gtk_widget_add_css_class(b, "title-3");
+        if (!y) gtk_widget_set_valign(a, GTK_ALIGN_CENTER);
+        gtk_grid_attach(GTK_GRID(p->page_grid), a, 0, y, 1, 1);
+        gtk_grid_attach(GTK_GRID(p->page_grid), b, 1, y++, 1, 1);
+    };
+    row("Title", title);
+    row("Artist", artist);
+    row("Album", album);
+    if (tag["album_artist"] != artist) row("Album artist", tag["album_artist"]);
+    row("Track", track);
+    row("Disc", tag["disc"]);
+    row("Year", tag["date"].empty() ? tag["year"] : tag["date"]);
+    row("Genre", tag["genre"]);
+    row("Composer", tag["composer"]);
+    row("Comment", tag["comment"]);
+    gchar **ls = g_strsplit(p->tech.c_str(), "\n", -1);
+    for (gchar **l = ls; *l; ++l) {
+        gchar *colon = std::strchr(*l, ':');
+        if (!colon) continue;
+        std::string k(*l, colon - *l), val = colon + 1;
+        val.erase(0, val.find_first_not_of(' '));
+        if (k != "Title" && k != "Artist" && k != "Album") row(k.c_str(), val);
+    }
+    g_strfreev(ls);
+    std::string file = p->cue_file.empty() ? path : p->cue_file, home = g_get_home_dir();   // the whole path, the home as ~
+    if (file.compare(0, home.size() + 1, home + "/") == 0) file.replace(0, home.size(), "~");
+    row("File", file);
+    std::string lyrics;
+    for (auto &[k, val] : tag)
+        if (lyrics.empty() && (k.compare(0, 6, "lyrics") == 0 || k == "unsyncedlyrics")) lyrics = val;
+    if (!g_utf8_validate(lyrics.c_str(), -1, nullptr)) lyrics.clear();
+    gtk_label_set_text(GTK_LABEL(p->page_lyrics), lyrics.c_str());
+    gtk_widget_set_visible(p->page_lyrics, !lyrics.empty());
+}
+
+bool list_open(Player *p) { return p->list_rev && gtk_revealer_get_reveal_child(GTK_REVEALER(p->list_rev)); }
+
+// The track list in the player's own window: over the cover, from its bottom edge up.
+void reveal_list(Player *p, bool on) {
+    if (!p->list_rev || on == list_open(p)) return;
+    if (on) {                                                // both are see-through: never one over the other
+        gtk_revealer_set_reveal_child(GTK_REVEALER(p->page), FALSE);
+        gtk_widget_set_can_target(p->page, FALSE);
+    }
+    if (p->page_alone) gtk_widget_set_visible(p->page_box, on || gtk_revealer_get_reveal_child(GTK_REVEALER(p->page)));
+    gtk_revealer_set_reveal_child(GTK_REVEALER(p->list_rev), on);
+    gtk_widget_set_can_target(p->list_rev, on);
+    if (!on) gtk_widget_grab_focus(p->area);
+}
+
+// The list moves between the popover of its button (docked) and the window.
+void place_list(Player *p) {
+    if (!p->list_rev || !p->list_sw) return;
+    g_object_ref(p->list_sw);
+    gtk_revealer_set_child(GTK_REVEALER(p->list_rev), nullptr);
+    gtk_popover_set_child(GTK_POPOVER(p->list_pop), nullptr);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(p->list_sw), !p->docked);   // as high as the tracks need
+    gtk_widget_set_vexpand(p->list_sw, p->docked);
+    if (p->docked) gtk_widget_remove_css_class(p->list_sw, "player-sheet");
+    else gtk_widget_add_css_class(p->list_sw, "player-sheet");           // the cover shows through
+    gtk_widget_set_size_request(p->list_sw, p->docked ? 420 : -1, p->docked ? 320 : -1);
+    if (p->docked) gtk_popover_set_child(GTK_POPOVER(p->list_pop), p->list_sw);
+    else gtk_revealer_set_child(GTK_REVEALER(p->list_rev), p->list_sw);
+    g_object_unref(p->list_sw);
+}
+
+void toggle_page(Player *p) {
+    if (list_open(p)) { reveal_list(p, false); return; }     // the list goes first
+    bool on = !gtk_revealer_get_reveal_child(GTK_REVEALER(p->page));
+    if (p->page_alone) gtk_widget_set_visible(p->page_box, on);
+    gtk_revealer_set_reveal_child(GTK_REVEALER(p->page), on);
+    gtk_widget_set_can_target(p->page, on);
+    fill_page(p);
+}
+
+// `pic`: the cover (nullptr = none). The page lies over it and does not change the size of the window.
+GtkWidget *build_page(Player *p, GtkWidget *pic) {
+    p->page_grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(p->page_grid), 18);
+    gtk_grid_set_row_spacing(GTK_GRID(p->page_grid), 6);
+    p->page_lyrics = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(p->page_lyrics), 0);
+    gtk_label_set_wrap(GTK_LABEL(p->page_lyrics), TRUE);
+    GtkWidget *in = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+    gtk_widget_set_margin_start(in, 20);
+    gtk_widget_set_margin_end(in, 20);
+    gtk_widget_set_margin_top(in, 16);
+    gtk_widget_set_margin_bottom(in, 16);
+    gtk_box_append(GTK_BOX(in), p->page_grid);
+    gtk_box_append(GTK_BOX(in), p->page_lyrics);
+    GtkWidget *sw = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), in);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_widget_add_css_class(sw, "player-sheet");        // the cover shows through
+    p->page = gtk_revealer_new();
+    gtk_widget_set_valign(p->page, GTK_ALIGN_END);
+    gtk_revealer_set_transition_type(GTK_REVEALER(p->page), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+    gtk_revealer_set_child(GTK_REVEALER(p->page), sw);
+    gtk_widget_set_can_target(p->page, FALSE);
+    p->page_alone = !pic;
+    if (!pic) {
+        pic = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_size_request(pic, -1, 300);
+    }
+    p->page_box = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(p->page_box), pic);
+    gtk_overlay_add_overlay(GTK_OVERLAY(p->page_box), p->page);
+    p->list_rev = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(p->list_rev), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+    gtk_widget_set_valign(p->list_rev, GTK_ALIGN_END);
+    gtk_widget_set_can_target(p->list_rev, FALSE);
+    g_signal_connect(p->list_rev, "notify::child-revealed", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer pp) {
+        auto *q = static_cast<Player *>(pp);             // open: the keys and the view at the track that plays
+        if (!gtk_revealer_get_child_revealed(GTK_REVEALER(o)) || !list_open(q)) return;
+        GtkListBoxRow *r = gtk_list_box_get_selected_row(GTK_LIST_BOX(q->list));
+        if (r) gtk_widget_grab_focus(GTK_WIDGET(r));
+    }), p);
+    gtk_overlay_add_overlay(GTK_OVERLAY(p->page_box), p->list_rev);
+    gtk_widget_set_visible(p->page_box, !p->page_alone);
+    for (GtkWidget *w : {p->page_box, p->top_rev}) {
+        GtkGesture *g = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(g), GDK_BUTTON_SECONDARY);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(g), GTK_PHASE_CAPTURE);
+        g_signal_connect(g, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double, double, gpointer pp) {
+            gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+            toggle_page(static_cast<Player *>(pp));
+        }), p);
+        gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(g));
+    }
+    return p->page_box;
 }
 
 std::set<Player *> g_live;
@@ -251,6 +457,14 @@ void handle_events(Player *p) {
                 p->title = *static_cast<char **>(prop->data);
                 update_info(p);
             }
+            break;
+        case 11:  // the artist in the tags (none: no data)
+            p->artist = prop->format == MPV_FORMAT_STRING && prop->data ? *static_cast<char **>(prop->data) : "";
+            update_info(p);
+            break;
+        case 12:  // the same of the track of a CUE sheet
+            p->chap_artist = prop->format == MPV_FORMAT_STRING && prop->data ? *static_cast<char **>(prop->data) : "";
+            update_info(p);
             break;
         case 7:   // playlist-pos
             if (prop->format == MPV_FORMAT_INT64) { p->pos = *static_cast<int64_t *>(prop->data); update_info(p); }
@@ -417,6 +631,12 @@ gboolean on_key(GtkEventControllerKey *, guint kv, guint, GdkModifierType st, gp
     // the music player: the same keys as in the main window (Settings → Player → Keys; main decides)
     if (p->audio && p == g_cur_audio && g_key_hook && g_key_hook(kv, st)) return TRUE;
     if (p->list_pop && gtk_widget_get_visible(p->list_pop)) return FALSE;   // the track list has the keys (Esc closes it)
+    if (list_open(p)) {                  // the list in the window: Esc closes it, the arrows and Enter are its own
+        if (kv == GDK_KEY_Escape) { reveal_list(p, false); return TRUE; }
+        for (guint k : {GDK_KEY_Up, GDK_KEY_Down, GDK_KEY_Page_Up, GDK_KEY_Page_Down, GDK_KEY_Home, GDK_KEY_End,
+                        GDK_KEY_Return, GDK_KEY_KP_Enter})
+            if (kv == k) return FALSE;
+    }
     if (kv == GDK_KEY_Escape && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SHIFT_MASK))) {
         // Esc: leaves full screen first, then closes the player (like every other OpusFM window).
         if (p->fullscreen) command(p, {"set", "fullscreen", "no"});
@@ -563,7 +783,9 @@ void sync_dock_host() {
 
 void dock(Player *p) {
     if (!g_dock_host || !p->audio || p->docked || !p->dock_box) return;
+    reveal_list(p, false);
     p->docked = true;
+    place_list(p);
     g_prefer_docked = true;
     if (g_dock_hook) g_dock_hook(true);
     g_object_ref(p->bar);
@@ -577,7 +799,7 @@ void dock(Player *p) {
     gtk_widget_set_visible(p->win, FALSE);
 }
 
-// The track list (Ctrl+P while music plays, P = playlist): the popover of the list button, in the dock or in the window.
+// The track list (Ctrl+P while music plays, P = playlist): the popover of the list button in the dock, over the cover in the window.
 void show_list(Player *p) {
     if (!p->list_btn) return;
     if (p->list_pop && gtk_widget_get_visible(p->list_pop)) {   // the same key again: the list goes (a toggle)
@@ -586,14 +808,18 @@ void show_list(Player *p) {
     }
     if (!p->docked) {
         gtk_window_present(GTK_WINDOW(p->win));
-        show_controls(p);                    // the bar with the button may be hidden
+        show_controls(p);
+        reveal_list(p, !list_open(p));
+        return;
     }
     gtk_menu_button_popup(GTK_MENU_BUTTON(p->list_btn));
 }
 
 void undock(Player *p) {
     if (!p->docked) return;
+    if (p->list_pop) gtk_popover_popdown(GTK_POPOVER(p->list_pop));
     p->docked = false;
+    place_list(p);
     g_prefer_docked = false;
     if (g_dock_hook) g_dock_hook(false);
     g_object_ref(p->bar);
@@ -690,6 +916,27 @@ void on_destroy(GtkWidget *, gpointer pp) {
     if (was_cur) g_cur_audio = nullptr;
     delete p;
     if (was_cur) notify_play();
+}
+
+// PERFORMER "…" or TITLE "…" (`what` with the space) at the head of a CUE sheet (before its first FILE); "" = none, or a text not in UTF-8.
+std::string cue_head(const std::string &cue, const char *what) {
+    gchar *text = nullptr;
+    if (!g_file_get_contents(cue.c_str(), &text, nullptr, nullptr)) return "";
+    std::string who;
+    gchar **lines = g_strsplit_set(text, "\r\n", -1);
+    for (gchar **l = lines; *l; ++l) {
+        std::string s = g_str_has_prefix(*l, "\xEF\xBB\xBF") ? *l + 3 : *l;
+        s.erase(0, s.find_first_not_of(" \t"));
+        if (g_ascii_strncasecmp(s.c_str(), "FILE ", 5) == 0) break;
+        if (g_ascii_strncasecmp(s.c_str(), what, std::strlen(what)) != 0) continue;
+        who = s.substr(std::strlen(what));
+        size_t a = who.find('"'), b = who.rfind('"');
+        if (a != std::string::npos && b > a) who = who.substr(a + 1, b - a - 1);
+        break;
+    }
+    g_strfreev(lines);
+    g_free(text);
+    return g_utf8_validate(who.c_str(), -1, nullptr) ? who : "";
 }
 
 // A CUE sheet often names a file that does not exist ("CDImage.wav" while the image is CDImage.flac). Then a copy of the
@@ -973,6 +1220,9 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     g_live.insert(p);
     if (path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0) p->files.push_back(path);   // a stream (yt-dlp)
     else if (path.size() > 4 && g_ascii_strcasecmp(path.c_str() + path.size() - 4, ".cue") == 0) {
+        p->cue_file = path;
+        p->cue_artist = cue_head(path, "PERFORMER ");
+        p->cue_album = cue_head(path, "TITLE ");
         p->files.push_back(resolve_cue(path));    // a CUE sheet is the whole album: its tracks are chapters
         p->start = 0;
     }
@@ -983,6 +1233,8 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     mpv_observe_property(h, 3, "pause", MPV_FORMAT_FLAG);
     mpv_observe_property(h, 4, "volume", MPV_FORMAT_DOUBLE);
     mpv_observe_property(h, 5, "media-title", MPV_FORMAT_STRING);
+    mpv_observe_property(h, 11, "metadata/by-key/Artist", MPV_FORMAT_STRING);
+    mpv_observe_property(h, 12, "chapter-metadata/by-key/performer", MPV_FORMAT_STRING);
     mpv_observe_property(h, 6, "fullscreen", MPV_FORMAT_FLAG);
     mpv_observe_property(h, 7, "playlist-pos", MPV_FORMAT_INT64);
     mpv_observe_property(h, 8, "playlist-count", MPV_FORMAT_INT64);
@@ -1036,6 +1288,10 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     } else {
         p->win = gtk_window_new();
         if (parent) gtk_window_set_transient_for(GTK_WINDOW(p->win), parent);
+        if (p->audio) {                          // music: the colours of the desktop
+            playercolors::use();
+            gtk_widget_add_css_class(p->win, "player-win");
+        }
         if (p->audio) gtk_window_set_default_size(GTK_WINDOW(p->win), 480, -1);
         else gtk_window_set_default_size(GTK_WINDOW(p->win), 1100, 680);
         gtk_window_set_title(GTK_WINDOW(p->win), "OpusFM player");
@@ -1117,6 +1373,15 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         gtk_widget_set_focusable(p->list_btn, FALSE);
         gtk_widget_set_tooltip_text(p->list_btn, "Track list (Ctrl+P)");
         gtk_box_append(GTK_BOX(bar), p->list_btn);
+        GtkGesture *lg = gtk_gesture_click_new();        // in the window the list opens over the cover, not in the popover
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(lg), GTK_PHASE_CAPTURE);
+        g_signal_connect(lg, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double, double, gpointer pp) {
+            auto *q = static_cast<Player *>(pp);
+            if (q->docked) return;
+            gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+            show_list(q);
+        }), p);
+        gtk_widget_add_controller(p->list_btn, GTK_EVENT_CONTROLLER(lg));
         if (g_dock_host) {
             p->dock_btn = tool_button("go-down-symbolic", "Dock into the main window (Ctrl+U)",
                                       G_CALLBACK(on_btn_dock), p);
@@ -1207,14 +1472,14 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
             if (q->chap_titles.size() > 1) mpv_set_property(q->h, "chapter", MPV_FORMAT_INT64, &idx);   // a track of the CUE
             else mpv_set_property(q->h, "playlist-pos", MPV_FORMAT_INT64, &idx);
             if (q->list_pop) gtk_popover_popdown(GTK_POPOVER(q->list_pop));
+            reveal_list(q, false);
         }), p);
         GtkWidget *sw = gtk_scrolled_window_new();
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), p->list);
-        gtk_widget_set_vexpand(sw, TRUE);
-        gtk_widget_set_size_request(sw, 420, 320);
-        // The list is a popover of the list button: the window itself never changes its size.
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        p->list_sw = sw;
+        // Docked, the list is a popover of the list button; in the window it lies over the cover (place_list).
         p->list_pop = gtk_popover_new();
-        gtk_popover_set_child(GTK_POPOVER(p->list_pop), sw);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(p->list_btn), p->list_pop);
         {   // the player's keys inside the open list too: Ctrl+P again hides it, Ctrl+arrows change the track …
             GtkEventController *lk = gtk_event_controller_key_new();
@@ -1232,8 +1497,10 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
             gtk_picture_set_can_shrink(GTK_PICTURE(pic), TRUE);
             gtk_picture_set_content_fit(GTK_PICTURE(pic), GTK_CONTENT_FIT_CONTAIN);
             gtk_widget_set_size_request(pic, -1, 300);
-            gtk_box_append(GTK_BOX(box), pic);
+            gtk_box_append(GTK_BOX(box), build_page(p, pic));
         }
+        else gtk_box_append(GTK_BOX(box), build_page(p, nullptr));
+        place_list(p);
         gtk_box_append(GTK_BOX(box), p->area);
         gtk_box_append(GTK_BOX(box), p->revealer);
         content = box;

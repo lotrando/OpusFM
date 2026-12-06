@@ -35,6 +35,8 @@ std::function<void()> shell_action_on(const Env &env, const std::string &command
                                       const std::string &file, std::string *why);
 
 // A ready shell command with the progress window (it shows the "NN%" of the output); both listers are read again at the end.
-void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name);
+// `fail_title`: what the message says when it fails, with only the lines of the output that start with "! " in it.
+void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name,
+                  const std::string &fail_title = "");
 
 } // namespace shellcmd
