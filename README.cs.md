@@ -180,7 +180,7 @@ Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colors → Bo
 |---|---|
 | F5 | kopírovat výběr do druhého panelu |
 | F6 | přesunout výběr do druhého panelu |
-| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části; u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), Cancel řadu ukončí |
+| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části, **a_b** změní mezery na podtržítka, **_ ↔ -** prohodí podtržítka a pomlčky, **Clean** odstraní diakritiku (č → c) a divné znaky a zdvojené mezery / podtržítka / tečky udělá jednou, **↺** vrátí jméno, jak bylo; **Alt+1 … Alt+7** je stisknou v jejich pořadí bez myši (i v Move as / Copy as); u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), Cancel řadu ukončí |
 | Shift+F6 | [hromadné přejmenování](#hromadné-přejmenování) |
 | F7 | nová složka |
 | F8, Shift+Delete | smazat natrvalo (vždy se ptá) |

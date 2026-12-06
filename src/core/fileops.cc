@@ -4,6 +4,7 @@
 #include "sizefmt.hh"
 #include "filepanel.hh"
 #include <cmath>
+#include <cstring>
 #include <utility>
 #include "dlgframe.hh"
 #include "taskbar.hh"
@@ -262,8 +263,8 @@ int ext_start(const std::string &name) {
     return static_cast<int>(g_utf8_strlen(name.c_str(), static_cast<gssize>(dot)));
 }
 
-// abc / ABC / Abc of the rename dialog: the letters of the selected part of the name (none selected: the name
-// without its extension); the part stays selected.
+// abc / ABC / Abc / a_b / _ ↔ - / Clean of the rename dialog: the selected part of the name (none selected: the
+// name without its extension); the part stays selected.
 void on_case_clicked(GtkButton *btn, gpointer p) {
     auto *e = GTK_EDITABLE(p);
     int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "mode"));
@@ -281,6 +282,31 @@ void on_case_clicked(GtkButton *btn, gpointer p) {
         gchar *r = mode == 1 ? g_utf8_strdown(part.c_str(), -1) : g_utf8_strup(part.c_str(), -1);
         out = r;
         g_free(r);
+    } else if (mode == 4) {                  // spaces -> underscores
+        out = part;
+        for (char &ch : out)
+            if (ch == ' ') ch = '_';
+    } else if (mode == 5) {                  // underscores <-> dashes (each click swaps them)
+        out = part;
+        for (char &ch : out)
+            ch = ch == '_' ? '-' : ch == '-' ? '_' : ch;
+    } else if (mode == 6) {                  // Clean: no diacritics, no odd characters, no doubled separators
+        gchar *ascii = g_str_to_ascii(part.c_str(), "C");        // č -> c, ü -> u, ß -> ss
+        std::string kept;
+        for (const char *q = ascii; *q; ++q) {
+            char ch = *q;
+            if (g_ascii_isalnum(ch) || std::strchr(" ._-()[]+,", ch)) kept += ch;
+            else if (ch == '&') kept += "and";
+            else if (!kept.empty() && kept.back() != ' ') kept += ' ';    // an odd character: a space
+        }
+        g_free(ascii);
+        for (char ch : kept) {               // doubled spaces / underscores / dots / dashes: one
+            if (!out.empty() && ch == out.back() && std::strchr(" _.-", ch)) continue;
+            out += ch;
+        }
+        size_t b0 = out.find_first_not_of(" _"), e0 = out.find_last_not_of(" _");
+        out = b0 == std::string::npos ? std::string() : out.substr(b0, e0 - b0 + 1);
+        if (out.empty()) out = part;         // nothing would be left: keep it
     } else {                                 // Capitalize Words
         bool start = true;
         for (const gchar *q = part.c_str(); *q; q = g_utf8_next_char(q)) {
@@ -399,15 +425,55 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
         struct CaseBtn { const char *label, *tip; int mode; };
         static const CaseBtn kCase[] = {{"abc", "lower case (the selected part; Tab chooses it)", 1},
                                         {"ABC", "UPPER CASE (the selected part; Tab chooses it)", 2},
-                                        {"Abc", "Capitalize Words (the selected part; Tab chooses it)", 3}};
+                                        {"Abc", "Capitalize Words (the selected part; Tab chooses it)", 3},
+                                        {"a_b", "Spaces to underscores (the selected part; Tab chooses it)", 4},
+                                        {"_ ↔ -", "Underscores to dashes and dashes to underscores, each click swaps "
+                                                  "them (the selected part; Tab chooses it)", 5},
+                                        {"Clean", "Clean the name: no diacritics (č → c), odd characters removed, "
+                                                  "doubled spaces / underscores / dots / dashes made one, none at "
+                                                  "the ends (the selected part; Tab chooses it)", 6}};
         for (const CaseBtn &c : kCase) {
             GtkWidget *b = gtk_button_new_with_label(c.label);
             gtk_widget_set_focusable(b, FALSE);          // the field keeps the keys and its selection
-            gtk_widget_set_tooltip_text(b, c.tip);
+            gchar *tip = g_strdup_printf("%s - Alt+%d", c.tip, c.mode);
+            gtk_widget_set_tooltip_text(b, tip);
+            g_free(tip);
             g_object_set_data(G_OBJECT(b), "mode", GINT_TO_POINTER(c.mode));
             g_signal_connect(b, "clicked", G_CALLBACK(on_case_clicked), dlg->entry);
             gtk_box_append(GTK_BOX(cr), b);
         }
+        // ↺: the name as it was when the window opened
+        GtkWidget *orig = gtk_button_new_from_icon_name("edit-undo-symbolic");
+        gtk_widget_set_focusable(orig, FALSE);
+        gtk_widget_set_tooltip_text(orig, "The name as it was - Alt+7");
+        g_object_set_data_full(G_OBJECT(orig), "orig", g_strdup(init_text.c_str()), g_free);
+        g_signal_connect(orig, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer p) {
+            auto *e = GTK_EDITABLE(p);
+            const char *o = static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "orig"));
+            std::string t = o ? o : "";
+            gtk_editable_set_text(e, t.c_str());
+            int x = ext_start(t);
+            gtk_editable_select_region(e, 0, x > 0 ? x : -1);
+            gtk_widget_grab_focus(GTK_WIDGET(e));
+        }), dlg->entry);
+        gtk_box_append(GTK_BOX(cr), orig);
+        // Alt+1 … Alt+7: the buttons in their order (the field keeps the focus and its selection)
+        GtkEventController *ak = gtk_event_controller_key_new();
+        gtk_event_controller_set_propagation_phase(ak, GTK_PHASE_CAPTURE);
+        g_signal_connect(ak, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType st,
+                                                           gpointer p) -> gboolean {
+            if (!(st & GDK_ALT_MASK) || (st & (GDK_CONTROL_MASK | GDK_SHIFT_MASK))) return FALSE;
+            int n = -1;
+            if (kv >= GDK_KEY_1 && kv <= GDK_KEY_9) n = static_cast<int>(kv - GDK_KEY_1);
+            else if (kv >= GDK_KEY_KP_1 && kv <= GDK_KEY_KP_9) n = static_cast<int>(kv - GDK_KEY_KP_1);
+            if (n < 0) return FALSE;
+            GtkWidget *b = gtk_widget_get_first_child(GTK_WIDGET(p));
+            for (int i = 0; b && i < n; ++i) b = gtk_widget_get_next_sibling(b);
+            if (!b || !GTK_IS_BUTTON(b)) return FALSE;
+            gtk_widget_activate(b);              // pressed for a moment (seen), then its "clicked"
+            return TRUE;
+        }), cr);
+        gtk_widget_add_controller(dlg->entry, ak);
         GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         gtk_widget_set_hexpand(gap, TRUE);
         gtk_box_prepend(GTK_BOX(row), gap);

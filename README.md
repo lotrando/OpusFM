@@ -184,7 +184,7 @@ be set like a button's (Settings → Colors → Bottom bar).
 |---|---|
 | F5 | copy the selection into the other lister |
 | F6 | move the selection into the other lister |
-| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part; `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), Cancel ends |
+| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part, **a_b** turns spaces into underscores, **_ ↔ -** swaps underscores and dashes, **Clean** removes diacritics (č → c) and odd characters and makes doubled spaces / underscores / dots one, **↺** brings the name back as it was; **Alt+1 … Alt+7** press them in their order without the mouse (also in Move as / Copy as); `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), Cancel ends |
 | Shift+F6 | [batch rename](#batch-rename) |
 | F7 | new folder (functions `new_file` / `new_file_edit` make a new file) |
 | F8, Shift+Delete | delete for good (always asks) |
