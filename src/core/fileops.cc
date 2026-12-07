@@ -196,6 +196,8 @@ void choose(GtkWindow *parent, const std::string &title, const std::string &deta
 }
 
 struct TextDialog {
+    std::shared_ptr<NameOps> ops;        // several files in a row: the letters buttons that are on (null = one file)
+    std::string base, made;              // the name before / after them
     GtkWidget *win = nullptr;
     GtkWidget *entry = nullptr;
     std::function<void(const std::string &)> cb;
@@ -263,21 +265,9 @@ int ext_start(const std::string &name) {
     return static_cast<int>(g_utf8_strlen(name.c_str(), static_cast<gssize>(dot)));
 }
 
-// abc / ABC / Abc / a_b / _ ↔ - / Clean of the rename dialog: the selected part of the name (none selected: the
-// name without its extension); the part stays selected.
-void on_case_clicked(GtkButton *btn, gpointer p) {
-    auto *e = GTK_EDITABLE(p);
-    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "mode"));
-    std::string t = gtk_editable_get_text(e);
-    int a = 0;
-    int b = 0;
-    if (!gtk_editable_get_selection_bounds(e, &a, &b)) {   // nothing selected: the name without its extension
-        a = 0;
-        int x = ext_start(t);
-        b = x > 0 ? x : static_cast<int>(g_utf8_strlen(t.c_str(), -1));
-    }
-    const char *pa = g_utf8_offset_to_pointer(t.c_str(), a), *pb = g_utf8_offset_to_pointer(t.c_str(), b);
-    std::string part(pa, static_cast<size_t>(pb - pa)), out;
+// abc / ABC / Abc / a_b / _ ↔ - / Clean of the rename dialog (mode 1 … 6) on one part of a name
+std::string change_letters(const std::string &part, int mode) {
+    std::string out;
     if (mode == 1 || mode == 2) {
         gchar *r = mode == 1 ? g_utf8_strdown(part.c_str(), -1) : g_utf8_strup(part.c_str(), -1);
         out = r;
@@ -317,9 +307,88 @@ void on_case_clicked(GtkButton *btn, gpointer p) {
             start = ch == ' ' || ch == '_' || ch == '-' || ch == '.';
         }
     }
-    std::string nt = std::string(t.c_str(), static_cast<size_t>(pa - t.c_str())) + out + std::string(pb);
-    gtk_editable_set_text(e, nt.c_str());
-    gtk_editable_select_region(e, a, a + static_cast<int>(g_utf8_strlen(out.c_str(), -1)));
+    return out;
+}
+
+// The part of a name in characters: 0 the name without its extension, 1 the extension (without its dot), 2 everything
+bool part_range(const std::string &t, int part, int &a, int &b) {
+    int len = static_cast<int>(g_utf8_strlen(t.c_str(), -1));
+    int x = ext_start(t);
+    if (part == 1 && x <= 0) return false;
+    a = part == 1 ? x + 1 : 0;
+    b = part == 0 && x > 0 ? x : len;
+    return true;
+}
+
+std::string change_range(const std::string &t, int a, int b, int mode, int *new_len = nullptr) {
+    const char *pa = g_utf8_offset_to_pointer(t.c_str(), a), *pb = g_utf8_offset_to_pointer(t.c_str(), b);
+    std::string out = change_letters(std::string(pa, static_cast<size_t>(pb - pa)), mode);
+    if (new_len) *new_len = static_cast<int>(g_utf8_strlen(out.c_str(), -1));
+    return std::string(t.c_str(), static_cast<size_t>(pa - t.c_str())) + out + std::string(pb);
+}
+
+std::string apply_name_ops(std::string t, const NameOps &ops) {
+    int a = 0;
+    int b = 0;
+    for (const auto &[mode, part] : ops)
+        if (part_range(t, part, a, b)) t = change_range(t, a, b, mode);
+    return t;
+}
+
+// Several files in a row: the buttons switched on are highlighted
+void show_name_ops(GtkWidget *row, const NameOps &ops) {
+    for (GtkWidget *b = gtk_widget_get_first_child(row); b; b = gtk_widget_get_next_sibling(b)) {
+        int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "mode"));
+        bool on = mode && std::any_of(ops.begin(), ops.end(), [mode](const auto &o) { return o.first == mode; });
+        if (on) gtk_widget_add_css_class(b, "suggested-action");
+        else gtk_widget_remove_css_class(b, "suggested-action");
+    }
+}
+
+// A letters button: the selected part of the name (none selected: the name without its extension); the part stays
+// selected. Several files in a row: the button stays on for the next ones too, until it is clicked again (a piece
+// selected by hand, e.g. one word, is changed once only: the next names do not have it).
+void on_case_clicked(GtkButton *btn, gpointer p) {
+    auto *d = static_cast<TextDialog *>(p);
+    auto *e = GTK_EDITABLE(d->entry);
+    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "mode"));
+    std::string t = gtk_editable_get_text(e);
+    int a = 0;
+    int b = 0;
+    if (!gtk_editable_get_selection_bounds(e, &a, &b)) part_range(t, 0, a, b);
+    int part = -1;
+    for (int i = 0; i < 3 && part < 0; ++i) {
+        int x = 0;
+        int y = 0;
+        if (part_range(t, i, x, y) && x == a && y == b) part = i;
+    }
+    int n = 0;
+    if (!d->ops || part < 0) {
+        gtk_editable_set_text(e, change_range(t, a, b, mode, &n).c_str());
+        gtk_editable_select_region(e, a, a + n);
+    } else {
+        NameOps &ops = *d->ops;
+        const std::pair<int, int> op(mode, part);
+        auto it = std::find(ops.begin(), ops.end(), op);
+        bool off = it != ops.end();
+        if (off) {
+            ops.erase(it);
+        } else {
+            if (mode <= 3)                   // abc, ABC, Abc: one of them
+                ops.erase(std::remove_if(ops.begin(), ops.end(), [part](const auto &o) {
+                    return o.first <= 3 && (o.second == part || part == 2 || o.second == 2);
+                }), ops.end());
+            ops.push_back(op);
+        }
+        if (t == d->made) {                  // nothing typed by hand: made again from the file's own name
+            gtk_editable_set_text(e, apply_name_ops(d->base, ops).c_str());
+            d->made = gtk_editable_get_text(e);
+        } else if (!off || mode == 5) {      // typed: only this change (switched off: the typed name stays)
+            gtk_editable_set_text(e, change_range(t, a, b, mode).c_str());
+        }
+        if (part_range(gtk_editable_get_text(e), part, a, b)) gtk_editable_select_region(e, a, b);
+        show_name_ops(gtk_widget_get_parent(GTK_WIDGET(btn)), ops);
+    }
     gtk_widget_grab_focus(GTK_WIDGET(e));
 }
 
@@ -333,8 +402,10 @@ bool asks_file_name(const char *title) {
 }
 
 void ask_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
-              std::function<void(const std::string &)> cb, bool allow_empty = false, const std::string &history = "") {
+              std::function<void(const std::string &)> cb, bool allow_empty = false, const std::string &history = "",
+              std::shared_ptr<NameOps> ops = nullptr) {
     auto *dlg = new TextDialog;
+    dlg->ops = std::move(ops);
     dlg->cb = std::move(cb);
     dlg->allow_empty = allow_empty;
     dlg->hkey = history;
@@ -376,7 +447,10 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
             gtk_editable_insert_text(e, s.c_str(), static_cast<int>(s.size()), pos);
         }), dlg->entry);
     }
+    dlg->base = init_text;
+    if (dlg->ops) init_text = apply_name_ops(init_text, *dlg->ops);
     gtk_editable_set_text(GTK_EDITABLE(dlg->entry), init_text.c_str());
+    dlg->made = gtk_editable_get_text(GTK_EDITABLE(dlg->entry));
     gtk_entry_set_activates_default(GTK_ENTRY(dlg->entry), TRUE);
     GtkWidget *hist_btn = nullptr;
     if (!dlg->hist.empty()) {
@@ -457,11 +531,12 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
         for (const CaseBtn &c : kCase) {
             GtkWidget *b = gtk_button_new_with_label(c.label);
             gtk_widget_set_focusable(b, FALSE);          // the field keeps the keys and its selection
-            gchar *tip = g_strdup_printf("%s - Alt+%d", c.tip, c.mode);
+            gchar *tip = g_strdup_printf("%s - Alt+%d%s", c.tip, c.mode,
+                                         dlg->ops ? "\nStays on for the next files; click again = off" : "");
             gtk_widget_set_tooltip_text(b, tip);
             g_free(tip);
             g_object_set_data(G_OBJECT(b), "mode", GINT_TO_POINTER(c.mode));
-            g_signal_connect(b, "clicked", G_CALLBACK(on_case_clicked), dlg->entry);
+            g_signal_connect(b, "clicked", G_CALLBACK(on_case_clicked), dlg);
             gtk_box_append(GTK_BOX(cr), b);
         }
         // ↺: the name as it was when the window opened
@@ -480,6 +555,7 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
             gtk_widget_grab_focus(GTK_WIDGET(e));
         }), dlg->entry);
         gtk_box_append(GTK_BOX(cr), orig);
+        if (dlg->ops) show_name_ops(cr, *dlg->ops);
         // Alt+1 … Alt+7: the buttons in their order (the field keeps the focus and its selection)
         GtkEventController *ak = gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(ak, GTK_PHASE_CAPTURE);
@@ -1502,8 +1578,9 @@ void Job::finish() {
 // ---------------------------------------------------------------------------
 
 void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
-                 std::function<void(const std::string &)> cb, bool allow_empty, const std::string &history) {
-    ask_text(parent, title, prompt, initial, std::move(cb), allow_empty, history);
+                 std::function<void(const std::string &)> cb, bool allow_empty, const std::string &history,
+                 std::shared_ptr<NameOps> ops) {
+    ask_text(parent, title, prompt, initial, std::move(cb), allow_empty, history, std::move(ops));
 }
 
 void set_underscores(bool on) { g_underscores = on; }
@@ -1668,6 +1745,7 @@ void rename_file(GFile *file, GtkWindow *parent, std::function<void(const std::s
 // Several files one after another: "Rename (2 of 3)", Enter renames and goes on to the next (the name as it was:
 // left as it is); Cancel / Esc ends the row (the files renamed so far stay so).
 struct RenameRow {
+    std::shared_ptr<NameOps> ops = std::make_shared<NameOps>();   // the letters buttons that are on
     std::vector<GFile *> files;
     size_t at = 0;
     GtkWindow *parent = nullptr;
@@ -1690,7 +1768,7 @@ void rename_next(const std::shared_ptr<RenameRow> &row) {
             std::unique_ptr<std::shared_ptr<RenameRow>> r(static_cast<std::shared_ptr<RenameRow> *>(p));
             rename_next(*r);
         }, new std::shared_ptr<RenameRow>(row));
-    });
+    }, false, "", row->ops);
     g_free(base);
 }
 

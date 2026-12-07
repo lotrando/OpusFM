@@ -47,7 +47,8 @@ void open_log(bool keep_previous) {
     g_mkdir_with_parents(dir().c_str(), 0700);
     std::string cur = dbg::log_path();
     if (keep_previous && g_file_test(cur.c_str(), G_FILE_TEST_EXISTS)) g_rename(cur.c_str(), dbg::previous_log_path().c_str());
-    g_file = std::fopen(cur.c_str(), keep_previous ? "w" : "a");
+    if (keep_previous) g_remove(cur.c_str());
+    g_file = std::fopen(cur.c_str(), "a");           // "a": two running ones do not write over each other
 }
 
 // A crash: the place in the code into the log (async-signal-safe calls only), then the default end (core dump …).
@@ -82,6 +83,22 @@ bool opusfm_alive(long pid) {
     return alive;
 }
 
+// Does any other OpusFM run? The one of the mark may have quit while a later one (without a mark) runs on: its log
+// must not be moved away either (reports #21, #22 came with the log of another run).
+bool any_opusfm_alive() {
+    GDir *d = g_dir_open("/proc", 0, nullptr);
+    if (!d) return false;
+    bool alive = false;
+    while (const char *n = alive ? nullptr : g_dir_read_name(d)) {
+        if (!g_ascii_isdigit(*n)) continue;
+        GStatBuf st;
+        std::string path = std::string("/proc/") + n;
+        if (g_stat(path.c_str(), &st) == 0 && st.st_uid == getuid()) alive = opusfm_alive(std::atol(n));
+    }
+    g_dir_close(d);
+    return alive;
+}
+
 }  // namespace
 
 namespace dbg {
@@ -103,7 +120,7 @@ void start(const std::string &version, const std::string &parts) {
     }
     g_free(old);
     // a second OpusFM keeps the log of the first one (it writes after it, without the old run's log moved away)
-    open_log(!other_alive);
+    open_log(!other_alive && !any_opusfm_alive());
     gchar *pid = g_strdup_printf("%ld\n", static_cast<long>(getpid()));
     if (!other_alive) g_file_set_contents(g_mark.c_str(), pid, -1, nullptr);
     g_free(pid);

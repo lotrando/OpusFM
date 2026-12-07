@@ -185,7 +185,7 @@ be set like a button's (Settings → Colors → Bottom bar).
 |---|---|
 | F5 | copy the selection into the other lister |
 | F6 | move the selection into the other lister |
-| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part, **a_b** turns spaces into underscores, **_ ↔ -** swaps underscores and dashes, **Clean** removes diacritics (č → c) and odd characters and makes doubled spaces / underscores / dots one, **↺** brings the name back as it was; Settings → General → *Underscores in names* turns spaces into underscores by itself (new file, new directory, rename, copy / move as); **Alt+1 … Alt+7** press them in their order without the mouse (also in Move as / Copy as); `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), Cancel ends |
+| F2 | rename: the name is selected (not the extension); **Tab** selects the extension, then the whole name, then the name again (Shift+Tab back); **abc / ABC / Abc** change the letters of the selected part, **a_b** turns spaces into underscores, **_ ↔ -** swaps underscores and dashes, **Clean** removes diacritics (č → c) and odd characters and makes doubled spaces / underscores / dots one, **↺** brings the name back as it was; Settings → General → *Underscores in names* turns spaces into underscores by itself (new file, new directory, rename, copy / move as); **Alt+1 … Alt+7** press them in their order without the mouse (also in Move as / Copy as); `archive.tar.gz` counts `tar.gz` as its extension. **More files selected:** one after another ("Rename (2 of 3)"): Enter renames and goes on (unchanged = left as it is), a button (abc, Abc, Clean …) clicked stays highlighted and changes the following names too, a second click switches it off (also in Copy / Move as); Cancel ends |
 | Shift+F6 | [batch rename](#batch-rename) |
 | F7 | new folder (functions `new_file` / `new_file_edit` make a new file) |
 | F8, Shift+Delete | delete for good (always asks) |
@@ -411,10 +411,10 @@ A new note left empty is not kept. The notes are in `~/.config/opusfm/notes/`.
 ### Magnet links
 
 The **+** of the Torrents tab adds a magnet link (one in the clipboard is already in the field). A magnet clicked
-in a web page of OpusFM goes straight to Transmission. *Open magnet links and .torrent files with OpusFM*
+in a web page of OpusFM goes to Transmission too. *Open magnet links and .torrent files with OpusFM*
 (Settings → Services → Torrents) makes OpusFM the program of the system for magnet links and .torrent files: one
-clicked in Firefox, Tox … is added to Transmission without a window, and a desktop notification says what happened
-("Torrent added: name"). In Firefox: Settings → Applications → *BitTorrent seed file* → *Use system default* (or
+clicked in Firefox, Tox … is added to Transmission (only the window with its files, see *Torrents*, opens), and a
+desktop notification says what happened ("Torrent added: name"). In Firefox: Settings → Applications → *BitTorrent seed file* → *Use system default* (or
 OpusFM), else Firefox only downloads the .torrent file.
 
 ## Undo
@@ -494,7 +494,11 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   whose line goes round with the progress, or nothing; the last two give one line per torrent, as high as a lister row
   (Row spacing). The ring, the bar and the texts of the row are **green** when complete, **orange** while downloading and
   **red** on an error.
-- **Right click** on a torrent: a menu with Resume, Pause, **Verify local data** (Transmission reads the files
+- **Choose what to download:** a torrent being added shows its files and folders with check boxes (Space or a click;
+  a folder switches all its files; *All* / *None*); **Download** starts only the checked ones, **Cancel** takes the
+  torrent away again. A magnet link first looks for its list of files (*Download all* does not wait for it). A torrent
+  with one file starts at once. Later: right click → **Choose files…**
+- **Right click** on a torrent: a menu with Resume, Pause, **Choose files…**, **Verify local data** (Transmission reads the files
   again and compares them with the torrent; damaged or missing parts download again, the row shows
   "Checking … %"), **Priority: High / Normal / Low** (the higher ones get more of the line), Open folder and Remove.
 - **Space** pauses / resumes, **Delete / F8** removes (with or without the data), **Enter** opens the torrent's

@@ -181,7 +181,7 @@ Barvu pozadí a textu jde nastavit jako u tlačítka (Settings → Colors → Bo
 |---|---|
 | F5 | kopírovat výběr do druhého panelu |
 | F6 | přesunout výběr do druhého panelu |
-| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části, **a_b** změní mezery na podtržítka, **_ ↔ -** prohodí podtržítka a pomlčky, **Clean** odstraní diakritiku (č → c) a divné znaky a zdvojené mezery / podtržítka / tečky udělá jednou, **↺** vrátí jméno, jak bylo; Settings → General → *Underscores in names* mění mezery na podtržítka samo (nový soubor, složka, přejmenování, Copy / Move as); **Alt+1 … Alt+7** je stisknou v jejich pořadí bez myši (i v Move as / Copy as); u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), Cancel řadu ukončí |
+| F2 | přejmenovat: označený je název (bez přípony); **Tab** označí příponu, pak celé jméno, pak zase název (Shift+Tab zpět); **abc / ABC / Abc** změní velikost písmen označené části, **a_b** změní mezery na podtržítka, **_ ↔ -** prohodí podtržítka a pomlčky, **Clean** odstraní diakritiku (č → c) a divné znaky a zdvojené mezery / podtržítka / tečky udělá jednou, **↺** vrátí jméno, jak bylo; Settings → General → *Underscores in names* mění mezery na podtržítka samo (nový soubor, složka, přejmenování, Copy / Move as); **Alt+1 … Alt+7** je stisknou v jejich pořadí bez myši (i v Move as / Copy as); u `archiv.tar.gz` se za příponu bere `tar.gz`. **Víc označených souborů:** postupně po jednom („Rename (2 of 3)“): Enter přejmenuje a jde na další (beze změny = soubor zůstane), stisknuté tlačítko (abc, Abc, Clean …) zůstane zvýrazněné a upraví i další jména, druhé kliknutí ho vypne (i v Copy / Move as); Cancel řadu ukončí |
 | Shift+F6 | [hromadné přejmenování](#hromadné-přejmenování) |
 | F7 | nová složka |
 | F8, Shift+Delete | smazat natrvalo (vždy se ptá) |
@@ -410,9 +410,9 @@ Nová poznámka, která zůstane prázdná, se neuloží. Poznámky jsou v `~/.c
 ### Magnet linky
 
 Tlačítko **+** v záložce Torrents přidá magnet link (ten ze schránky je už v poli). Magnet, na který klikneš na
-webové stránce v OpusFM, jde rovnou do Transmission. Volba *Open magnet links and .torrent files with OpusFM*
+webové stránce v OpusFM, jde do Transmission také. Volba *Open magnet links and .torrent files with OpusFM*
 (Settings → Services → Torrents) udělá z OpusFM program systému pro magnet linky i soubory .torrent: kliknutý ve
-Firefoxu, v Toxu … se přidá do Transmission bez okna a upozornění na ploše řekne, co se stalo („Torrent added:
+Firefoxu, v Toxu … se přidá do Transmission (otevře se jen okno s jeho soubory, viz *Torrenty*) a upozornění na ploše řekne, co se stalo („Torrent added:
 název“). Ve Firefoxu: Nastavení → Aplikace → *BitTorrent seed file* → *Použít výchozí aplikaci systému* (nebo
 OpusFM), jinak Firefox soubor .torrent jen stáhne.
 
@@ -496,7 +496,11 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   vyplňuje dokola, nebo nic; poslední dvě dávají jeden řádek
   na torrent, vysoký stejně jako řádek listeru (Row spacing). Prstenec, pruh i texty řádku jsou **zelené**, když je
   torrent stažený, **oranžové** při stahování a **červené** při chybě.
-- **Pravé tlačítko** na torrentu: menu Resume, Pause, **Verify local data** (Transmission znovu přečte soubory
+- **Výběr, co stáhnout:** přidávaný torrent ukáže své soubory a složky se zaškrtávátky (mezerník nebo klik; složka
+  přepne všechny své soubory; *All* / *None*). **Download** stáhne jen zaškrtnuté, **Cancel** torrent zase odebere.
+  Magnet si seznam souborů nejdřív hledá (*Download all* na něj nečeká). Torrent s jedním souborem se spustí hned.
+  Později: pravé tlačítko → **Choose files…**
+- **Pravé tlačítko** na torrentu: menu Resume, Pause, **Choose files…**, **Verify local data** (Transmission znovu přečte soubory
   a porovná je s torrentem; poškozené nebo chybějící části se stáhnou znovu, řádek ukazuje „Checking … %“),
   **Priority: High / Normal / Low** (vyšší dostanou víc z rychlosti linky), Open folder a Remove.
 - **Mezerník** pozastaví / spustí vybrané, **Delete** je odebere (s daty, nebo bez nich), **Enter / dvojklik** otevře

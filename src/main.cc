@@ -409,7 +409,8 @@ void op_symlink(FilePanel &src, FilePanel &dst) {
 }
 
 // Copy As: every selected entry is copied to the other panel under a name asked for (one question after another).
-void copy_as_next(std::shared_ptr<std::vector<GFile *>> items, size_t idx, FilePanel *sp, FilePanel *dp, fileops::Kind kind) {
+void copy_as_next(std::shared_ptr<std::vector<GFile *>> items, size_t idx, FilePanel *sp, FilePanel *dp, fileops::Kind kind,
+                  std::shared_ptr<fileops::NameOps> ops) {
     if (idx >= items->size()) {
         for (GFile *f : *items) g_object_unref(f);
         return;
@@ -419,15 +420,15 @@ void copy_as_next(std::shared_ptr<std::vector<GFile *>> items, size_t idx, FileP
     g_free(base);
     std::string prompt = std::string(kind == fileops::Kind::Move ? "Move as (" : "Copy as (") + std::to_string(idx + 1) + " of " + std::to_string(items->size()) + "):";
     fileops::prompt_text(sp->window(), kind == fileops::Kind::Move ? "Move as" : "Copy as", prompt.c_str(), initial.c_str(),
-        [items, idx, sp, dp, kind](const std::string &name) {
-            fileops::copy_as((*items)[idx], name, dp->current_dir(), sp->window(), [items, idx, sp, dp, kind] {
+        [items, idx, sp, dp, kind, ops](const std::string &name) {
+            fileops::copy_as((*items)[idx], name, dp->current_dir(), sp->window(), [items, idx, sp, dp, kind, ops] {
                 if (dp != sp) dp->reload();
                 else touched(dp);                    // the same folder (a duplicate): the monitor shows it
                 if (kind == fileops::Kind::Move && dp != sp) touched(sp);
                 refocus();
-                copy_as_next(items, idx + 1, sp, dp, kind);
+                copy_as_next(items, idx + 1, sp, dp, kind, ops);
             }, kind);
-        });
+        }, false, "", ops);
 }
 
 void op_copy_as(FilePanel &src, FilePanel &dst, fileops::Kind kind = fileops::Kind::Copy) {
@@ -438,7 +439,8 @@ void op_copy_as(FilePanel &src, FilePanel &dst, fileops::Kind kind = fileops::Ki
         fileops::show_message(src.window(), "Nothing selected", "Select one or more entries first.");
         return;
     }
-    copy_as_next(std::make_shared<std::vector<GFile *>>(std::move(files)), 0, &src, &dst, kind);
+    auto ops = files.size() > 1 ? std::make_shared<fileops::NameOps>() : nullptr;   // abc / ABC … stay on for the row
+    copy_as_next(std::make_shared<std::vector<GFile *>>(std::move(files)), 0, &src, &dst, kind, ops);
 }
 
 // New file: asks for the name, creates it empty in the folder of the lister, puts the cursor on it; edit = then F4.
@@ -7997,8 +7999,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
     torrentpane::on_reconnect([] { torrent_server(true); });
     webview::on_magnet([](const std::string &uri) {         // a magnet clicked in a web page of OpusFM
         torrent_server(false);
-        torrentpane::add_link(uri, [](bool ok, const std::string &msg) {
-            fileops::show_message(active_panel().window(), ok ? "Torrent" : "Torrent not added", msg);
+        torrentpane::add_link(uri, active_panel().window(), [](bool ok, const std::string &msg) {
+            if (!msg.empty()) fileops::show_message(active_panel().window(), ok ? "Torrent" : "Torrent not added", msg);
         });
     });
     torrentpane::setup([](FilePanel *tab, const std::string &path) {
@@ -8410,7 +8412,22 @@ int add_magnet_cli(const char *link) {
     std::string pass = connections::has_keyring() ? connections::secret_lookup("torrent") : c.torrent_pass;
     torrentpane::set_server(c.torrent_url, c.torrent_user, pass);
     std::string msg;
-    bool ok = torrentpane::add_link_sync(link, &msg);
+    bool ok = false;
+    if (torrentpane::available() && gtk_init_check()) {   // the window with its files, then the answer
+        struct Ctx { GMainLoop *loop; bool *ok; std::string *msg; bool over; };
+        Ctx ctx{g_main_loop_new(nullptr, FALSE), &ok, &msg, false};
+        torrentpane::add_link(link, nullptr, [&ctx](bool o, const std::string &m) {
+            *ctx.ok = o;
+            *ctx.msg = m;
+            ctx.over = true;
+            g_main_loop_quit(ctx.loop);
+        });
+        if (!ctx.over) g_main_loop_run(ctx.loop);
+        g_main_loop_unref(ctx.loop);
+        if (ok && msg.empty()) return 0;                  // cancelled
+    } else {
+        ok = torrentpane::add_link_sync(link, &msg);
+    }
     // the desktop's notification (swaync, mako, GNOME …): straight over D-Bus, notify-send only if that fails
     const char *title = ok ? "Torrent added" : "Torrent not added";
     bool shown = false;
@@ -8491,6 +8508,8 @@ std::string built_parts() {
 int main(int argc, char **argv) {
     g_log_set_writer_func(quiet_log_writer, nullptr, nullptr);
     g_setenv("MESA_VK_IGNORE_CONFORMANCE_WARNING", "1", FALSE);   // Mesa's warning (a value set by the user wins)
+    // WebKit draws by a timer, not by the vblank of a monitor (which may disconnect in its sleep)
+    g_setenv("WEBKIT_FORCE_VBLANK_TIMER", "1", FALSE);
     if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
     if (argc > 1 && std::string(argv[1]) == "--version") {
         std::printf("OpusFM %s\n", OPUSFM_VERSION);

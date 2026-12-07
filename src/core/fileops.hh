@@ -4,6 +4,8 @@
 // button and interactive prompts (overwrite? skip on error?).
 #pragma once
 
+#include <memory>
+#include <utility>
 #include <gtk/gtk.h>
 #include <functional>
 #include <string>
@@ -35,10 +37,14 @@ void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::fun
 // so the application can put keyboard focus back where it belongs.
 void set_dialog_closed_hook(std::function<void()> hook);
 
+// The letters buttons (abc, ABC …) switched on for a row of files: mode of the button, part of the name; in their order.
+using NameOps = std::vector<std::pair<int, int>>;
+
 // Asks for a line of text; `cb` runs only when the user confirms a non-empty answer (allow_empty: also an empty one).
 void prompt_text(GtkWindow *parent, const char *title, const char *prompt, const char *initial,
                  std::function<void(const std::string &)> cb, bool allow_empty = false,
-                 const std::string &history = "");   // history: remembers the answers (↑ ↓, ▾); "" = no
+                 const std::string &history = "",    // history: remembers the answers (↑ ↓, ▾); "" = no
+                 std::shared_ptr<NameOps> ops = nullptr);   // a row of file names: shared by its questions
 
 // Settings → General: spaces typed into a file name become underscores (new file / folder, rename, copy as, move as).
 void set_underscores(bool on);

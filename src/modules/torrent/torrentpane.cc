@@ -1,6 +1,7 @@
 // torrentpane – see torrentpane.hh. Transmission RPC: POST JSON to the address, the daemon answers 409 with
 // X-Transmission-Session-Id first; the request is then sent again with that header.
 #include "torrentpane.hh"
+#include "dlgframe.hh"
 #include "stripes.hh"
 #include "sizefmt.hh"
 
@@ -14,6 +15,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -77,7 +79,7 @@ void add_files(FilePanel *, const std::vector<std::string> &, GtkWindow *parent)
     fileops::show_message(parent, "Torrents", "This OpusFM was built without torrents (USE flag \"torrent\").");
 }
 void remove_selected(FilePanel *) {}
-void add_link(const std::string &, std::function<void(bool, const std::string &)> done) {
+void add_link(const std::string &, GtkWindow *, std::function<void(bool, const std::string &)> done) {
     if (done) done(false, "This OpusFM was built without torrents (USE flag \"torrent\").");
 }
 bool add_link_sync(const std::string &, std::string *msg) {
@@ -89,6 +91,8 @@ void set_progress(const std::string &mode) { g_progress = mode == "1" ? 1 : mode
 bool fit_columns(FilePanel *) { return false; }
 bool reset_columns(FilePanel *) { return false; }
 #else
+
+void choose_files(GtkWindow *parent, const std::string &hash);
 
 namespace {
 
@@ -121,7 +125,7 @@ struct Row {
     std::string tracker;                          // the site of its first tracker (the category of the filter)
     int64_t dl_limit = 0, ul_limit = 0;           // its own speed limits in kB/s (only when *_limited)
     bool dl_limited = false, ul_limited = false;
-    std::string dir, title;
+    std::string dir, title, hash;                 // hash: the name of the torrent everywhere (Choose files…)
     int status = 0;
     int64_t id = 0;                               // the order of adding (Transmission numbers them)
     double pct = 0, speed = 0, size = 0;          // for sorting
@@ -823,6 +827,7 @@ void update(View *v, JsonObject *args) {
         }
         r.title = title;
         r.dir = json_object_get_string_member_with_default(t, "downloadDir", "");
+        r.hash = json_object_get_string_member_with_default(t, "hashString", "");
         r.status = static_cast<int>(json_object_get_int_member_with_default(t, "status", 0));
         double pct = json_object_get_double_member_with_default(t, "percentDone", 0.0);
         double rd = static_cast<double>(json_object_get_int_member_with_default(t, "rateDownload", 0));
@@ -924,7 +929,7 @@ void refresh(View *v) {
     static const std::string body = request("torrent-get", [](JsonBuilder *b) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
-        for (const char *f : {"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
+        for (const char *f : {"id", "hashString", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
                               "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority", "trackers",
                               "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited"})
             json_builder_add_string_value(b, f);
@@ -1025,17 +1030,14 @@ void add_magnet(View *v) {
 }
 
 void ask_magnet(View *v, const std::string &initial) {
-    fileops::prompt_text(v->panel->window(), "Add torrent", "Magnet link or address of a .torrent file:", initial.c_str(),
-                         [v](const std::string &link) {
-                             if (!v->dead && !link.empty()) {
-                                 std::string body = request("torrent-add", [&](JsonBuilder *b) {
-                                     json_builder_set_member_name(b, "filename");
-                                     json_builder_add_string_value(b, link.c_str());
-                                 });
-                                 call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
-                             }
-                             --v->pending;
-                             release(v);
+    --v->pending;                                      // of the clipboard: the list goes on while the window is open
+    GtkWindow *win = v->panel->window();
+    fileops::prompt_text(win, "Add torrent", "Magnet link or address of a .torrent file:", initial.c_str(),
+                         [win](const std::string &link) {
+                             if (link.empty()) return;
+                             add_link(link, win, [win](bool ok, const std::string &msg) {
+                                 if (!ok) fileops::show_message(win, "Torrent not added", msg);
+                             });
                          });
 }
 
@@ -1100,6 +1102,10 @@ void set_priority(View *v, int prio) {
 const MenuItem kMenu[] = {
     {"Resume", [](View *v) { act(v, "torrent-start", selected_ids(v)); }},
     {"Pause", [](View *v) { act(v, "torrent-stop", selected_ids(v)); }},
+    {"Choose files…", [](View *v) {
+        std::vector<int64_t> ids = selected_ids(v);
+        if (!ids.empty()) choose_files(v->panel->window(), v->rows[ids[0]].hash);
+    }},
     // Transmission reads the downloaded files again and compares them with the torrent (a damaged or moved file:
     // the missing parts download again)
     {"Verify local data", [](View *v) { act(v, "torrent-verify", selected_ids(v)); }},
@@ -1404,33 +1410,6 @@ void remove_selected(FilePanel *tab) {
     if (auto *v = root ? static_cast<View *>(g_object_get_data(G_OBJECT(root), "torrent-view")) : nullptr) ask_remove(v);
 }
 
-void add_files(FilePanel *tab, const std::vector<std::string> &paths, GtkWindow *parent) {
-    GtkWidget *root = tab->chat_widget();
-    auto *v = root ? static_cast<View *>(g_object_get_data(G_OBJECT(root), "torrent-view")) : nullptr;
-    if (!v) return;
-    int skipped = 0;
-    for (const auto &p : paths) {
-        gchar *data = nullptr;
-        gsize len = 0;
-        bool is_torrent = g_str_has_suffix(p.c_str(), ".torrent") || g_str_has_suffix(p.c_str(), ".TORRENT");
-        if (!is_torrent || !g_file_get_contents(p.c_str(), &data, &len, nullptr)) {
-            ++skipped;
-            continue;
-        }
-        gchar *b64 = g_base64_encode(reinterpret_cast<const guchar *>(data), len);
-        g_free(data);
-        std::string meta = b64;
-        g_free(b64);
-        std::string body = request("torrent-add", [&](JsonBuilder *b) {
-            json_builder_set_member_name(b, "metainfo");
-            json_builder_add_string_value(b, meta.c_str());
-        });
-        call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
-    }
-    if (skipped)
-        fileops::show_message(parent, "Torrents", std::to_string(skipped) + " file(s) skipped: only .torrent files can be added.");
-}
-
 // ---- a link without a tab
 
 namespace {
@@ -1454,8 +1433,14 @@ SoupMessage *link_message(const std::string &body) {
 
 // A magnet / the address of a .torrent: Transmission fetches it ("filename"). A .torrent file on this computer
 // (a path or file://, e.g. downloaded by Firefox and handed over): its contents go along ("metainfo"), so a
-// Transmission on another computer gets it too.
-std::string link_body(const std::string &link) {
+// Transmission on another computer gets it too. `choose`: it waits (paused) until its files are chosen; a magnet
+// must run, else its list of files never comes.
+std::string link_body(const std::string &link, bool choose) {
+    auto wait = [&](JsonBuilder *b) {
+        if (!choose) return;
+        json_builder_set_member_name(b, "paused");
+        json_builder_add_boolean_value(b, !g_str_has_prefix(link.c_str(), "magnet:"));
+    };
     std::string path;
     if (g_str_has_prefix(link.c_str(), "file://")) {
         if (gchar *p = g_filename_from_uri(link.c_str(), nullptr, nullptr)) { path = p; g_free(p); }
@@ -1472,11 +1457,13 @@ std::string link_body(const std::string &link) {
         return request("torrent-add", [&](JsonBuilder *b) {
             json_builder_set_member_name(b, "metainfo");
             json_builder_add_string_value(b, meta.c_str());
+            wait(b);
         });
     }
     return request("torrent-add", [&](JsonBuilder *b) {
         json_builder_set_member_name(b, "filename");
         json_builder_add_string_value(b, link.c_str());
+        wait(b);
     });
 }
 
@@ -1513,17 +1500,25 @@ bool link_result(guint code, GBytes *reply, std::string *msg) {
     return ok;
 }
 
-struct LinkReq {
+}  // namespace
+
+// ---- adding a torrent: which of its files to download (the window "Choose what to download")
+
+namespace {
+
+// A request without a tab: cb(arguments, "") or cb(nullptr, what went wrong), on the main thread.
+using RpcDone = std::function<void(JsonObject *args, const std::string &problem)>;
+struct Rpc {
     std::string body;
-    std::function<void(bool, const std::string &)> done;
+    RpcDone done;
     SoupMessage *msg = nullptr;
     bool retried = false;
 };
 
-void link_send(LinkReq *r);
+void rpc_send(Rpc *r);
 
-void link_reply(GObject *src, GAsyncResult *res, gpointer p) {
-    auto *r = static_cast<LinkReq *>(p);
+void rpc_reply(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *r = static_cast<Rpc *>(p);
     GBytes *reply = soup_session_send_and_read_finish(SOUP_SESSION(src), res, nullptr);
     guint code = soup_message_get_status(r->msg);
     if (code == 409 && !r->retried) {                     // the session id first, then the same again
@@ -1531,36 +1526,570 @@ void link_reply(GObject *src, GAsyncResult *res, gpointer p) {
         if (id) g_session_id = id;
         if (reply) g_bytes_unref(reply);
         g_object_unref(r->msg);
+        r->msg = nullptr;
         r->retried = true;
-        link_send(r);
+        rpc_send(r);
         return;
     }
-    std::string m;
-    bool ok = link_result(code, reply, &m);
+    std::string problem;
+    JsonParser *parser = json_parser_new();
+    JsonObject *args = nullptr;
+    if (code == 401) {
+        problem = "Transmission refused the password (Settings → Services).";
+    } else if (code != 200 || !reply) {
+        problem = "Transmission did not answer (is it running? Settings → Services).";
+    } else {
+        gsize n = 0;
+        const char *data = static_cast<const char *>(g_bytes_get_data(reply, &n));
+        JsonNode *root = json_parser_load_from_data(parser, data, static_cast<gssize>(n), nullptr) ? json_parser_get_root(parser) : nullptr;
+        if (!root || !JSON_NODE_HOLDS_OBJECT(root)) {
+            problem = "Transmission gave an answer that is not JSON.";
+        } else {
+            JsonObject *o = json_node_get_object(root);
+            std::string result = json_object_get_string_member_with_default(o, "result", "no answer");
+            if (result != "success") problem = "Transmission: " + result;
+            else if (json_object_has_member(o, "arguments")) args = json_object_get_object_member(o, "arguments");
+        }
+    }
     if (reply) g_bytes_unref(reply);
+    if (r->done) r->done(problem.empty() ? args : nullptr, problem);
+    g_object_unref(parser);
     g_object_unref(r->msg);
-    if (r->done) r->done(ok, m);
     delete r;
 }
 
-void link_send(LinkReq *r) {
+void rpc_send(Rpc *r) {
     r->msg = link_message(r->body);
     if (!r->msg) {
-        if (r->done) r->done(false, "Not a valid address of Transmission (Settings → Services).");
+        if (r->done) r->done(nullptr, "Not a valid address of Transmission (Settings → Services).");
         delete r;
         return;
     }
-    soup_session_send_and_read_async(session(), r->msg, G_PRIORITY_DEFAULT, nullptr, link_reply, r);
+    soup_session_send_and_read_async(session(), r->msg, G_PRIORITY_DEFAULT, nullptr, rpc_reply, r);
+}
+
+void rpc(const std::string &body, RpcDone done) { rpc_send(new Rpc{body, std::move(done)}); }
+
+void add_ids(JsonBuilder *b, const std::string &hash) {
+    json_builder_set_member_name(b, "ids");
+    json_builder_begin_array(b);
+    json_builder_add_string_value(b, hash.c_str());
+    json_builder_end_array(b);
+}
+
+std::string simple(const char *method, const std::string &hash) {
+    return request(method, [&](JsonBuilder *b) { add_ids(b, hash); });
+}
+
+using AddDone = std::function<void(bool ok, const std::string &msg)>;
+
+// A line of the window: a folder (its content follows it, up to `end`) or a file of the torrent.
+struct Node {
+    std::string label;
+    int depth = 0;
+    int file = -1;                                // its number in the torrent; -1 = a folder
+    double size = 0;
+    bool want = true;                             // (files)
+    size_t end = 0;                               // (folders) one past the last line of its content
+};
+
+struct Chooser {
+    GtkWindow *parent = nullptr;                  // held; null = no window of OpusFM (a magnet from the system)
+    GtkWidget *win = nullptr, *title = nullptr, *info = nullptr, *list = nullptr, *scroll = nullptr, *spin = nullptr;
+    GtkWidget *all = nullptr, *none = nullptr, *ok = nullptr;
+    GtkSingleSelection *sel = nullptr;            // of the list
+    std::string hash, name;
+    bool fresh = true;                            // just added: Cancel takes it away again
+    bool magnet = false;                          // its list of files comes from the other people first
+    bool listed = false;                          // the files are in the window
+    bool over = false;                            // decided (or the window is gone)
+    guint timer = 0;
+    std::vector<Node> nodes;
+    std::set<GtkWidget *> checks;                 // the check boxes on the screen now
+    bool setting = false;                         // they are being set by the program
+    AddDone done;
+    ~Chooser() { if (parent) g_object_unref(parent); }
+};
+using Ch = std::shared_ptr<Chooser>;
+
+void ch_files(const Ch &c);
+
+void ch_close(const Ch &c) {
+    c->over = true;
+    if (c->timer) g_source_remove(c->timer);
+    c->timer = 0;
+    if (GtkWidget *w = c->win) {
+        c->win = nullptr;
+        gtk_window_destroy(GTK_WINDOW(w));
+    }
+}
+
+void ch_finish(const Ch &c, bool ok, const std::string &msg) {
+    ch_close(c);
+    AddDone d = std::move(c->done);
+    c->done = nullptr;
+    if (d) d(ok, msg);
+}
+
+std::string ch_added(const Ch &c) { return "Added to Transmission" + (c->name.empty() ? std::string(".") : ": " + c->name); }
+
+// 0 none of it is to be downloaded, 1 all, 2 something
+int ch_state(const Chooser *c, size_t i) {
+    const Node &n = c->nodes[i];
+    if (n.file >= 0) return n.want ? 1 : 0;
+    bool yes = false, no = false;
+    for (size_t k = i + 1; k < n.end; ++k)
+        if (c->nodes[k].file >= 0) (c->nodes[k].want ? yes : no) = true;
+    return yes && no ? 2 : yes ? 1 : 0;
+}
+
+void ch_show(Chooser *c) {                        // the check boxes and the totals as `nodes` say
+    c->setting = true;
+    for (GtkWidget *w : c->checks) {
+        auto i = static_cast<size_t>(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "node")));
+        if (i >= c->nodes.size()) continue;
+        int st = ch_state(c, i);
+        gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(w), st == 2);
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(w), st == 1);
+    }
+    c->setting = false;
+    int n = 0, total = 0;
+    double size = 0, whole = 0;
+    for (const Node &k : c->nodes) {
+        if (k.file < 0) continue;
+        ++total;
+        whole += k.size;
+        if (k.want) { ++n; size += k.size; }
+    }
+    gtk_label_set_text(GTK_LABEL(c->info), (std::to_string(n) + " of " + std::to_string(total) + (total == 1 ? " file" : " files") +
+                                            "  ·  " + size_text(size) + " of " + size_text(whole)).c_str());
+    gtk_widget_set_sensitive(c->ok, n > 0);       // nothing at all: that is Cancel
+}
+
+void ch_toggle(Chooser *c, size_t i) {
+    if (i >= c->nodes.size()) return;
+    bool want = ch_state(c, i) != 1;
+    if (c->nodes[i].file >= 0) c->nodes[i].want = want;
+    else for (size_t k = i + 1; k < c->nodes[i].end; ++k) c->nodes[k].want = want;
+    ch_show(c);
+}
+
+void ch_item_setup(GtkSignalListItemFactory *, GObject *o, gpointer p) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *check = gtk_check_button_new();
+    gtk_widget_set_focusable(check, FALSE);
+    g_signal_connect(check, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer p) {
+        auto *c = static_cast<Chooser *>(p);
+        if (!c->setting) ch_toggle(c, GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "node")));
+    }), p);
+    GtkWidget *name = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(name), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_set_hexpand(name, TRUE);
+    GtkWidget *size = gtk_label_new("");
+    gtk_widget_add_css_class(size, "dim-label");
+    gtk_box_append(GTK_BOX(box), check);
+    gtk_box_append(GTK_BOX(box), name);
+    gtk_box_append(GTK_BOX(box), size);
+    gtk_widget_set_margin_start(box, 6);
+    gtk_widget_set_margin_end(box, 8);
+    gtk_list_item_set_child(GTK_LIST_ITEM(o), box);
+}
+
+void ch_item_bind(GtkSignalListItemFactory *, GObject *o, gpointer p) {
+    auto *c = static_cast<Chooser *>(p);
+    guint i = gtk_list_item_get_position(GTK_LIST_ITEM(o));
+    if (i >= c->nodes.size()) return;
+    const Node &n = c->nodes[i];
+    GtkWidget *check = gtk_widget_get_first_child(gtk_list_item_get_child(GTK_LIST_ITEM(o)));
+    GtkWidget *name = gtk_widget_get_next_sibling(check);
+    gtk_widget_set_margin_start(check, n.depth * 24);
+    g_object_set_data(G_OBJECT(check), "node", GUINT_TO_POINTER(i));
+    gtk_label_set_text(GTK_LABEL(name), n.label.c_str());
+    gtk_widget_set_tooltip_text(name, n.label.c_str());
+    if (n.file < 0) gtk_widget_add_css_class(name, "heading");
+    else gtk_widget_remove_css_class(name, "heading");
+    gtk_label_set_text(GTK_LABEL(gtk_widget_get_next_sibling(name)), size_text(n.size).c_str());
+    c->checks.insert(check);
+    int st = ch_state(c, i);
+    c->setting = true;
+    gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(check), st == 2);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), st == 1);
+    c->setting = false;
+}
+
+void ch_item_unbind(GtkSignalListItemFactory *, GObject *o, gpointer p) {
+    if (GtkWidget *box = gtk_list_item_get_child(GTK_LIST_ITEM(o)))
+        static_cast<Chooser *>(p)->checks.erase(gtk_widget_get_first_child(box));
+}
+
+void ch_error(const Ch &c, const std::string &problem) {
+    if (!c->win) return;
+    gtk_label_set_text(GTK_LABEL(c->info), problem.c_str());
+    gtk_widget_set_sensitive(c->win, TRUE);
+}
+
+// Download / Apply: which files, then the start (of one just added).
+void ch_accept(const Ch &c) {
+    if (c->over || !c->win) return;
+    gtk_widget_set_sensitive(c->win, FALSE);
+    auto start = [c] {
+        if (!c->fresh) { ch_finish(c, true, ""); return; }
+        rpc(simple("torrent-start", c->hash), [c](JsonObject *, const std::string &problem) {
+            if (problem.empty()) ch_finish(c, true, ch_added(c));
+            else ch_error(c, problem);
+        });
+    };
+    if (!c->listed) {                             // a magnet whose list has not come: all of it
+        if (c->timer) g_source_remove(c->timer);
+        c->timer = 0;
+        c->over = true;
+        start();
+        return;
+    }
+    std::string body = request("torrent-set", [&](JsonBuilder *b) {
+        add_ids(b, c->hash);
+        for (bool want : {true, false}) {
+            // an empty list would mean "all the files": then not there at all
+            if (std::none_of(c->nodes.begin(), c->nodes.end(), [&](const Node &n) { return n.file >= 0 && n.want == want; })) continue;
+            json_builder_set_member_name(b, want ? "files-wanted" : "files-unwanted");
+            json_builder_begin_array(b);
+            for (const Node &n : c->nodes)
+                if (n.file >= 0 && n.want == want) json_builder_add_int_value(b, n.file);
+            json_builder_end_array(b);
+        }
+    });
+    rpc(body, [c, start](JsonObject *, const std::string &problem) {
+        if (problem.empty()) start();
+        else ch_error(c, problem);
+    });
+}
+
+// Cancel, ✕, Esc: one just added goes away again. Its files stay: they may have been there before.
+void ch_cancel(const Ch &c) {
+    if (!c->win) return;
+    ch_close(c);
+    if (!c->fresh) { ch_finish(c, true, ""); return; }
+    rpc(simple("torrent-remove", c->hash), [c](JsonObject *, const std::string &problem) { ch_finish(c, problem.empty(), problem); });
+}
+
+void ch_window(const Ch &c) {
+    c->win = gtk_window_new();
+    dlgframe::header(GTK_WINDOW(c->win), c->fresh ? "Choose what to download" : "Files of the torrent");
+    if (c->parent) {
+        gtk_window_set_transient_for(GTK_WINDOW(c->win), c->parent);
+        gtk_window_set_default_size(GTK_WINDOW(c->win), 760, 560);
+    } else {                                      // alone: a fixed size, so a tiling compositor lets it float
+        gtk_window_set_resizable(GTK_WINDOW(c->win), FALSE);
+    }
+    // the window holds the Chooser (its callbacks have the bare pointer)
+    g_object_set_data_full(G_OBJECT(c->win), "chooser", new Ch(c), +[](gpointer p) { delete static_cast<Ch *>(p); });
+
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(box, 14);
+    gtk_widget_set_margin_bottom(box, 6);
+    gtk_widget_set_margin_start(box, 14);
+    gtk_widget_set_margin_end(box, 14);
+    gtk_widget_set_vexpand(box, TRUE);
+    c->title = gtk_label_new(c->name.c_str());
+    gtk_widget_add_css_class(c->title, "heading");
+    gtk_label_set_xalign(GTK_LABEL(c->title), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(c->title), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_box_append(GTK_BOX(box), c->title);
+
+    c->spin = gtk_spinner_new();                  // until a magnet's list is here
+    gtk_widget_set_size_request(c->spin, 32, 32);
+    gtk_widget_set_halign(c->spin, GTK_ALIGN_CENTER);
+    gtk_widget_set_vexpand(c->spin, TRUE);
+    gtk_spinner_start(GTK_SPINNER(c->spin));
+    gtk_box_append(GTK_BOX(box), c->spin);
+
+    GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+    g_signal_connect(f, "setup", G_CALLBACK(ch_item_setup), c.get());
+    g_signal_connect(f, "bind", G_CALLBACK(ch_item_bind), c.get());
+    g_signal_connect(f, "unbind", G_CALLBACK(ch_item_unbind), c.get());
+    c->list = gtk_list_view_new(nullptr, f);
+    g_signal_connect(c->list, "activate", G_CALLBACK(+[](GtkListView *, guint i, gpointer p) {   // a double click
+        ch_toggle(static_cast<Chooser *>(p), i);
+    }), c.get());
+    GtkEventController *k = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
+    g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint key, guint, GdkModifierType, gpointer p) -> gboolean {
+        auto *c = static_cast<Chooser *>(p);
+        if (key == GDK_KEY_space) {
+            if (c->sel) ch_toggle(c, gtk_single_selection_get_selected(c->sel));
+            return TRUE;
+        }
+        if (key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) {
+            if (gtk_widget_is_sensitive(c->ok)) g_signal_emit_by_name(c->ok, "clicked");
+            return TRUE;
+        }
+        return FALSE;
+    }), c.get());
+    gtk_widget_add_controller(c->list, k);
+    c->scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(c->scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(c->scroll), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(c->scroll), c->list);
+    gtk_widget_set_vexpand(c->scroll, TRUE);
+    gtk_widget_set_visible(c->scroll, FALSE);
+    gtk_box_append(GTK_BOX(box), c->scroll);
+
+    GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    c->info = gtk_label_new("Getting the list of files…");
+    gtk_label_set_xalign(GTK_LABEL(c->info), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(c->info), PANGO_ELLIPSIZE_END);
+    gtk_widget_set_hexpand(c->info, TRUE);
+    gtk_box_append(GTK_BOX(line), c->info);
+    c->all = gtk_button_new_with_label("All");
+    c->none = gtk_button_new_with_label("None");
+    for (GtkWidget *b : {c->all, c->none}) {
+        gtk_widget_set_visible(b, FALSE);
+        g_object_set_data(G_OBJECT(b), "want", GINT_TO_POINTER(b == c->all));
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+            auto *c = static_cast<Chooser *>(p);
+            for (Node &n : c->nodes) n.want = g_object_get_data(G_OBJECT(b), "want") != nullptr;
+            ch_show(c);
+        }), c.get());
+        gtk_box_append(GTK_BOX(line), b);
+    }
+    gtk_box_append(GTK_BOX(box), line);
+
+    GtkWidget *row = dlgframe::button_row();
+    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
+    g_signal_connect_swapped(cancel, "clicked", G_CALLBACK(gtk_window_close), c->win);
+    c->ok = gtk_button_new_with_label("Download all");
+    gtk_widget_set_visible(c->ok, c->fresh);
+    gtk_widget_add_css_class(c->ok, "suggested-action");
+    g_signal_connect(c->ok, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) {
+        Ch c = *static_cast<Ch *>(g_object_get_data(G_OBJECT(w), "chooser"));
+        ch_accept(c);
+    }), c->win);
+    gtk_box_append(GTK_BOX(row), cancel);
+    gtk_box_append(GTK_BOX(row), c->ok);
+    gtk_widget_set_size_request(box, c->parent ? 420 : 760, c->parent ? 260 : 480);
+    gtk_box_append(GTK_BOX(outer), box);
+    gtk_box_append(GTK_BOX(outer), row);
+    gtk_window_set_child(GTK_WINDOW(c->win), outer);
+    g_signal_connect(c->win, "close-request", G_CALLBACK(+[](GtkWindow *w, gpointer) -> gboolean {
+        Ch c = *static_cast<Ch *>(g_object_get_data(G_OBJECT(w), "chooser"));
+        // Download was pressed and Transmission is being told: it is not cancelled any more
+        if (gtk_widget_get_sensitive(GTK_WIDGET(w))) ch_cancel(c);
+        return TRUE;
+    }), nullptr);
+    g_signal_connect(c->win, "destroy", G_CALLBACK(+[](GtkWidget *w, gpointer) {   // with its parent (OpusFM closes)
+        Ch c = *static_cast<Ch *>(g_object_get_data(G_OBJECT(w), "chooser"));
+        c->win = nullptr;
+        c->over = true;
+        if (c->timer) g_source_remove(c->timer);
+        c->timer = 0;
+    }), nullptr);
+    gtk_window_present(GTK_WINDOW(c->win));
+}
+
+// The files of the torrent as lines: folders first, then files, each in the natural order.
+struct Tree {
+    std::map<std::string, std::pair<std::string, Tree>> dirs;               // sort key → name, content
+    std::multimap<std::string, Node> files;
+};
+
+double ch_flatten(const Tree &t, int depth, std::vector<Node> &out) {
+    double sum = 0;
+    for (const auto &[key, d] : t.dirs) {
+        size_t i = out.size();
+        Node n;
+        n.label = d.first;
+        n.depth = depth;
+        out.push_back(n);
+        double s = ch_flatten(d.second, depth + 1, out);
+        out[i].size = s;
+        out[i].end = out.size();
+        sum += s;
+    }
+    for (const auto &[key, f] : t.files) {
+        out.push_back(f);
+        out.back().depth = depth;
+        sum += f.size;
+    }
+    return sum;
+}
+
+void ch_fill(const Ch &c, JsonObject *t) {
+    JsonArray *files = json_object_get_array_member(t, "files");
+    JsonArray *wanted = json_object_has_member(t, "wanted") ? json_object_get_array_member(t, "wanted") : nullptr;
+    auto key_of = [](const std::string &s) {
+        gchar *k = g_utf8_collate_key_for_filename(s.c_str(), -1);
+        std::string r = std::string(k) + '\x01' + s;                          // the same key of two names: both stay
+        g_free(k);
+        return r;
+    };
+    Tree root;
+    for (guint i = 0; i < json_array_get_length(files); ++i) {
+        JsonObject *f = json_array_get_object_element(files, i);
+        std::string path = json_object_get_string_member_with_default(f, "name", "?");
+        Tree *at = &root;
+        size_t s;
+        while ((s = path.find('/')) != std::string::npos) {
+            std::string dir = path.substr(0, s);
+            path.erase(0, s + 1);
+            auto &e = at->dirs[key_of(dir)];
+            e.first = dir;
+            at = &e.second;
+        }
+        Node n;
+        n.label = path;
+        n.file = static_cast<int>(i);
+        n.size = static_cast<double>(json_object_get_int_member_with_default(f, "length", 0));
+        if (wanted && i < json_array_get_length(wanted)) {                    // 0 / 1 or true / false
+            JsonNode *w = json_array_get_element(wanted, i);
+            n.want = json_node_get_value_type(w) == G_TYPE_BOOLEAN ? json_node_get_boolean(w) : json_node_get_int(w) != 0;
+        }
+        at->files.emplace(key_of(path), n);
+    }
+    // the folder of the torrent itself holds everything: without it
+    const Tree *top = &root;
+    if (root.files.empty() && root.dirs.size() == 1) top = &root.dirs.begin()->second.second;
+    ch_flatten(*top, 0, c->nodes);
+    c->listed = true;
+
+    if (!c->win) ch_window(c);
+    gtk_label_set_text(GTK_LABEL(c->title), c->name.c_str());
+    gtk_spinner_stop(GTK_SPINNER(c->spin));
+    gtk_widget_set_visible(c->spin, FALSE);
+    for (GtkWidget *w : {c->scroll, c->all, c->none, c->ok}) gtk_widget_set_visible(w, TRUE);
+    gtk_button_set_label(GTK_BUTTON(c->ok), c->fresh ? "Download" : "Apply");
+    GtkStringList *model = gtk_string_list_new(nullptr);                      // only as long as `nodes`: ch_item_bind
+    for (size_t i = 0; i < c->nodes.size(); ++i) gtk_string_list_append(model, "");
+    c->sel = gtk_single_selection_new(G_LIST_MODEL(model));
+    gtk_list_view_set_model(GTK_LIST_VIEW(c->list), GTK_SELECTION_MODEL(c->sel));
+    g_object_unref(c->sel);                                                   // the list holds it
+    ch_show(c.get());
+    gtk_widget_grab_focus(c->list);
+}
+
+std::string ch_query(const std::string &hash, bool files) {
+    return request("torrent-get", [&](JsonBuilder *b) {
+        add_ids(b, hash);
+        json_builder_set_member_name(b, "fields");
+        json_builder_begin_array(b);
+        json_builder_add_string_value(b, "name");
+        json_builder_add_string_value(b, "metadataPercentComplete");
+        if (files) {
+            json_builder_add_string_value(b, "files");
+            json_builder_add_string_value(b, "wanted");
+        }
+        json_builder_end_array(b);
+    });
+}
+
+JsonObject *ch_torrent(JsonObject *args) {
+    JsonArray *a = args && json_object_has_member(args, "torrents") ? json_object_get_array_member(args, "torrents") : nullptr;
+    return a && json_array_get_length(a) ? json_array_get_object_element(a, 0) : nullptr;
+}
+
+// The list of files → the window (a single file just added: nothing to choose, it starts).
+void ch_files(const Ch &c) {
+    rpc(ch_query(c->hash, true), [c](JsonObject *args, const std::string &problem) {
+        if (c->over) return;
+        JsonObject *t = ch_torrent(args);
+        JsonArray *files = t && json_object_has_member(t, "files") ? json_object_get_array_member(t, "files") : nullptr;
+        guint n = files ? json_array_get_length(files) : 0;
+        if (t) c->name = json_object_get_string_member_with_default(t, "name", c->name.c_str());
+        if (!c->fresh && n == 0) {
+            ch_finish(c, false, !problem.empty() ? problem : "The list of files is not known yet (a magnet link still looking for it).");
+            return;
+        }
+        if (c->fresh && n <= 1) {
+            ch_close(c);
+            rpc(simple("torrent-start", c->hash), [c](JsonObject *, const std::string &p) { ch_finish(c, p.empty(), p.empty() ? ch_added(c) : p); });
+            return;
+        }
+        ch_fill(c, t);
+    });
+}
+
+// A magnet: until its list of files is here; then it stops and waits for the choice.
+gboolean ch_poll(gpointer p) {
+    Ch c = *static_cast<Ch *>(p);
+    rpc(ch_query(c->hash, false), [c](JsonObject *args, const std::string &problem) {
+        if (c->over || !c->timer) return;         // decided, or an earlier answer has gone on
+        JsonObject *t = ch_torrent(args);
+        if (!t) {
+            if (problem.empty()) ch_finish(c, true, "");      // removed meanwhile
+            return;                               // no answer: again in a moment
+        }
+        double done = json_object_get_double_member_with_default(t, "metadataPercentComplete", 0.0);
+        std::string name = json_object_get_string_member_with_default(t, "name", "");
+        if (!name.empty() && c->win) gtk_label_set_text(GTK_LABEL(c->title), name.c_str());
+        if (done < 1.0) return;
+        g_source_remove(c->timer);
+        c->timer = 0;
+        rpc(simple("torrent-stop", c->hash), [c](JsonObject *, const std::string &) { if (!c->over) ch_files(c); });
+    });
+    return G_SOURCE_CONTINUE;
+}
+
+// `body` = torrent-add (add_body). done(ok, what happened; "" = nothing to say, e.g. cancelled).
+void add_chosen(GtkWindow *parent, const std::string &body, bool magnet, AddDone done) {
+    Ch c = std::make_shared<Chooser>();
+    c->parent = parent ? GTK_WINDOW(g_object_ref(parent)) : nullptr;
+    c->magnet = magnet;
+    c->done = std::move(done);
+    rpc(body, [c](JsonObject *a, const std::string &problem) {
+        if (!problem.empty()) { ch_finish(c, false, problem); return; }
+        bool dup = a && json_object_has_member(a, "torrent-duplicate");
+        const char *key = dup ? "torrent-duplicate" : "torrent-added";
+        JsonObject *t = a && json_object_has_member(a, key) ? json_object_get_object_member(a, key) : nullptr;
+        if (!t) { ch_finish(c, false, "Transmission did not say what it added."); return; }
+        c->name = json_object_get_string_member_with_default(t, "name", "");
+        c->hash = json_object_get_string_member_with_default(t, "hashString", "");
+        if (dup) { ch_finish(c, true, "Already in Transmission" + (c->name.empty() ? std::string(".") : ": " + c->name)); return; }
+        if (!c->magnet) { ch_files(c); return; }
+        ch_window(c);
+        c->timer = g_timeout_add_full(G_PRIORITY_DEFAULT, 500, ch_poll, new Ch(c), +[](gpointer p) { delete static_cast<Ch *>(p); });
+    });
 }
 
 }  // namespace
 
-void add_link(const std::string &link, std::function<void(bool, const std::string &)> done) {
-    link_send(new LinkReq{link_body(link), std::move(done)});
+// Choose files… (the menu): another choice for a torrent that is there already.
+void choose_files(GtkWindow *parent, const std::string &hash) {
+    Ch c = std::make_shared<Chooser>();
+    c->parent = parent ? GTK_WINDOW(g_object_ref(parent)) : nullptr;
+    c->hash = hash;
+    c->fresh = false;
+    c->done = [parent](bool ok, const std::string &msg) { if (!ok) fileops::show_message(parent, "Torrents", msg); };
+    ch_files(c);
+}
+
+void add_files(FilePanel *, const std::vector<std::string> &paths, GtkWindow *parent) {
+    auto todo = std::make_shared<std::vector<std::string>>();
+    for (const auto &p : paths)
+        if ((g_str_has_suffix(p.c_str(), ".torrent") || g_str_has_suffix(p.c_str(), ".TORRENT")) &&
+            g_file_test(p.c_str(), G_FILE_TEST_IS_REGULAR)) todo->push_back(p);
+    size_t skipped = paths.size() - todo->size();
+    if (skipped)
+        fileops::show_message(parent, "Torrents", std::to_string(skipped) + " file(s) skipped: only .torrent files can be added.");
+    // one after another: each has its own window with its files
+    struct Step {
+        static void run(std::shared_ptr<std::vector<std::string>> todo, size_t i, GtkWindow *parent) {
+            if (i >= todo->size()) return;
+            add_chosen(parent, link_body((*todo)[i], true), false, [todo, i, parent](bool ok, const std::string &msg) {
+                if (!ok) fileops::show_message(parent, "Torrent not added", msg);
+                run(todo, i + 1, parent);
+            });
+        }
+    };
+    Step::run(todo, 0, parent);
+}
+
+void add_link(const std::string &link, GtkWindow *parent, std::function<void(bool, const std::string &)> done) {
+    add_chosen(parent, link_body(link, true), g_str_has_prefix(link.c_str(), "magnet:"), std::move(done));
 }
 
 bool add_link_sync(const std::string &link, std::string *msg) {
-    std::string body = link_body(link);
+    std::string body = link_body(link, false);
     for (int attempt = 0; attempt < 2; ++attempt) {
         SoupMessage *m = link_message(body);
         if (!m) { *msg = "Not a valid address of Transmission (Settings → Services)."; return false; }

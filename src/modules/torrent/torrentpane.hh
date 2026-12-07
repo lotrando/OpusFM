@@ -53,11 +53,12 @@ void remove_selected(FilePanel *tab);
 // Copy (F5) into the tab: adds the .torrent files (other files are skipped, with a message).
 void add_files(FilePanel *tab, const std::vector<std::string> &paths, GtkWindow *parent);
 
-// A magnet link (or the address of a .torrent) to the daemon, without a tab: done(ok, message) on the main thread
-// (a link clicked in a web page of OpusFM). The torrents tab shows it with its next refresh.
-void add_link(const std::string &link, std::function<void(bool ok, const std::string &msg)> done);
+// A magnet link, the address of a .torrent or a .torrent file to the daemon, without a tab: a window with its files
+// to choose from (`parent` null = OpusFM has no window), then done(ok, message) on the main thread; message "" =
+// nothing to say (cancelled). The torrents tab shows it with its next refresh.
+void add_link(const std::string &link, GtkWindow *parent, std::function<void(bool ok, const std::string &msg)> done);
 
-// The same, waiting for the answer (opusfm "magnet:…", started by the system for a magnet link; no GTK window).
+// All of it, waiting for the answer (opusfm "magnet:…" where no window can be shown).
 bool add_link_sync(const std::string &link, std::string *msg);
 
 }  // namespace torrentpane

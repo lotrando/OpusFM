@@ -413,7 +413,40 @@ void diag_answer(GtkWidget *w, bool frame, bool ok, const char *err) {
     told = false;
 }
 
+// The freeze of reports #13 / #20 / #21 / #22: a monitor that sleeps for long disconnects and comes back. When GDK
+// then says "leave-monitor" without a new "enter-monitor", WebKit takes the window for shown nowhere: every page of
+// it stands still and a new tab stays empty, for ever. So WebKit is told again which monitor the window is on (to a
+// window that is all right it changes nothing).
+void tell_monitor(const char *why) {
+    std::vector<GdkSurface *> done;
+    for (GtkWidget *w : g_ab.views) {
+        if (!gtk_widget_get_mapped(w)) continue;
+        GtkNative *n = gtk_widget_get_native(w);
+        GdkSurface *s = n ? gtk_native_get_surface(n) : nullptr;
+        if (!s || !GDK_IS_TOPLEVEL(s) || std::find(done.begin(), done.end(), s) != done.end()) continue;
+        done.push_back(s);
+        GdkDisplay *d = gtk_widget_get_display(w);
+        GListModel *all = gdk_display_get_monitors(d);
+        GdkMonitor *m = gdk_display_get_monitor_at_surface(d, s);
+        bool known = false;                             // not one that has just gone
+        for (guint i = 0; m && i < g_list_model_get_n_items(all); ++i) {
+            auto *x = static_cast<GdkMonitor *>(g_list_model_get_item(all, i));
+            known = known || x == m;
+            g_object_unref(x);
+        }
+        if (known) g_object_ref(m);
+        else m = static_cast<GdkMonitor *>(g_list_model_get_item(all, 0));
+        if (!m) continue;                               // no monitor at all now
+        const char *c = gdk_monitor_get_connector(m);
+        dlog("webkit: %s: the window is on %s%s, window state %x", why, c ? c : "?", known ? "" : " (guessed)",
+             static_cast<unsigned>(gdk_toplevel_get_state(GDK_TOPLEVEL(s))));
+        g_signal_emit_by_name(s, "enter-monitor", m);
+        g_object_unref(m);
+    }
+}
+
 void diag_check(bool ask) {
+    bool stuck = false;
     gint64 now = g_get_monotonic_time();
     for (auto &[key, d] : g_diag) {
         GtkWidget *w = key;                             // not const: g_object_ref below
@@ -426,6 +459,7 @@ void diag_check(bool ask) {
             dlog("webkit: view #%d: no frame drawn for %.0f s, %s (%s)", d.id, secs(now - d.raf_sent),
                  gtk_widget_get_mapped(w) ? "shown" : "hidden now", view_uri(w));
             d.raf_told = true;
+            stuck = stuck || gtk_widget_get_mapped(w);
         }
         if (!ask) continue;
         if (!d.js_sent) {
@@ -454,6 +488,7 @@ void diag_check(bool ask) {
                 }, g_object_ref(w));
         }
     }
+    if (stuck) tell_monitor("a shown page does not draw");
 }
 
 void diag_summary() {
@@ -481,6 +516,13 @@ void start_watch() {
             }, nullptr, nullptr);
         // the connection stays for the whole run (the subscription needs it)
     }
+    if (GdkDisplay *d = gdk_display_get_default())      // a monitor came or went: when it has settled
+        g_signal_connect(gdk_display_get_monitors(d), "items-changed",
+                         G_CALLBACK(+[](GListModel *, guint, guint gone, guint come, gpointer) {
+            dlog("webkit: monitors changed (-%u +%u)", gone, come);
+            for (guint s : {2u, 10u})
+                g_timeout_add_seconds_once(s, [](gpointer) { tell_monitor("after a change of monitors"); }, nullptr);
+        }), nullptr);
     g_timeout_add_seconds(10, [](gpointer) -> gboolean {
         static int tick = 0;
         check_sleep();

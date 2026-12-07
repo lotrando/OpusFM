@@ -138,7 +138,8 @@ The name is selected without its extension, so you can type the new name at once
 - `archive.tar.gz` counts `tar.gz` as its extension.
 - **Several files selected:** they come **one after another** ("Rename (2 of 3)"). Type the new name and press
   **Enter**: the next file comes. Enter on an unchanged name leaves the file as it is; **Cancel / Esc** ends the row
-  (the files renamed so far stay renamed).
+  (the files renamed so far stay renamed). A letters button (abc, Abc, Clean …) stays on, highlighted, for the next
+  files too, also in Copy as / Move as; a second click switches it off.
 
 ### Many files by a pattern: Shift+F6
 
@@ -314,7 +315,8 @@ The torrents of **Transmission** (the daemon, or transmission-qt / -gtk with rem
 search, a list of trackers, **the turtle** (slow speed limits on / off; right click sets them).
 - **Space** pause / resume, **Delete** remove, **Enter** opens the torrent's folder in the other lister, **+** adds
   a magnet link.
-- **Right click** on a torrent: resume, pause, verify the data, priority, its own speed limit, open folder, remove.
+- A torrent being added shows its files: check **what to download**. Later: right click → **Choose files…**
+- **Right click** on a torrent: resume, pause, choose files, verify the data, priority, its own speed limit, open folder, remove.
 - **F5 into the tab** adds `.torrent` files selected in the other lister. Magnet links clicked in Firefox can go to
   OpusFM (Settings → Services → Torrents).
 
