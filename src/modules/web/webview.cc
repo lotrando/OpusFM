@@ -17,6 +17,16 @@
 #include <map>
 #endif
 
+// The freeze of report #23: Hyprland (0.54) leaves a window "suspended" (= not seen by anybody) when its monitor
+// disconnects and comes back, also while the user works in it; WebKit then draws no page of the window. So WebKit,
+// which asks through this function of GTK, gets ours (the program's symbols win over those of the libraries): never
+// suspended. A window that is really not seen draws nothing anyway: it gets no frames from the compositor.
+extern "C" __attribute__((visibility("default"), used)) GdkToplevelState gdk_toplevel_get_state(GdkToplevel *t) {
+    GdkToplevelState st{};
+    g_object_get(t, "state", &st, nullptr);
+    return static_cast<GdkToplevelState>(st & ~GDK_TOPLEVEL_STATE_SUSPENDED);
+}
+
 namespace webview {
 
 bool is_html(const std::string &path) {
@@ -413,6 +423,13 @@ void diag_answer(GtkWidget *w, bool frame, bool ok, const char *err) {
     told = false;
 }
 
+// The state of a window as the compositor says it (gdk_toplevel_get_state here is ours, without "suspended").
+GdkToplevelState real_state(GdkSurface *s) {
+    GdkToplevelState st{};
+    g_object_get(s, "state", &st, nullptr);
+    return st;
+}
+
 // The freeze of reports #13 / #20 / #21 / #22: a monitor that sleeps for long disconnects and comes back. When GDK
 // then says "leave-monitor" without a new "enter-monitor", WebKit takes the window for shown nowhere: every page of
 // it stands still and a new tab stays empty, for ever. So WebKit is told again which monitor the window is on (to a
@@ -439,7 +456,7 @@ void tell_monitor(const char *why) {
         if (!m) continue;                               // no monitor at all now
         const char *c = gdk_monitor_get_connector(m);
         dlog("webkit: %s: the window is on %s%s, window state %x", why, c ? c : "?", known ? "" : " (guessed)",
-             static_cast<unsigned>(gdk_toplevel_get_state(GDK_TOPLEVEL(s))));
+             static_cast<unsigned>(real_state(s)));
         g_signal_emit_by_name(s, "enter-monitor", m);
         g_object_unref(m);
     }
