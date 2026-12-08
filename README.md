@@ -455,6 +455,8 @@ the full paths of the selected files on the command line. The right button opens
 the program in the terminal (Tab, Esc, F-keys; F5 while a program runs) except Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
 other lister) and Ctrl + wheel. The colors and the font are those of kitty. Quitting OpusFM ends what runs there.
 
+The blue line under the bar shows what runs in the terminal and how long (for `emerge` also which package, and where it is).
+
 It is not kitty but **VTE**, the terminal inside GNOME Terminal: kitty cannot be put into another program's window.
 The colors and the font are read from `~/.config/kitty/kitty.conf`, so it looks almost the same and follows its
 changes (without kitty it has its own).

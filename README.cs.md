@@ -454,6 +454,8 @@ Pravé tlačítko otevře nabídku, Ctrl+klik otevře odkaz, přetažené soubor
 programu v terminálu (Tab, Esc, F-klávesy; F5 jen když v něm něco běží) kromě Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (záložky), Ctrl+Tab (druhý
 lister) a Ctrl + kolečko. Barvy a písmo má z kitty. Zavřením OpusFM skončí i to, co v terminálech běží.
 
+Modrý řádek pod lištou ukazuje, co v terminálu právě běží a jak dlouho (u `emerge` i který balíček a kolikátý).
+
 Není to kitty, ale **VTE**, stejný terminál, jaký má v sobě GNOME Terminal: kitty se do cizího okna vložit nedá. Barvy
 a písmo si čte z `~/.config/kitty/kitty.conf`, takže vypadá skoro stejně a mění se s ním (bez kitty má vlastní).
 

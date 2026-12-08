@@ -41,9 +41,14 @@ constexpr guint32 kCaseless = 0x00000008u, kMultiline = 0x00000400u, kNoUtfCheck
 
 struct View {
     FilePanel *panel = nullptr;
-    GtkWidget *root = nullptr, *term = nullptr, *title = nullptr, *status = nullptr, *copy = nullptr;
+    GtkWidget *root = nullptr, *term = nullptr, *title = nullptr, *doing = nullptr, *took = nullptr, *copy = nullptr;
     GtkWidget *find_row = nullptr, *find = nullptr, *menu = nullptr;
     std::string start_dir, fixed_title;
+    std::string job;                                 // a tab made for one command: that command ("" = a shell)
+    std::string cmd;                                 // the command running now, the last one once it has ended
+    bool busy = false;
+    gint64 since = 0;                                // when it started (monotonic)
+    pid_t cmd_pid = 0;
     GPid pid = 0;
     guint tick = 0;
     bool gone = false;                               // the program has ended
@@ -145,29 +150,160 @@ std::string tilde(const std::string &d) {
     return d.rfind(h + "/", 0) == 0 ? "~" + d.substr(h.size()) : d;
 }
 
+bool running(View *v) { return !v->gone && (!v->job.empty() || (v->pid && front(v) != v->pid)); }
+
+std::vector<std::string> args_of(pid_t p) {
+    std::vector<std::string> r;
+    gchar *buf = nullptr;
+    gsize n = 0;
+    if (!g_file_get_contents(("/proc/" + std::to_string(p) + "/cmdline").c_str(), &buf, &n, nullptr)) return r;
+    std::string cur;
+    for (gsize i = 0; i < n; ++i) {
+        if (buf[i]) cur += buf[i];
+        else { r.push_back(cur); cur.clear(); }
+    }
+    if (!cur.empty()) r.push_back(cur);
+    g_free(buf);
+    return r;
+}
+
+std::vector<pid_t> children_of(pid_t p) {
+    std::vector<pid_t> r;
+    gchar *buf = nullptr;
+    std::string t = std::to_string(p);
+    if (!g_file_get_contents(("/proc/" + t + "/task/" + t + "/children").c_str(), &buf, nullptr, nullptr)) return r;
+    std::istringstream in(buf);
+    g_free(buf);
+    for (pid_t c; in >> c;) r.push_back(c);
+    return r;
+}
+
+std::string base(const std::string &s) {
+    size_t i = s.rfind('/');
+    return i == std::string::npos ? s : s.substr(i + 1);
+}
+
+// How the user knows the command: "emerge -av foo", not "/usr/bin/python3.13 /usr/lib/python-exec/…/emerge -av foo".
+std::vector<std::string> plain(std::vector<std::string> a) {
+    if (a.empty()) return a;
+    std::string prog = base(a[0]);
+    bool interp = prog == "sh" || prog == "bash" || prog == "zsh" || prog == "dash" || prog == "perl" || prog == "node" ||
+                  prog == "ruby" || prog.rfind("python", 0) == 0;
+    size_t i = 1;
+    if (interp) while (i < a.size() && (a[i] == "-b" || a[i] == "-E" || a[i] == "-I" || a[i] == "-u")) ++i;   // python -b emerge
+    if (interp && i + 1 < a.size() && a[i] == "-c") return {a[i + 1]};
+    if (interp && i < a.size() && a[i][0] != '-') a.erase(a.begin(), a.begin() + static_cast<long>(i));
+    if (!a.empty()) a[0] = base(a[0]);
+    return a;
+}
+
+std::string valid(const std::string &s) {
+    gchar *u = g_utf8_make_valid(s.c_str(), -1);
+    for (gchar *c = u; *c; ++c)
+        if (static_cast<guchar>(*c) < 32) *c = ' ';
+    std::string r = u;
+    g_free(u);
+    return r;
+}
+
+// The command in the foreground, without sudo before it (with its own pty sudo runs it as a child).
+std::vector<std::string> command(pid_t p) {
+    std::vector<std::string> a = plain(args_of(p));
+    for (int i = 0; i < 4 && !a.empty() && (a[0] == "sudo" || a[0] == "doas"); ++i) {
+        std::vector<pid_t> c = children_of(p);
+        if (c.empty()) break;                            // still asking for the password
+        std::vector<std::string> n = plain(args_of(c.front()));
+        if (n.empty()) break;
+        p = c.front();
+        a = n;
+    }
+    return a;
+}
+
+// What Portage builds under p: "cat/package-1.0 (compile)"; its processes are named "[cat/package-1.0] sandbox …".
+void packages(pid_t p, std::vector<std::string> &out, int depth, int &left) {
+    if (depth > 12 || --left < 0 || out.size() >= 4) return;
+    std::vector<std::string> a = args_of(p);
+    size_t e = a.empty() || a[0].empty() || a[0][0] != '[' ? std::string::npos : a[0].find(']');
+    if (e != std::string::npos && a[0].find('/') < e) {
+        std::string t = a[0].substr(1, e - 1), ph = a.back();
+        if (a.size() > 1 && !ph.empty() && ph.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos) t += " (" + ph + ")";
+        if (std::find(out.begin(), out.end(), t) == out.end()) out.push_back(t);
+        return;
+    }
+    for (pid_t c : children_of(p)) packages(c, out, depth + 1, left);
+}
+
+std::string clock_text(gint64 us) {
+    int t = static_cast<int>(us / G_USEC_PER_SEC);
+    char b[32];
+    if (t >= 3600) g_snprintf(b, sizeof b, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+    else g_snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
+    return b;
+}
+
+// The blue line: what runs in the terminal (emerge also: which package), how long.
+void show_doing(View *v) {
+    if (!running(v)) {
+        if (v->busy) {
+            v->busy = false;
+            gtk_label_set_text(GTK_LABEL(v->doing), ("Finished: " + v->cmd).c_str());
+            gtk_label_set_text(GTK_LABEL(v->took), clock_text(g_get_monotonic_time() - v->since).c_str());
+        } else if (v->cmd.empty()) {
+            gtk_label_set_text(GTK_LABEL(v->doing), "Ready");
+        }
+        return;
+    }
+    pid_t p = front(v);
+    if (!v->busy || p != v->cmd_pid) {
+        if (!v->busy || v->job.empty()) v->since = g_get_monotonic_time();
+        v->busy = true;
+        v->cmd_pid = p;
+    }
+    std::string cmd;
+    if (!v->job.empty()) cmd = v->job;
+    else
+        for (const auto &a : command(p)) cmd += (cmd.empty() ? "" : " ") + a;
+    if (!cmd.empty()) v->cmd = valid(cmd);
+    std::string text = v->cmd;
+    std::vector<std::string> pk;
+    int left = 400;
+    packages(p, pk, 0, left);
+    // emerge says in the title of the terminal where it is: "(3 of 20) cat/package …" or "Jobs: 2 of 20 complete …"
+    const char *ti = vte_terminal_get_window_title(T(v));
+    static GRegex *rx = g_regex_new("(\\(\\d+ of \\d+\\)|Jobs: \\d+ of \\d+)(?: complete)?\\s*([\\w+-]+/[\\w+.-]+)?", G_REGEX_OPTIMIZE,
+                                    static_cast<GRegexMatchFlags>(0), nullptr);
+    bool portage = !pk.empty() || cmd.find("emerge") != std::string::npos;
+    GMatchInfo *mi = nullptr;
+    std::string at;
+    if (portage && ti && g_regex_match(rx, ti, static_cast<GRegexMatchFlags>(0), &mi)) {
+        gchar *n = g_match_info_fetch(mi, 1), *q = g_match_info_fetch(mi, 2);
+        at = n;
+        if (g_str_has_prefix(n, "Jobs: ")) at = "(" + at.substr(6) + ")";
+        if (pk.empty() && q && *q) pk.push_back(q);      // a ready-made package: no process of its own
+        g_free(n);
+        g_free(q);
+    }
+    if (mi) g_match_info_free(mi);
+    if (!at.empty()) text += "   " + at;
+    for (size_t i = 0; i < pk.size(); ++i) text += (i ? ", " : "   ·   ") + valid(pk[i]);
+    gtk_label_set_text(GTK_LABEL(v->doing), text.c_str());
+    gtk_widget_set_tooltip_text(v->doing, text.c_str());
+    gtk_label_set_text(GTK_LABEL(v->took), clock_text(g_get_monotonic_time() - v->since).c_str());
+}
+
 void refresh(View *v) {
     if (v->gone) return;
-    std::string dir = dir_of(v), prog, name;
-    pid_t p = front(v);
-    gchar *comm = nullptr;
-    if (p > 0 && g_file_get_contents(("/proc/" + std::to_string(p) + "/comm").c_str(), &comm, nullptr, nullptr)) {
-        prog = g_strchomp(comm);
-        g_free(comm);
-        gchar *u = g_utf8_make_valid(prog.c_str(), -1);
-        prog = u;
-        g_free(u);
-    }
-    gchar *u = g_filename_display_name(tilde(dir).c_str());
+    std::string name;
+    gchar *u = g_filename_display_name(tilde(dir_of(v)).c_str());
     std::string shown = u;
     g_free(u);
     gtk_label_set_text(GTK_LABEL(v->title), shown.c_str());
-    std::string st = prog + "   |   " + std::to_string(vte_terminal_get_column_count(T(v))) + " × " +
-                     std::to_string(vte_terminal_get_row_count(T(v)));
-    gtk_label_set_text(GTK_LABEL(v->status), st.c_str());
+    show_doing(v);
     // the tab: the running program, else the folder
     if (!v->fixed_title.empty()) name = v->fixed_title;
-    else if (p != v->pid && !prog.empty()) name = prog;
-    else {
+    else if (running(v)) name = v->cmd.substr(0, v->cmd.find(' '));
+    if (name.empty()) {
         gchar *b = g_path_get_basename(shown.c_str());
         name = b;
         g_free(b);
@@ -225,7 +361,7 @@ void do_list(View *v) {
     g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer w) -> gboolean {
         auto *v = static_cast<View *>(g_object_get_data(G_OBJECT(w), "term-view"));
         if (v && gtk_widget_get_parent(v->root) && g_hooks.to_list)
-            g_hooks.to_list(v->panel, dir_of(v), !v->gone && v->pid && front(v) != v->pid);
+            g_hooks.to_list(v->panel, dir_of(v), running(v));
         return G_SOURCE_REMOVE;
     }, g_object_ref(v->root), g_object_unref);
 }
@@ -328,7 +464,7 @@ gboolean on_key(GtkEventControllerKey *, guint kv, guint, GdkModifierType m, gpo
     bool ctrl = m & GDK_CONTROL_MASK, shift = m & GDK_SHIFT_MASK, alt = m & GDK_ALT_MASK;
     if (alt) return FALSE;
     // F5 in the shell = the files of the other lister; in a program (mc, htop …) it is the program's
-    if (kv == GDK_KEY_F5 && !ctrl && !shift && v->pid && front(v) == v->pid) { do_insert(v); return TRUE; }
+    if (kv == GDK_KEY_F5 && !ctrl && !shift && v->pid && !running(v)) { do_insert(v); return TRUE; }
     if (shift && !ctrl && kv == GDK_KEY_Insert) { do_paste(v); return TRUE; }
     if (!ctrl) return FALSE;
     if (shift)
@@ -465,7 +601,9 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         css = true;
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp, ".term-head { padding: 0 2px 0 10px; } .term-head .title { font-weight: 700; }"
-                                              ".term-view { padding: 4px 8px; }");
+                                              ".term-view { padding: 4px 8px; }"
+            ".term-doing { min-height: 30px; padding: 4px 10px; font-weight: 600; background: alpha(#3584e4, 0.22);"
+            " border-bottom: 2px solid alpha(#3584e4, 0.7); }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(cp);
@@ -474,7 +612,15 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     v->panel = panel;
     v->start_dir = pk.size() > strlen(kPrefix) + 1 ? pk.substr(strlen(kPrefix) + 1) : "";
     if (!g_file_test(v->start_dir.c_str(), G_FILE_TEST_IS_DIR)) v->start_dir = g_get_home_dir();
-    if (!job.argv.empty()) v->fixed_title = job.title;
+    if (!job.argv.empty()) {
+        v->fixed_title = job.title;
+        std::vector<std::string> a = job.argv;
+        // not the wrapping "sh -c": the command in it; "sudo -s" is a shell of its own, its commands are looked up
+        if (a.size() >= 3 && a[a.size() - 2] == "-c") a = {a.back()};
+        if (!(a.size() == 2 && a[0] == "sudo" && a[1] == "-s"))
+            for (const auto &x : a) v->job += (v->job.empty() ? "" : " ") + x;
+        v->job = valid(v->job);
+    }
     v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     g_object_set_data(G_OBJECT(v->root), "term-view", v);
 
@@ -544,23 +690,26 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_hexpand(sw, TRUE);
     gtk_widget_set_vexpand(sw, TRUE);
 
-    v->status = gtk_label_new("");
-    gtk_widget_add_css_class(v->status, "pane-status");
-    gtk_label_set_xalign(GTK_LABEL(v->status), 0.5f);
-    gtk_label_set_ellipsize(GTK_LABEL(v->status), PANGO_ELLIPSIZE_END);
-    gtk_label_set_width_chars(GTK_LABEL(v->status), 1);
-    gtk_widget_set_hexpand(v->status, TRUE);
-    gtk_widget_set_margin_start(v->status, 6);
-    gtk_widget_set_margin_end(v->status, 6);
+    // what runs: a line like the column titles of the lister, right above the terminal
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_add_css_class(bar, "term-doing");
+    gtk_widget_add_css_class(bar, "apps-cats");          // the font of the lists
+    v->doing = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(v->doing), 0.0f);
+    gtk_label_set_ellipsize(GTK_LABEL(v->doing), PANGO_ELLIPSIZE_MIDDLE);   // the package at the end stays seen
+    gtk_label_set_width_chars(GTK_LABEL(v->doing), 1);
+    gtk_widget_set_hexpand(v->doing, TRUE);
+    v->took = gtk_label_new("");
+    gtk_box_append(GTK_BOX(bar), v->doing);
+    gtk_box_append(GTK_BOX(bar), v->took);
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_vexpand(body, TRUE);
+    gtk_box_append(GTK_BOX(body), bar);
+    gtk_box_append(GTK_BOX(body), sw);
 
     gtk_box_append(GTK_BOX(v->root), head);
-    if (!FilePanel::status_at_bottom_) gtk_box_append(GTK_BOX(v->root), v->status);
     gtk_box_append(GTK_BOX(v->root), v->find_row);
-    gtk_box_append(GTK_BOX(v->root), sw);
-    if (FilePanel::status_at_bottom_) {
-        gtk_widget_set_margin_bottom(v->status, 6);
-        gtk_box_append(GTK_BOX(v->root), v->status);
-    }
+    gtk_box_append(GTK_BOX(v->root), body);
 
     GtkEventController *key = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
