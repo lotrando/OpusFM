@@ -454,7 +454,18 @@ Pravé tlačítko otevře nabídku, Ctrl+klik otevře odkaz, přetažené soubor
 programu v terminálu (Tab, Esc, F-klávesy; F5 jen když v něm něco běží) kromě Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (záložky), Ctrl+Tab (druhý
 lister) a Ctrl + kolečko. Barvy a písmo má z kitty. Zavřením OpusFM skončí i to, co v terminálech běží.
 
-Jinak je terminál externí a spustí se ve správné složce: `$TERMINAL`, `x-terminal-emulator`, konsole,
+Není to kitty, ale **VTE**, stejný terminál, jaký má v sobě GNOME Terminal: kitty se do cizího okna vložit nedá. Barvy
+a písmo si čte z `~/.config/kitty/kitty.conf`, takže vypadá skoro stejně a mění se s ním (bez kitty má vlastní).
+
+| | Záložka v OpusFM | Kitty (vlastní okno) |
+|---|---|---|
+| Hodí se na | drobnosti, rychlé spuštění něčeho ve složce | dlouhé věci (kompilace, stavba ISO) |
+| Po zavření OpusFM | skončí i to, co v něm běží | běží dál |
+| Soubory z listeru | F5 vloží celé cesty | ne |
+| Obrázky v terminálu | ne | ano |
+| Velké výpisy | pomalejší | rychlejší |
+
+Když je volba vypnutá, je terminál externí a spustí se ve správné složce: `$TERMINAL`, `x-terminal-emulator`, konsole,
 gnome-terminal, xfce4-terminal, kitty, alacritty, foot, wezterm, lxterminal nebo xterm.
 Terminály kitty, alacritty a foot dostanou třídu okna **`opusfm-terminal`**, takže v tilingovém správci oken jde pro ně nastavit
 plovoucí okno. V Hyprlandu (`hyprland.conf`):

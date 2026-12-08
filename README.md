@@ -455,7 +455,19 @@ the full paths of the selected files on the command line. The right button opens
 the program in the terminal (Tab, Esc, F-keys; F5 while a program runs) except Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
 other lister) and Ctrl + wheel. The colors and the font are those of kitty. Quitting OpusFM ends what runs there.
 
-Otherwise the terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
+It is not kitty but **VTE**, the terminal inside GNOME Terminal: kitty cannot be put into another program's window.
+The colors and the font are read from `~/.config/kitty/kitty.conf`, so it looks almost the same and follows its
+changes (without kitty it has its own).
+
+| | Tab in OpusFM | Kitty (its own window) |
+|---|---|---|
+| Good for | small things, starting something in a folder | long jobs (compiling …) |
+| After OpusFM quits | what runs there ends | runs on |
+| Files of the lister | F5 writes their full paths | no |
+| Pictures in the terminal | no | yes |
+| Big outputs | slower | faster |
+
+With the option off the terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
 alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the window class
 **`opusfm-terminal`**, so a tiling window manager can float them. Hyprland:
 

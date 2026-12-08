@@ -278,7 +278,7 @@ file of the same name in the other lister's folder. Added lines green, removed r
 | **Directory Sizes** | button, or Space on a folder | the real size of folders |
 | **Version** | button | the package / version of a program or library |
 | **Comment** | button | a note on a file, like on the Amiga (shown in the Comment column) |
-| **Terminal Here** | Ctrl+Shift+T | your terminal in the current folder |
+| **Terminal Here** | Ctrl+Shift+T | your terminal in the current folder, or a tab of the lister (Settings → Services → Terminal) |
 | **Command Line** | Ctrl+Shift+C | run one command in the current folder |
 | **SSH** | button | an SSH session in a terminal |
 | **Run SH / Run as root** | buttons | run the selected script (asks for its parameters) |
