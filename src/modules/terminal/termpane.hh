@@ -22,12 +22,16 @@ void run_next(const std::vector<std::string> &argv, const std::string &title, bo
 GtkWidget *create(FilePanel *panel, const std::string &pk);
 
 std::string folder(FilePanel *panel);               // the current folder of the shell ("" = not a terminal)
+void insert(FilePanel *panel, const std::vector<std::string> &paths);   // the full paths on the command line
 bool is_terminal(GtkWidget *focus);                 // the focus is in a terminal: the keys are its own
 
 struct Hooks {
     std::function<void(FilePanel *)> close;          // the shell ended: close the tab
     std::function<void(const std::string &dir)> another;       // a new terminal tab in dir
     std::function<void(FilePanel *, const std::string &dir)> show_folder;   // dir into the other lister
+    // back to the list of files, in dir; keep = a program runs in the terminal: it stays, the list opens beside it
+    std::function<void(FilePanel *, const std::string &dir, bool keep)> to_list;
+    std::function<void()> insert_files;              // F5 in the shell: the files of the other lister
     std::function<void()> other_lister;              // Ctrl+Tab
     std::function<void(int)> tab;                    // Ctrl+Page Up / Down: -1 / 1
     std::function<double()> zoom;

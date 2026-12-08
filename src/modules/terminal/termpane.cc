@@ -13,6 +13,7 @@ bool available() { return false; }
 void run_next(const std::vector<std::string> &, const std::string &, bool) {}
 GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
 std::string folder(FilePanel *) { return ""; }
+void insert(FilePanel *, const std::vector<std::string> &) {}
 bool is_terminal(GtkWidget *) { return false; }
 void setup(Hooks) {}
 }  // namespace termpane
@@ -219,6 +220,16 @@ void do_find(View *v) {
 }
 
 void do_another(View *v) { if (g_hooks.another) g_hooks.another(dir_of(v)); }
+// Back to the list, in the folder of the shell. In the idle: the terminal may go.
+void do_list(View *v) {
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer w) -> gboolean {
+        auto *v = static_cast<View *>(g_object_get_data(G_OBJECT(w), "term-view"));
+        if (v && gtk_widget_get_parent(v->root) && g_hooks.to_list)
+            g_hooks.to_list(v->panel, dir_of(v), !v->gone && v->pid && front(v) != v->pid);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(v->root), g_object_unref);
+}
+void do_insert(View *) { if (g_hooks.insert_files) g_hooks.insert_files(); }
 void do_folder(View *v) { if (g_hooks.show_folder) g_hooks.show_folder(v->panel, dir_of(v)); }
 
 // Closing the tab destroys the terminal: never inside its own signal.
@@ -303,6 +314,8 @@ void menu(View *v, double x, double y) {
     add("Find…", "Ctrl+Shift+F", true, do_find);
     add("Clear", "Ctrl+Shift+K", true, do_clear);
     add("New terminal", "Ctrl+Shift+T", true, do_another);
+    add("Insert the files of the other lister", "F5", true, do_insert);
+    add("Back to the files", "Ctrl+Shift+L", true, do_list);
     add("This folder in the other lister", "", true, do_folder);
     add("Close", "Ctrl+Shift+W", true, close_later);
     gtk_popover_set_child(GTK_POPOVER(v->menu), box);
@@ -314,6 +327,8 @@ gboolean on_key(GtkEventControllerKey *, guint kv, guint, GdkModifierType m, gpo
     auto *v = static_cast<View *>(p);
     bool ctrl = m & GDK_CONTROL_MASK, shift = m & GDK_SHIFT_MASK, alt = m & GDK_ALT_MASK;
     if (alt) return FALSE;
+    // F5 in the shell = the files of the other lister; in a program (mc, htop …) it is the program's
+    if (kv == GDK_KEY_F5 && !ctrl && !shift && v->pid && front(v) == v->pid) { do_insert(v); return TRUE; }
     if (shift && !ctrl && kv == GDK_KEY_Insert) { do_paste(v); return TRUE; }
     if (!ctrl) return FALSE;
     if (shift)
@@ -324,6 +339,7 @@ gboolean on_key(GtkEventControllerKey *, guint kv, guint, GdkModifierType m, gpo
         case GDK_KEY_f: do_find(v); return TRUE;
         case GDK_KEY_k: do_clear(v); return TRUE;
         case GDK_KEY_t: do_another(v); return TRUE;
+        case GDK_KEY_l: do_list(v); return TRUE;
         case GDK_KEY_w: close_later(v); return TRUE;
         }
     switch (kv) {
@@ -425,6 +441,20 @@ std::string folder(FilePanel *panel) {
     return v ? dir_of(v) : "";
 }
 
+void insert(FilePanel *panel, const std::vector<std::string> &paths) {
+    View *v = view_of(panel);
+    if (!v) return;
+    std::string text;
+    for (const auto &p : paths) {
+        // quoted only when needed: a plain path reads better
+        bool plain = !p.empty() && p.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-+,:@%") == std::string::npos;
+        gchar *q = plain ? g_strdup(p.c_str()) : g_shell_quote(p.c_str());
+        text += std::string(q) + " ";
+        g_free(q);
+    }
+    if (!text.empty()) vte_terminal_paste_text(T(v), text.c_str());
+}
+
 bool is_terminal(GtkWidget *focus) { return focus && VTE_IS_TERMINAL(focus); }
 
 GtkWidget *create(FilePanel *panel, const std::string &pk) {
@@ -465,8 +495,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_box_append(GTK_BOX(head), button(v, "zoom-out-symbolic", "Smaller text (Ctrl+−)", [](View *v) { zoom(v, -1); }));
     gtk_box_append(GTK_BOX(head), button(v, "zoom-in-symbolic", "Bigger text (Ctrl++)", [](View *v) { zoom(v, 1); }));
     gtk_box_append(GTK_BOX(head), button(v, "edit-clear-all-symbolic", "Clear (Ctrl+Shift+K)", do_clear));
-    gtk_box_append(GTK_BOX(head), button(v, "opusfm-folder-open-symbolic", "The folder of the terminal in the other lister", do_folder));
     gtk_box_append(GTK_BOX(head), button(v, "opusfm-add-symbolic", "New terminal (Ctrl+Shift+T)", do_another));
+    gtk_box_append(GTK_BOX(head), button(v, "opusfm-folder-symbolic", "Back to the files, in the folder of the terminal (Ctrl+Shift+L)", do_list));
     g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
         gtk_widget_set_size_request(w, -1, static_cast<View *>(p)->panel->path_row_height());
     }), v);

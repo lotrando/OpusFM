@@ -219,6 +219,11 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
                                                       "into the folder of the other lister.");
         return;
     }
+    // a terminal tab: Copy writes the full paths of the files on its command line (also from the terminal itself)
+    if (kind == Kind::Copy && src.is_chat() && termpane::is_term(src.chat_pk()) && !dst.is_chat()) {
+        op_run(kind, dst, src);
+        return;
+    }
     if (dst.is_chat() && kind == Kind::Copy && !src.is_chat()) {
         std::vector<std::string> paths;
         for (GFile *f : src.selected_files()) {
@@ -226,7 +231,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
             g_object_unref(f);
         }
         if (paths.empty() && (appspane::is_apps(dst.chat_pk()) || torrentpane::is_torrents(dst.chat_pk()) ||
-                              claudepane::is_claude(dst.chat_pk())))
+                              claudepane::is_claude(dst.chat_pk()) || termpane::is_term(dst.chat_pk())))
             // the file under the cursor will do too
             if (GFile *f = src.cursor_file()) {
                 if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
@@ -236,6 +241,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
         else if (appspane::is_apps(dst.chat_pk())) appspane::open_files(&dst, paths, src.window());   // "open with"
         else if (torrentpane::is_torrents(dst.chat_pk())) torrentpane::add_files(&dst, paths, src.window());
         else if (claudepane::is_claude(dst.chat_pk())) claudepane::add_files(&dst, paths, src.window());
+        else if (termpane::is_term(dst.chat_pk())) termpane::insert(&dst, paths);
         else toxpane::send_files(&dst, paths, src.window());
         refocus();
         return;
@@ -244,7 +250,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
         fileops::show_message(src.window(), "This tab",
                               "Only Copy (F5) works with this tab: it sends the selected files of the other lister\n"
                               "(to the contact of a chat, into the application under the cursor of the Apps tab,\n"
-                              "or .torrent files into the Torrents tab).");
+                              ".torrent files into the Torrents tab, or their paths into a terminal).");
         return;
     }
     if (kind != Kind::Copy && archive_blocks(src, kind == Kind::Move ? "moving" : "deleting")) return;
@@ -2592,7 +2598,7 @@ GtkWidget *build_services_page() {
     gen_add_field(te, tip(tet, "Terminal Here, scripts, the command line and SSH open in a tab; off: in your terminal program"));
     GtkWidget *ten = gtk_label_new(termpane::available()
         ? "In the terminal all keys belong to the program in it, except: Ctrl+Shift+C / V copy and paste, Ctrl+Shift+F finds, "
-          "Ctrl+Shift+T a new terminal, Ctrl+Shift+W closes it, Ctrl + wheel the size of the text, Ctrl+Tab the other lister. "
+          "Ctrl+Shift+T a new terminal, Ctrl+Shift+L back to the files, Ctrl+Shift+W closes it, F5 the paths of the files of the other lister, Ctrl + wheel the size of the text, Ctrl+Tab the other lister. "
           "The colors and the font are those of kitty (~/.config/kitty/kitty.conf). Quitting OpusFM ends the programs running there."
         : "This OpusFM was built without VTE (USE flag \"vte\").");
     gtk_label_set_xalign(GTK_LABEL(ten), 0.0f);
@@ -5573,6 +5579,20 @@ void setup_terminals() {
         if (o.current().is_chat()) o.new_tab();          // a module there stays
         goto_path(o.current(), dir.c_str());
     };
+    h.to_list = [](FilePanel *p, const std::string &dir, bool keep) {
+        GFile *f = g_file_new_for_path(dir.c_str());
+        for (int i = 0; i < 2; ++i) {
+            Lister *l = g_state.lister[i].get();
+            if (!l || !l->alive() || &l->current() != p) continue;
+            mark_active(l);
+            if (keep) l->new_tab(f);
+            else p->set_directory(f);                    // the terminal closes
+            l->grab_list_focus();
+            break;
+        }
+        g_object_unref(f);
+    };
+    h.insert_files = [] { op_run(fileops::Kind::Copy, active_panel(), other_panel()); };
     h.other_lister = [] {
         int o = 1 - g_state.active;
         mark_active(g_state.lister[o].get());

@@ -449,9 +449,10 @@ sessions running on the server (tmux and screen) with *Connect* and *End* (it as
 login with a key). The last connections are remembered (▾ next to the address).
 
 **Terminals in a tab** (Settings → Services → Terminal, needs `vte`): terminals open in a tab of the lister, with a bar
-on top: copy, paste, find, smaller / bigger text, clear, the folder of the terminal in the other lister, a new
-terminal. The right button opens a menu, Ctrl+click opens a link, dropped files write their names. All keys belong to
-the program in the terminal (F5, Tab, Esc …) except Ctrl+Shift+C / V / A / F / K / T / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
+on top: copy, paste, find, smaller / bigger text, clear, a new terminal, and the folder: the
+tab shows the files again, in the folder the terminal is in (while a program runs there, in a new tab). **F5** writes
+the full paths of the selected files on the command line. The right button opens a menu, Ctrl+click opens a link, dropped files write their names. All keys belong to
+the program in the terminal (Tab, Esc, F-keys; F5 while a program runs) except Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
 other lister) and Ctrl + wheel. The colors and the font are those of kitty. Quitting OpusFM ends what runs there.
 
 Otherwise the terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
