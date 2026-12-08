@@ -7,3 +7,4 @@ option('webkit', type : 'feature', value : 'auto', description : 'HTML pages sho
 option('github', type : 'feature', value : 'auto', description : 'Your GitHub repositories in a lister tab: list, filter, clone (libsoup, json-glib)')
 option('claude', type : 'feature', value : 'auto', description : 'Claude (Claude Code) as an assistant in a lister tab (json-glib; runs the claude program)')
 option('taglib', type : 'feature', value : 'auto', description : 'Edit Tags: the tags and covers of music files (TagLib 2)')
+option('vte', type : 'feature', value : 'auto', description : 'A terminal as a tab of a lister (VTE for GTK 4)')

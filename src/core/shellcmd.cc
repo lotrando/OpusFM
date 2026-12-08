@@ -424,6 +424,12 @@ void spawn_shell(const CtxP &ctx, const std::string &cmd, std::string workdir, s
         if (ctx->env.run_in_tab && ctx->env.run_in_tab(cmd, wd)) return;
         start = "terminalwait";
     }
+    if ((start == "terminal" || start == "terminalwait") && ctx->terminal.empty() && termwin::embedded()) {
+        if (avfs::is_virtual_path(workdir) || !g_file_test(workdir.c_str(), G_FILE_TEST_IS_DIR)) workdir = g_get_home_dir();
+        std::string nm = cmd.substr(std::min(cmd.find_first_not_of(" \t"), cmd.size()));
+        termwin::open(nullptr, workdir, {"/bin/sh", "-c", cmd}, nm.substr(0, nm.find_first_of(" \t;")), start == "terminalwait");
+        return;
+    }
     std::string full = cmd;
     if (start == "terminalwait")
         full = cmd + "; echo; printf '%s' '[Press Enter to close]'; read _unused";

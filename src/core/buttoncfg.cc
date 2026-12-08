@@ -1294,6 +1294,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.torrent_user = get(kf, "torrent", "user");
     out.torrent_pass = get(kf, "torrent", "password");
     out.torrent_open = get(kf, "torrent", "open");
+    out.term_tab = get(kf, "terminal", "tab");
+    out.term_zoom = get(kf, "terminal", "zoom");
     out.web_adblock = get(kf, "web", "adblock");
     out.web_filters = get(kf, "web", "filters");
     out.web_force_dark = get(kf, "web", "force_dark");
@@ -1436,6 +1438,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.torrent_user.empty()) g_key_file_set_string(kf, "torrent", "user", in.torrent_user.c_str());
     if (!in.torrent_pass.empty()) g_key_file_set_string(kf, "torrent", "password", in.torrent_pass.c_str());
     if (!in.torrent_open.empty()) g_key_file_set_string(kf, "torrent", "open", in.torrent_open.c_str());
+    if (!in.term_tab.empty()) g_key_file_set_string(kf, "terminal", "tab", in.term_tab.c_str());
+    if (!in.term_zoom.empty()) g_key_file_set_string(kf, "terminal", "zoom", in.term_zoom.c_str());
     if (!in.web_adblock.empty()) g_key_file_set_string(kf, "web", "adblock", in.web_adblock.c_str());
     if (!in.web_filters.empty()) g_key_file_set_string(kf, "web", "filters", in.web_filters.c_str());
     if (!in.web_force_dark.empty()) g_key_file_set_string(kf, "web", "force_dark", in.web_force_dark.c_str());

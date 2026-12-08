@@ -53,6 +53,7 @@
 #include "webview.hh"
 #include "undo.hh"
 #include "preview.hh"
+#include "termpane.hh"
 #include "termwin.hh"
 #include "textedit.hh"
 #include "winsize.hh"
@@ -2462,6 +2463,8 @@ void build_speech_card(GenCard sp) {
     about_text(about_card(sp), n);
 }
 
+void apply_terminals();
+
 GtkWidget *build_services_page() {
     GtkWidget *P[1];                                   // one row per module: its card | its description
     GtkWidget *sw = card_page(1, P);
@@ -2576,6 +2579,25 @@ GtkWidget *build_services_page() {
     gtk_label_set_xalign(GTK_LABEL(wn), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(wn), TRUE);
     about_text(aw, wn);
+
+    GenCard te = shared(gen_card(P[0], "Terminal"));
+    GtkWidget *ate = about_card(te);
+    GtkWidget *tet = check("Terminals in a tab of the lister", g_state.buttons.term_tab == "1", [](bool on) {
+        g_state.buttons.term_tab = on ? "1" : "";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_terminals();
+    });
+    gtk_widget_set_sensitive(tet, termpane::available());
+    gen_add_field(te, tip(tet, "Terminal Here, scripts, the command line and SSH open in a tab; off: in your terminal program"));
+    GtkWidget *ten = gtk_label_new(termpane::available()
+        ? "In the terminal all keys belong to the program in it, except: Ctrl+Shift+C / V copy and paste, Ctrl+Shift+F finds, "
+          "Ctrl+Shift+T a new terminal, Ctrl+Shift+W closes it, Ctrl + wheel the size of the text, Ctrl+Tab the other lister. "
+          "The colors and the font are those of kitty (~/.config/kitty/kitty.conf). Quitting OpusFM ends the programs running there."
+        : "This OpusFM was built without VTE (USE flag \"vte\").");
+    gtk_label_set_xalign(GTK_LABEL(ten), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(ten), TRUE);
+    about_text(ate, ten);
 
     GenCard tx = shared(gen_card(P[0], "Tox"));
     GtkWidget *ax = about_card(tx);
@@ -4226,6 +4248,11 @@ GtkWidget *build_about_page() {
 #else
         put(g, r++, "libsoup, json-glib", "not built in", "Torrents tab (Transmission)");
 #endif
+#ifdef OPUSFM_VTE_VERSION
+        put(g, r++, "VTE", OPUSFM_VTE_VERSION, "terminals in a tab of the lister");
+#else
+        put(g, r++, "VTE", "not built in", "terminals in a tab of the lister");
+#endif
 #ifdef OPUSFM_WEBKIT_VERSION
         put(g, r++, "WebKitGTK", OPUSFM_WEBKIT_VERSION, "HTML pages live in the preview and the viewer");
 #else
@@ -4620,6 +4647,7 @@ bool player_key_press(guint keyval, GdkModifierType state, GtkWidget *focus) {
 void open_shortcuts();
 
 gboolean on_key(GtkEventControllerKey *c, guint keyval, guint, GdkModifierType state, gpointer) {
+    if (g_state.win && termpane::is_terminal(gtk_root_get_focus(GTK_ROOT(g_state.win)))) return FALSE;   // a terminal takes all keys
     // Ctrl+? (the keyboard shortcuts) wherever the focus is: "?" is Shift+/ on an English keyboard (some setups
     // report the slash with Shift), Shift+, on a Czech one; Ctrl+F1 too. Esc in the dialog closes it.
     if ((state & GDK_CONTROL_MASK) && !(state & GDK_ALT_MASK) &&
@@ -4836,6 +4864,7 @@ void apply_ui_css() {
         g_strfreev(parts);
         webview::set_adblock(c.web_adblock != "0", urls);
         webview::set_force_dark(c.web_force_dark == "1");
+        apply_terminals();
     }
     FilePanel::set_row_thumbs(c.thumbs_rows == "1");
     FilePanel::set_grid(0, c.grid_left == "1");
@@ -5505,11 +5534,67 @@ void open_in_imageview() {
 // ---- terminal, command line, ssh, servers (SFTP / FTP ...), preview, batch rename ----
 
 std::string active_dir_path() {
+    if (std::string d = termpane::folder(&active_panel()); !d.empty()) return d;   // the folder of the shell in the tab
     GFile *d = active_panel().current_dir();
     char *p = d ? g_file_get_path(d) : nullptr;
     std::string s = p ? p : g_get_home_dir();
     g_free(p);
     return s;
+}
+
+// Terminals in a tab of the active lister (Settings → Services → Terminal), or your own terminal program.
+bool open_term_tab(const std::string &dir, const std::vector<std::string> &argv, const std::string &title, bool keep) {
+    if (!g_state.win || !termpane::available()) return false;
+    g_state.lister[g_state.active]->new_tab();
+    termpane::run_next(argv, title, keep);
+    active_panel().open_chat(std::string(termpane::kPrefix) + ":" + dir);
+    return true;
+}
+
+void apply_terminals() {
+    if (g_state.buttons.term_tab == "1" && termpane::available()) termwin::set_embedded(open_term_tab);
+    else termwin::set_embedded({});
+}
+
+void setup_terminals() {
+    auto side_of = [](FilePanel *p) {
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && &g_state.lister[i]->current() == p) return i;
+        return g_state.active;
+    };
+    termpane::Hooks h;
+    h.close = [](FilePanel *p) {
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && g_state.lister[i]->alive() && g_state.lister[i]->close_tab_of(p)) return;
+    };
+    h.another = [](const std::string &dir) { open_term_tab(dir, {}, "", false); };
+    h.show_folder = [side_of](FilePanel *p, const std::string &dir) {
+        Lister &o = *g_state.lister[1 - side_of(p)];
+        if (o.current().is_chat()) o.new_tab();          // a module there stays
+        goto_path(o.current(), dir.c_str());
+    };
+    h.other_lister = [] {
+        int o = 1 - g_state.active;
+        mark_active(g_state.lister[o].get());
+        g_state.lister[o]->grab_list_focus();
+    };
+    h.tab = [](int d) {
+        Lister &l = *g_state.lister[g_state.active];
+        if (d > 0) l.next_tab();
+        else l.prev_tab();
+    };
+    h.zoom = [] {
+        double z = g_ascii_strtod(g_state.buttons.term_zoom.c_str(), nullptr);
+        return z >= 0.4 && z <= 4.0 ? z : 1.0;
+    };
+    h.set_zoom = [](double z) {
+        char b[G_ASCII_DTOSTR_BUF_SIZE];
+        g_state.buttons.term_zoom = g_ascii_formatd(b, sizeof b, "%.2f", z);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    };
+    termpane::setup(h);
+    apply_terminals();
 }
 
 // A terminal in the folder of the active panel: your login shell (e.g. zsh).
@@ -7603,6 +7688,7 @@ void add_shortcut(GtkEventController *sc, const std::string &accel, Fn fn, bool 
     GtkShortcutAction *action = gtk_callback_action_new(
         [](GtkWidget *, GVariant *, gpointer p) -> gboolean {
             auto *dd = static_cast<Data *>(p);
+            if (g_state.win && termpane::is_terminal(gtk_root_get_focus(GTK_ROOT(g_state.win)))) return FALSE;   // its own keys
             // A key the user gave to a button wins over the built-in meaning of the same key.
             if (!dd->user && g_state.user_keys.count(dd->accel)) return FALSE;
             // Plain keys must not fire while the user types into the path entry.
@@ -7945,6 +8031,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
             return torrentpane::create(p, pk);
         }
         if (webview::is_web(pk)) return webview::create(p, pk);
+        if (termpane::is_term(pk)) return termpane::create(p, pk);   // (nullptr without VTE: the tab shows its folder)
         if (pk == kPreviewPk) {
             if (preview::is_open()) preview::close();           // one preview at a time
             GtkWidget *slot = gtk_stack_new();
@@ -7980,6 +8067,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         }
         return toxpane::available() ? toxpane::create(p, pk) : nullptr;
     };
+    setup_terminals();
     githubpane::setup([](FilePanel *tab) -> std::string {
         int side = 1 - g_state.active;                   // the lister without the tab
         for (int i = 0; i < 2; ++i)
@@ -8498,6 +8586,9 @@ std::string built_parts() {
 #endif
 #ifdef HAVE_TOX
     add("tox");
+#endif
+#ifdef HAVE_VTE
+    add("vte");
 #endif
 #ifdef HAVE_WEBKIT
     add("webkit");

@@ -90,6 +90,13 @@ if webkit.found() and soup_w.found()
   add_project_arguments('-DOPUSFM_WEBKIT_VERSION="' + webkit.version() + '"', language : 'cpp')
 endif
 
+# The terminal as a tab of a lister (optional)
+vte = dependency('vte-2.91-gtk4', version : '>=0.76', required : get_option('vte'))
+if vte.found()
+  add_project_arguments('-DHAVE_VTE=1', language : 'cpp')
+  add_project_arguments('-DOPUSFM_VTE_VERSION="' + vte.version() + '"', language : 'cpp')
+endif
+
 executable('opusfm',
   ['src/main.cc',
    # src/core/: the file manager itself
@@ -108,14 +115,14 @@ executable('opusfm',
    'src/tools/writeimage.cc', 'src/tools/ytview.cc',
    # src/modules/: the optional tabs (each switched by its USE flag)
    'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',
-   'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
+   'src/modules/terminal/termpane.cc', 'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
   ] + tox_src,
-  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w],
+  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w, vte],
   # the sources: src/core (the file manager itself), src/ui (shared parts of the look), src/tools (built-in tools),
   # src/modules/* (the optional tabs: apps, claude, github, torrent, web, tox); headers are included by their name
   include_directories : include_directories('src', 'src/core', 'src/ui', 'src/tools', 'src/modules/apps',
                                             'src/modules/claude', 'src/modules/github', 'src/modules/torrent',
-                                            'src/modules/web', 'src/modules/tox'),
+                                            'src/modules/web', 'src/modules/tox', 'src/modules/terminal'),
   link_args : ['-rdynamic'],          # the names of the functions in the backtrace of a crash (debug.log)
   install : true)
 

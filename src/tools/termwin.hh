@@ -1,5 +1,5 @@
-// termwin – terminal in the current folder, command line, ssh: an external terminal emulator is started in that
-// folder ($TERMINAL, konsole, kitty, foot, ...).
+// termwin – terminal in the current folder, command line, ssh: a tab of a lister (set_embedded) or an external terminal
+// emulator started in that folder ($TERMINAL, konsole, kitty, foot, ...).
 // Also ask_text(): a small modal question with one text field.
 #pragma once
 
@@ -11,6 +11,10 @@
 
 namespace termwin {
 
+// Terminals in a tab of a lister (main: Settings → Services → Terminal): `fn` opens one, false = an outside terminal.
+using Opener = std::function<bool(const std::string &workdir, const std::vector<std::string> &argv,
+                                  const std::string &title, bool keep_open)>;
+void set_embedded(Opener fn);                       // {} = outside terminals
 bool embedded();
 
 // A terminal in `workdir`. Empty argv = the user's login shell ($SHELL, e.g. zsh).

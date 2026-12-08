@@ -73,6 +73,7 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 | `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
 | `claude` | Claude tab (an assistant working in the folder) | json-glib ≥ 1.6; the `claude` program (Claude Code) |
+| `vte` | terminals in a tab of the lister | VTE for GTK 4 (`vte-2.91-gtk4`) |
 | `webkit` | HTML pages live in the preview and the HTML viewer | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
 
@@ -447,7 +448,13 @@ is closed or the line drops, and connecting with the same name comes back to it.
 sessions running on the server (tmux and screen) with *Connect* and *End* (it asks without a password: it needs a
 login with a key). The last connections are remembered (▾ next to the address).
 
-The terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
+**Terminals in a tab** (Settings → Services → Terminal, needs `vte`): terminals open in a tab of the lister, with a bar
+on top: copy, paste, find, smaller / bigger text, clear, the folder of the terminal in the other lister, a new
+terminal. The right button opens a menu, Ctrl+click opens a link, dropped files write their names. All keys belong to
+the program in the terminal (F5, Tab, Esc …) except Ctrl+Shift+C / V / A / F / K / T / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
+other lister) and Ctrl + wheel. The colors and the font are those of kitty. Quitting OpusFM ends what runs there.
+
+Otherwise the terminal is external: `$TERMINAL`, `x-terminal-emulator`, konsole, gnome-terminal, xfce4-terminal, kitty,
 alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the window class
 **`opusfm-terminal`**, so a tiling window manager can float them. Hyprland:
 

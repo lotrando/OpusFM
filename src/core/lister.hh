@@ -24,6 +24,7 @@ public:
     void new_tab(GFile *dir = nullptr);    // default: duplicate the current directory
     void close_tab();
     bool close_chat_tab(const std::string &pk);
+    bool close_tab_of(FilePanel *p);         // this tab (the only one: back to its folder); false = not in this lister
     bool has_chat_tab(const std::string &pk) const;
     // Selects the first tab whose special tab (module) `match` accepts; false = none here.
     bool select_chat_tab(const std::function<bool(const std::string &pk)> &match);  // a special tab with this pk is open here  // closes the special tab with this pk (e.g. "@preview"); false = none

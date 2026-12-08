@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif cdda cdr claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +taglib +torrent tox webkit +webp whisper +yt-dlp"
+IUSE="+avfs avif cdda cdr claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +taglib +torrent tox vte webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -43,6 +43,7 @@ RDEPEND="
 		net-libs/libsoup:3.0
 		>=dev-libs/json-glib-1.6
 	)
+	vte? ( gui-libs/vte:2.91-gtk4 )
 	webkit? (
 		net-libs/webkit-gtk:6[gstreamer]
 		net-libs/libsoup:3.0
@@ -74,7 +75,7 @@ RDEPEND+="
 BDEPEND="virtual/pkgconfig"
 
 src_configure() {
-	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) )
+	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) $(meson_feature vte) )
 	meson_src_configure
 }
 

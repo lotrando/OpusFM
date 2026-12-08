@@ -143,6 +143,7 @@ struct Config {
     std::string voice_off;                          // "1": dictation (the microphones) off (Settings → Services → Speech)
     std::string claude_voice_model, claude_voice_lang;    // dictation: whisper.cpp model ("" = found), language ("" = system)
     std::string web_adblock;                           // "0" = no blocking of ads in the web views (default: on)
+    std::string term_tab, term_zoom;                   // [terminal]: tab = "1": terminals in a lister tab; the size of the text
     std::string web_force_dark;                        // "1" = every page dark (colours inverted, pictures kept)
     std::string web_filters;                           // addresses of WebKit content blocker lists, one per line ("" = EasyList)
     std::string torrent_open;                          // Enter on a torrent: "0" = show it in its folder, else open its folder

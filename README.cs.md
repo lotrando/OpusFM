@@ -66,6 +66,7 @@ USE flagy:
 | `github` | zapnuto | záložka GitHub (repozitáře, klonování) | `net-libs/libsoup:3.0`, `dev-libs/json-glib`, `dev-vcs/git` |
 | `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
 | `claude` | vypnuto | záložka Claude (asistent pracující ve složce) | `dev-libs/json-glib`; program `claude` (Claude Code) |
+| `vte` | vypnuto | terminály v záložce listeru | `gui-libs/vte:2.91-gtk4` |
 | `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
 | `taglib` | zapnuto | Edit Tags: tagy a obaly hudby | `>=media-libs/taglib-2` |
 | `keyring` | zapnuto | hesla a tokeny v systémové klíčence | `app-crypt/libsecret` |
@@ -445,7 +446,13 @@ serveru v **tmux** (jinak ve **screen**) pod jménem: co v něm běží, pokrač
 a připojení se stejným jménem se do něj vrátí. **Sessions…** ukáže sezení běžící na serveru (tmux i screen)
 s tlačítky *Connect* a *End* (ptá se bez hesla, potřebuje přihlášení klíčem). Poslední spojení si pamatuje (▾ u adresy).
 
-Terminál je vždy externí a spustí se ve správné složce (vestavěný VTE terminál byl odstraněn): `$TERMINAL`, `x-terminal-emulator`, konsole,
+**Terminály v záložce** (Settings → Services → Terminal, USE `vte`): terminál se otevře v záložce listeru a nahoře má
+lištu: kopírovat, vložit, hledat, menší / větší písmo, vyčistit, složka terminálu ve druhém listeru, nový terminál.
+Pravé tlačítko otevře nabídku, Ctrl+klik otevře odkaz, přetažené soubory napíšou svá jména. Všechny klávesy patří
+programu v terminálu (F5, Tab, Esc …) kromě Ctrl+Shift+C / V / A / F / K / T / W, Ctrl+Page Up / Down (záložky), Ctrl+Tab (druhý
+lister) a Ctrl + kolečko. Barvy a písmo má z kitty. Zavřením OpusFM skončí i to, co v terminálech běží.
+
+Jinak je terminál externí a spustí se ve správné složce: `$TERMINAL`, `x-terminal-emulator`, konsole,
 gnome-terminal, xfce4-terminal, kitty, alacritty, foot, wezterm, lxterminal nebo xterm.
 Terminály kitty, alacritty a foot dostanou třídu okna **`opusfm-terminal`**, takže v tilingovém správci oken jde pro ně nastavit
 plovoucí okno. V Hyprlandu (`hyprland.conf`):

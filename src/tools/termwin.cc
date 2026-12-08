@@ -98,11 +98,14 @@ std::string command_template() {
     return t + " -e %s";
 }
 
-bool embedded() { return false; }
+static Opener g_opener;
+void set_embedded(Opener fn) { g_opener = std::move(fn); }
+bool embedded() { return static_cast<bool>(g_opener); }
 
 void open(GtkWindow *, const std::string &workdir_in, const std::vector<std::string> &argv,
-          const std::string &, bool keep_open) {
+          const std::string &title, bool keep_open) {
     std::string workdir = workdir_in.empty() ? g_get_home_dir() : workdir_in;
+    if (g_opener && g_opener(workdir, argv, title, keep_open)) return;
     spawn_external(workdir, argv, keep_open);
 }
 

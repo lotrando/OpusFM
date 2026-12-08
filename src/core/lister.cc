@@ -253,6 +253,16 @@ bool Lister::close_chat_tab(const std::string &pk) {
     return false;
 }
 
+bool Lister::close_tab_of(FilePanel *p) {
+    if (index_of(p) < 0) return false;
+    if (tabs_.size() > 1) close_panel(p);
+    else {
+        p->close_chat();
+        grab_list_focus();
+    }
+    return true;
+}
+
 void Lister::close_panel(FilePanel *p) {
     if (tabs_.size() <= 1) return;
     int i = index_of(p);
