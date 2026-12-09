@@ -356,6 +356,11 @@ void on_case_clicked(GtkButton *btn, gpointer p) {
     int a = 0;
     int b = 0;
     if (!gtk_editable_get_selection_bounds(e, &a, &b)) part_range(t, 0, a, b);
+    // abc / ABC / Abc leave the extension as it is (".mp3" never ".MP3"), unless only the extension is selected (Tab)
+    if (mode <= 3) {
+        int x = ext_start(t);
+        if (x > 0 && a < x && b > x) b = x;
+    }
     int part = -1;
     for (int i = 0; i < 3 && part < 0; ++i) {
         int x = 0;
@@ -389,7 +394,7 @@ void on_case_clicked(GtkButton *btn, gpointer p) {
         if (part_range(gtk_editable_get_text(e), part, a, b)) gtk_editable_select_region(e, a, b);
         show_name_ops(gtk_widget_get_parent(GTK_WIDGET(btn)), ops);
     }
-    gtk_widget_grab_focus(GTK_WIDGET(e));
+    gtk_entry_grab_focus_without_selecting(GTK_ENTRY(d->entry));   // grab_focus would select all, ext too
 }
 
 bool g_underscores = false;             // spaces of file names -> underscores (a setting)
