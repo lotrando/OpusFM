@@ -356,11 +356,6 @@ void on_case_clicked(GtkButton *btn, gpointer p) {
     int a = 0;
     int b = 0;
     if (!gtk_editable_get_selection_bounds(e, &a, &b)) part_range(t, 0, a, b);
-    // abc / ABC / Abc leave the extension as it is (".mp3" never ".MP3"), unless only the extension is selected (Tab)
-    if (mode <= 3) {
-        int x = ext_start(t);
-        if (x > 0 && a < x && b > x) b = x;
-    }
     int part = -1;
     for (int i = 0; i < 3 && part < 0; ++i) {
         int x = 0;

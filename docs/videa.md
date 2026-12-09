@@ -6,7 +6,7 @@ Natáčí se na čisté ploše s ukázkovými soubory, skript předvádí sám, 
 V závorce: funkce tlačítek / klávesy, které video ukazuje.
 
 Soubory: ~/Videa/OpusFM/NN-nazev.mp4 + NN-nazev.md (text cs + en); natáčí ~/Videa/OpusFM/skripty/natoc.py NN.
-Natočeno (2026-12-09, s titulky): 03–13, 17, 19, 37, 38, 72.
+Natočeno (s titulky): 03–13, 15, 17, 19, 20, 21, 24, 25, 26, 29, 31, 31b, 32, 37, 72 (38 CD a 30 odloženo).
 
 ## A. Úvod
 1. Trailer – OpusFM za minutu (výběr toho nejlepšího)
@@ -50,6 +50,7 @@ Natočeno (2026-12-09, s titulky): 03–13, 17, 19, 37, 38, 72.
 29. Přejmenovat jeden soubor, Tab jméno → přípona → vše (rename; F2)
 30. Několik souborů po sobě, Enter = další (F2)
 31. Tlačítka písmen – abc / ABC / Abc, a_b, _ ↔ -, Clean, ↺
+    31b. Tab a Clean – tlačítka jen na označenou část (jméno / přípona / vše)
 32. Hromadně podle vzoru (batch_rename; Shift+F6)
 
 ## G. Archivy, servery, disky
