@@ -90,6 +90,8 @@ public:
     static void set_grid_size(int size);          // a preset
     static void set_grid_px(int px);              // any size: the tiles resized at once, made again a moment later
     static inline std::function<void(int px)> on_grid_size_;   // the size was changed in the lister: saved by main
+    // A key of the lister was used (accel like "<Alt>Left", what it does): main shows it when "Show the keys pressed" is on.
+    static inline std::function<void(const char *accel, const char *what)> on_key_used_;
     void resize_tiles();                          // the tiles shown now, to grid_px_ (no new tiles)
     void make_grid_factory();                     // the factory of the grid (new tiles when the size changes)
     bool grid_mode() const { return grid_mode_; }
@@ -313,6 +315,8 @@ private:
     // GTK's directory list adds a new file at once but never reads it again: a file written after it appeared
     // (a screenshot, a download) kept the size 0. A monitor of our own reads such files again (watch_dir).
     GFileMonitor *mon_ = nullptr;
+    GObject *models_held_[2] = {nullptr, nullptr};   // dir_list_ and selection_, held for the same reason
+    GtkSorter *cv_sorter_ = nullptr;   // the column view's sorter (held: it can outlive the panel when a tab is closed)
     guint         mon_timer_ = 0;
     std::set<std::string> mon_names_;    // files written meanwhile (read again by refresh_written)
     std::set<gpointer> refilter_hide_;   // refresh_written: out of the list for a moment (their rows are built anew)

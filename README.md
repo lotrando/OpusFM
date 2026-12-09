@@ -130,8 +130,9 @@ General → Behavior → *Always dark* off: the desktop's own theme.
 **Ctrl+?** (or Ctrl+F1, the function `shortcuts`) opens a window with every key of OpusFM: the listers, the
 window and tabs, the music player (its keys as set), the tabs, the other windows and the shortcuts of your own
 buttons. The tooltips of the buttons name their keys too. F1 opens this documentation. To learn the keys:
-Settings → General → Behavior → *Show the keys pressed*: a small sign at the bottom of the window names each
-shortcut used for a moment ("Ctrl+T  New tab"), as in screencasts.
+Settings → General → Behavior → *Show the keys pressed*: a small sign just above the buttons names each
+shortcut used for a moment ("Ctrl+T  New tab"), the keys of the lister too (Backspace, Alt+←, Ctrl+H …), as in
+screencasts.
 
 **Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
 (Claude: one for each folder). A folder opened over a module (a path button, a disk …) opens in a new tab, the

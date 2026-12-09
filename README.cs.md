@@ -129,8 +129,8 @@ Settings → General → Behavior → *Always dark* se použije téma desktopu.
 **Ctrl+?** (nebo Ctrl+F1, funkce `shortcuts`) otevře okno se všemi klávesami OpusFM: listery, okno a záložky,
 hudební přehrávač (jeho klávesy, jak je máš nastavené), záložky, ostatní okna a zkratky tvých vlastních
 tlačítek. Bubliny tlačítek klávesy ukazují taky. F1 otevře tuhle dokumentaci. Na učení kláves:
-Settings → General → Behavior → *Show the keys pressed*: malé okénko dole v okně na chvilku ukáže každou použitou
-zkratku („Ctrl+T  New tab“), jako ve videonávodech.
+Settings → General → Behavior → *Show the keys pressed*: malé okénko kousek nad tlačítky na chvilku ukáže každou
+použitou zkratku („Ctrl+T  New tab“), i klávesy panelu (Backspace, Alt+←, Ctrl+H …), jako ve videonávodech.
 
 **Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude): každý je jen v jedné záložce; když ho otevřeš
 znovu, OpusFM přepne na jeho záložku (Claude jednou pro každou složku). Složka otevřená nad modulem (tlačítko

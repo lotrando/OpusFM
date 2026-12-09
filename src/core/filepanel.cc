@@ -726,7 +726,10 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     GtkFilterListModel *filtered = gtk_filter_list_model_new(G_LIST_MODEL(dir_list_), filter_);
 
     // Before the list is sorted anew (this handler runs before the sort model's): remember the cursor's entry.
-    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_)), "changed",
+    // The sorter is held and disconnected in ~FilePanel: after a tab is closed the column view (and its sorter) can
+    // still change a moment later, and the handlers must not reach the deleted panel then.
+    cv_sorter_ = GTK_SORTER(g_object_ref(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_))));
+    g_signal_connect(cv_sorter_, "changed",
         G_CALLBACK(+[](GtkSorter *, GtkSorterChange, gpointer self) {
             auto *p = static_cast<FilePanel *>(self);
             p->sort_keep_.clear();
@@ -770,7 +773,7 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
 
     // A click on a column header sorts (the list is sorted by now): the cursor stays on its entry and the list scrolls
     // to it; without a cursor entry the list goes to the top.
-    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_)), "changed",
+    g_signal_connect(cv_sorter_, "changed",
         G_CALLBACK(+[](GtkSorter *, GtkSorterChange, gpointer self) {
             auto *p = static_cast<FilePanel *>(self);
             int pos = p->sort_keep_.empty() ? -1 : p->find_position(p->sort_keep_.c_str());
@@ -882,6 +885,9 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
         }
     }
     apply_view();
+    // Held like cv_sorter_: the models can still report changes after a closed tab's panel is deleted.
+    models_held_[0] = G_OBJECT(g_object_ref(dir_list_));
+    models_held_[1] = G_OBJECT(g_object_ref(selection_));
     g_signal_connect(dir_list_, "notify::loading", G_CALLBACK(on_loading_changed), this);
     g_signal_connect(dir_list_, "notify::error", G_CALLBACK(on_loading_changed), this);
     g_signal_connect(selection_, "items-changed", G_CALLBACK(on_model_changed), this);
@@ -985,6 +991,12 @@ void FilePanel::set_up_mode(int mode) {
 }
 
 FilePanel::~FilePanel() {
+    // The weak pointer to root_ lives in this object: GTK finalizes the widgets of a closed tab only after the panel
+    // is deleted and would then write NULL into freed memory (heap corruption: crashes after Ctrl+W, often in FreeType).
+    if (root_) {
+        g_signal_handlers_disconnect_by_data(root_, this);
+        g_object_remove_weak_pointer(G_OBJECT(root_), reinterpret_cast<gpointer *>(&root_));
+    }
     stop_measure();
     all_panels_.erase(this);
     if (restore_idle_) g_source_remove(restore_idle_);
@@ -992,6 +1004,9 @@ FilePanel::~FilePanel() {
     if (git_timer_) g_source_remove(git_timer_);
     if (mon_timer_) g_source_remove(mon_timer_);
     if (mon_) { g_signal_handlers_disconnect_by_data(mon_, this); g_file_monitor_cancel(mon_); g_object_unref(mon_); }
+    if (cv_sorter_) { g_signal_handlers_disconnect_by_data(cv_sorter_, this); g_clear_object(&cv_sorter_); }
+    for (GObject *&o : models_held_)
+        if (o) { g_signal_handlers_disconnect_by_data(o, this); g_clear_object(&o); }
     if (git_cancel_) { g_cancellable_cancel(git_cancel_); g_object_unref(git_cancel_); }
     g_clear_object(&cur_);
     g_clear_object(&dotdot_store_);
@@ -1075,6 +1090,8 @@ int FilePanel::text_width(const char *sample) const {
 }
 
 void FilePanel::install_shortcuts() {
+    // "Show the keys pressed" (Settings): the sign of main for the keys of the lister too
+    static auto key_used = [](const char *accel, const char *what) { if (on_key_used_) on_key_used_(accel, what); };
     GtkEventController *sc = gtk_shortcut_controller_new();
     gtk_shortcut_controller_set_scope(GTK_SHORTCUT_CONTROLLER(sc), GTK_SHORTCUT_SCOPE_LOCAL);
 
@@ -1086,22 +1103,22 @@ void FilePanel::install_shortcuts() {
 
     add("BackSpace", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // typing in the chat
-        static_cast<FilePanel *>(self)->go_up(); return TRUE; });
+        key_used("BackSpace", "Parent folder"); static_cast<FilePanel *>(self)->go_up(); return TRUE; });
     add("<Alt>Left", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // e.g. Back in the web tab
-        static_cast<FilePanel *>(self)->go_back(); return TRUE; });
+        key_used("<Alt>Left", "Back"); static_cast<FilePanel *>(self)->go_back(); return TRUE; });
     add("<Alt>Right", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;
-        static_cast<FilePanel *>(self)->go_forward(); return TRUE; });
+        key_used("<Alt>Right", "Forward"); static_cast<FilePanel *>(self)->go_forward(); return TRUE; });
     add("<Alt>Up", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // typing in the chat
-        static_cast<FilePanel *>(self)->go_up(); return TRUE; });
+        key_used("<Alt>Up", "Parent folder"); static_cast<FilePanel *>(self)->go_up(); return TRUE; });
     add("<Control>h", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;   // typing in the chat
-        static_cast<FilePanel *>(self)->toggle_hidden(); return TRUE; });
+        key_used("<Control>h", "Hidden files"); static_cast<FilePanel *>(self)->toggle_hidden(); return TRUE; });
     add("<Control>l", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         if (static_cast<FilePanel *>(self)->is_chat()) return FALSE;
-        gtk_widget_grab_focus(static_cast<FilePanel *>(self)->path_entry_); return TRUE; });
+        key_used("<Control>l", "Edit the path"); gtk_widget_grab_focus(static_cast<FilePanel *>(self)->path_entry_); return TRUE; });
 
     gtk_widget_add_controller(root_, sc);
 
@@ -1135,6 +1152,7 @@ void FilePanel::install_shortcuts() {
     gtk_event_controller_set_propagation_phase(ta, GTK_PHASE_CAPTURE);
     g_signal_connect(ta, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint code, GdkModifierType st, gpointer self) -> gboolean {
         if (code == kKeyUnderEsc && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_SHIFT_MASK))) {
+            key_used("Key under Esc", "Recent folders");
             static_cast<FilePanel *>(self)->show_recent();    // the key under Esc: the recent folders (▾)
             return TRUE;
         }

@@ -4880,6 +4880,7 @@ void apply_ui_css() {
         FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
     else
         FilePanel::set_grid_px(std::atoi(c.grid_size.c_str()));
+    FilePanel::on_key_used_ = [](const char *accel, const char *what) { show_key_sign(key_label(accel), what); };
     FilePanel::on_grid_size_ = [](int px) {              // changed in the lister (its button, Ctrl + wheel): kept
         g_state.buttons.grid_size = px == FilePanel::kGridPx[0] ? "small" : px == FilePanel::kGridPx[1] ? "medium"
                                   : px == FilePanel::kGridPx[2] ? "large" : std::to_string(px);
@@ -7473,6 +7474,8 @@ std::string memory_text() {
 std::string cpu_text() {
     // CPU usage since the previous call (/proc/stat) plus the 1-minute load average.
     static unsigned long long prev_total = 0, prev_idle = 0;
+    static std::string last;                 // asked again too soon (the bar redrawn twice): the last number stays
+    static gint64 last_at = 0;
     gchar *data = nullptr;
     gsize len = 0;
     std::string s;
@@ -7483,14 +7486,20 @@ std::string cpu_text() {
             unsigned long long total = 0;
             for (unsigned long long x : v) total += x;
             unsigned long long idle = v[3] + v[4];
-            if (prev_total && total > prev_total) {
-                double pct = 100.0 * (1.0 - double(idle - prev_idle) / double(total - prev_total));
-                char buf[32];
-                std::snprintf(buf, sizeof buf, "CPU %.0f %%", pct < 0 ? 0 : pct);
-                s = buf;
-            } else s = "CPU ...";
-            prev_total = total;
-            prev_idle = idle;
+            gint64 now = g_get_monotonic_time();
+            if (!last.empty() && now - last_at < G_USEC_PER_SEC / 2) {
+                s = last;                            // too short to measure: keep the numbers of the last second
+            } else {
+                if (prev_total && total > prev_total) {
+                    double pct = 100.0 * (1.0 - double(idle - prev_idle) / double(total - prev_total));
+                    char buf[32];
+                    std::snprintf(buf, sizeof buf, "CPU %.0f %%", pct < 0 ? 0 : pct);
+                    s = last = buf;
+                    last_at = now;
+                } else s = "CPU ...";
+                prev_total = total;
+                prev_idle = idle;
+            }
         }
         g_free(data);
     }
@@ -7546,7 +7555,11 @@ std::string disk_text() {
             }
         }, nullptr);
     }
-    return g_disk.text_for == key ? g_disk.text : "";
+    if (g_disk.text_for == key) return g_disk.text;
+    // Another folder is being asked about: the last numbers stay for a moment (otherwise they vanish for up to a
+    // second at every change of folder or tab); a disk that does not answer still loses them after 1.5 s.
+    if (g_disk.busy && g_disk.asking_for == key && now - g_disk.at < 3 * G_USEC_PER_SEC / 2) return g_disk.text;
+    return "";
 }
 
 void update_status_bar() {
@@ -7641,6 +7654,18 @@ void show_key_sign(const std::string &keys, const std::string &what) {
     gtk_label_set_text(GTK_LABEL(g_key_sign_key), keys.c_str());
     gtk_label_set_text(GTK_LABEL(g_key_sign_what), what.c_str());
     gtk_widget_set_visible(g_key_sign_what, !what.empty());
+    // Just above the buttons (and the docked player when it sits above them), not over them: lost among the
+    // buttons there. 80 px (~2 cm) over their top edge.
+    if (GtkWidget *ov = gtk_widget_get_parent(g_key_sign)) {
+        float top = -1;
+        for (GtkWidget *w : {g_dock_place.bottom, g_dock_place.host}) {
+            graphene_point_t o = GRAPHENE_POINT_INIT(0, 0), p;
+            if (w && gtk_widget_get_mapped(w) && gtk_widget_compute_point(w, ov, &o, &p))
+                top = top < 0 ? p.y : std::min(top, p.y);
+        }
+        int h = gtk_widget_get_height(ov);
+        gtk_widget_set_margin_bottom(g_key_sign, top > 0 && top < h ? int(h - top) + 80 : 120);
+    }
     gtk_revealer_set_reveal_child(GTK_REVEALER(g_key_sign), TRUE);
     if (g_key_sign_timer) g_source_remove(g_key_sign_timer);
     g_key_sign_timer = g_timeout_add(1600, [](gpointer) -> gboolean {
