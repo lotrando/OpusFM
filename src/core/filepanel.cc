@@ -1089,6 +1089,19 @@ int FilePanel::text_width(const char *sample) const {
     return w;
 }
 
+// "Show the keys pressed": a key of the lister was used (main shows the sign)
+static void key_sign(const char *accel, const char *what) { if (FilePanel::on_key_used_) FilePanel::on_key_used_(accel, what); }
+
+// Keys the list handles itself (Enter, ↑ ↓ PgUp PgDn Home End): only their sign
+static void list_key_sign(guint kv, GdkModifierType st) {
+    if (st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK | GDK_SHIFT_MASK)) return;
+    static const std::pair<guint, const char *> keys[] = {
+        {GDK_KEY_Return, "Return"}, {GDK_KEY_KP_Enter, "Return"}, {GDK_KEY_Up, "Up"}, {GDK_KEY_Down, "Down"},
+        {GDK_KEY_Page_Up, "Page_Up"}, {GDK_KEY_Page_Down, "Page_Down"}, {GDK_KEY_Home, "Home"}, {GDK_KEY_End, "End"}};
+    for (const auto &k : keys)
+        if (kv == k.first) key_sign(k.second, kv == GDK_KEY_Return || kv == GDK_KEY_KP_Enter ? "Open" : "Move the cursor");
+}
+
 void FilePanel::install_shortcuts() {
     // "Show the keys pressed" (Settings): the sign of main for the keys of the lister too
     static auto key_used = [](const char *accel, const char *what) { if (on_key_used_) on_key_used_(accel, what); };
@@ -1136,6 +1149,7 @@ void FilePanel::install_shortcuts() {
     add_nav("Left", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
         auto *p = static_cast<FilePanel *>(self);
         if (!p->list_has_focus() || p->grid_mode_) return FALSE;   // in the grid the arrows move between tiles
+        key_sign("Left", "Parent folder (like Backspace)");
         p->go_up();
         return TRUE; });
     add_nav("Right", [](GtkWidget *, GVariant *, gpointer self) -> gboolean {
@@ -1144,6 +1158,7 @@ void FilePanel::install_shortcuts() {
         GtkBitset *sel = gtk_selection_model_get_selection(p->selection_);
         if (!gtk_bitset_is_empty(sel)) p->cursor_ = gtk_bitset_get_minimum(sel);   // the row the arrows stopped at
         gtk_bitset_unref(sel);
+        key_sign("Right", "Open (like Enter)");
         p->enter_cursor_dir();
         return TRUE; });
     gtk_widget_add_controller(root_, nav);
@@ -1156,6 +1171,7 @@ void FilePanel::install_shortcuts() {
             static_cast<FilePanel *>(self)->show_recent();    // the key under Esc: the recent folders (▾)
             return TRUE;
         }
+        list_key_sign(kv, st);                                // Enter, the arrows …: only the sign, the list does them
         return static_cast<FilePanel *>(self)->type_ahead(kv, st);
     }), this);
     gtk_widget_add_controller(list_, ta);
@@ -1195,6 +1211,7 @@ bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
         bool any = !gtk_bitset_is_empty(sel);
         gtk_bitset_unref(sel);
         if (!any) return false;
+        key_sign("Escape", "Clear the marks");
         gtk_selection_model_unselect_all(selection_);
         return true;
     }
@@ -1216,10 +1233,12 @@ bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
                                                                 // slower typing: each letter started a new name)
     if (keyval == GDK_KEY_Insert || keyval == GDK_KEY_KP_Insert) {
         if (state & GDK_SHIFT_MASK) return false;
+        key_sign("Insert", "Mark and go down");
         toggle_cursor_selection(true, false);
         return true;
     }
     if (keyval == GDK_KEY_space && typed_.empty() && !(state & GDK_SHIFT_MASK)) {   // not inside a typed name
+        key_sign("space", "Mark (a folder: its size)");
         toggle_cursor_selection(false, true);
         return true;
     }
@@ -1229,6 +1248,7 @@ bool FilePanel::type_ahead(guint keyval, GdkModifierType state) {
     char buf[8];
     buf[g_unichar_to_utf8(ch, buf)] = '\0';
     typed_ += buf;
+    key_sign(("“" + typed_ + "”").c_str(), "Jump to a name");   // in quotes: shown as typed
     char *want = g_utf8_casefold(typed_.c_str(), -1);
     size_t wlen = strlen(want);
     guint n = n_items();

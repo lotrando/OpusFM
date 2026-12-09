@@ -3340,7 +3340,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         bcfg::save(g_state.buttons, &err);
     }), "Spaces in the names of files and folders become underscores when you make or rename them (New file, New "
         "directory, Rename, Copy as, Move as); the arrow button of the dialog gives the name back as it was"));
-    gen_add(window, tip(check("Show the keys pressed", g_state.buttons.show_keys == "1", [](bool on) {
+    gen_add(window, tip(check("Show the keys pressed", !g_state.buttons.show_keys.empty(), [](bool on) {
         g_state.buttons.show_keys = on ? "1" : "";
         std::string err;
         bcfg::save(g_state.buttons, &err);
@@ -4880,7 +4880,12 @@ void apply_ui_css() {
         FilePanel::set_grid_size(c.grid_size == "small" ? 0 : c.grid_size == "large" ? 2 : 1);
     else
         FilePanel::set_grid_px(std::atoi(c.grid_size.c_str()));
-    FilePanel::on_key_used_ = [](const char *accel, const char *what) { show_key_sign(key_label(accel), what); };
+    FilePanel::on_key_used_ = [](const char *accel, const char *what) {
+        // the arrows up / down, PgUp / PgDn, Home / End: only with show_keys=2 (the videos), they would flash all the time
+        static const std::set<std::string> moves = {"Up", "Down", "Page_Up", "Page_Down", "Home", "End"};
+        if (moves.count(accel) && g_state.buttons.show_keys != "2") return;
+        show_key_sign(key_label(accel), what);
+    };
     FilePanel::on_grid_size_ = [](int px) {              // changed in the lister (its button, Ctrl + wheel): kept
         g_state.buttons.grid_size = px == FilePanel::kGridPx[0] ? "small" : px == FilePanel::kGridPx[1] ? "medium"
                                   : px == FilePanel::kGridPx[2] ? "large" : std::to_string(px);
@@ -5304,7 +5309,8 @@ const std::vector<KeyGroup> &key_groups() {
     static const std::vector<KeyGroup> g = {
         {"Listers", {
             {"F5 / F6", "Copy / move to the other lister"}, {"F2 / Shift+F6", "Rename / batch rename"},
-            {"F7", "New folder"}, {"F8 / Shift+Delete", "Delete"}, {"Delete", "Move to the trash"},
+            {"↑ / ↓, PgUp / PgDn, Home / End", "Move the cursor"}, {"Enter / →", "Open (→: folders and archives)"},
+            {"Backspace / ←", "Parent folder"}, {"F7", "New folder"}, {"F8 / Shift+Delete", "Delete"}, {"Delete", "Move to the trash"},
             {"Ctrl+Z", "Undo the last file operation"}, {"Tab", "The other lister"},
             {"Space / Insert", "Mark (Space on a folder measures it)"}, {"Esc", "Clear the marks"},
             {"Letters", "Jump to a name (type-ahead)"}, {"Key under Esc (~ or ;)", "Recent folders of the tab"},
@@ -7650,7 +7656,7 @@ GtkWidget *g_key_sign = nullptr, *g_key_sign_key = nullptr, *g_key_sign_what = n
 guint g_key_sign_timer = 0;
 
 void show_key_sign(const std::string &keys, const std::string &what) {
-    if (g_state.buttons.show_keys != "1" || !g_key_sign) return;
+    if (g_state.buttons.show_keys.empty() || !g_key_sign) return;   // "1", or "2" = also the cursor moves
     gtk_label_set_text(GTK_LABEL(g_key_sign_key), keys.c_str());
     gtk_label_set_text(GTK_LABEL(g_key_sign_what), what.c_str());
     gtk_widget_set_visible(g_key_sign_what, !what.empty());
