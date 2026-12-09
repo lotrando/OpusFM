@@ -1688,6 +1688,7 @@ void FilePanel::update_dotdot() {
 
 void FilePanel::load(GFile *dir) {
     kb_marking_ = false;                                         // another folder: a new start
+    typed_.clear();                                              // a name typed in the old folder is not looked for here
     if (chat_) close_chat();                             // going to a folder: the chat of this tab closes
     // The row widgets are replaced while loading, which can push keyboard focus
     // elsewhere (e.g. the path entry). Remember it and restore it afterwards.
