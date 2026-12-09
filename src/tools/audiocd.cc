@@ -380,7 +380,7 @@ std::string track_name(const std::string &path) {
     if (it == g_discs.end() || n <= 0) return "";
     auto t = it->second.tracks.find(n);
     if (t == it->second.tracks.end()) return "";
-    char num[8];
+    char num[16];                                   // room for any int: no -Wformat-truncation
     std::snprintf(num, sizeof num, "%02d", n);
     std::string title = t->second.title;
     if (title.empty()) return std::string("Track ") + num;
