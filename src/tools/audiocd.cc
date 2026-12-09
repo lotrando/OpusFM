@@ -512,10 +512,11 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
                        "ffmpeg -nostdin -v error -y -i pipe:0" + meta + "\"$O\" 1>&2 || rm -f \"$O\"; } 3>&1 | "
                        "awk -v d=\"$4\" -v n=\"$5\" -v st=\"$9\" -v len=\"${10}\" -v all=" + std::to_string(total) +
                        " 'function mmss(p) { s = int((p - st * 1176) / 88200); if (s < 0) s = 0; return sprintf(\"%d:%02d\", s / 60, s % 60) } "
-                       "BEGIN { last = -1; seen = -99 } "
+                       "BEGIN { last = -1; lasty = -1; seen = -99 } "
                        "/^##: / { c = $2; p = $NF + 0; "
-                       "if (c == -2 || c == 14) { w = p; x = int((d + n * (w / 1176 - st) / len) * 100 / all); if (x < 0) x = 0; if (x > 100) x = 100; "
-                       "if (x != last) { last = x; printf \"%d%%   %s\\n\", x, ENVIRON[\"T\"]; fflush() } } "
+                       "if (c == -2 || c == 14) { w = p; f = (w / 1176 - st) / len; if (f < 0) f = 0; if (f > 1) f = 1; "
+                       "x = int((d + n * f) * 100 / all); if (x > 100) x = 100; y = int(f * 100); "
+                       "if (x != last || y != lasty) { last = x; lasty = y; printf \"@ %d%%   %s\\n%d%%   %s\\n\", y, ENVIRON[\"NAME\"], x, ENVIRON[\"T\"]; fflush() } } "
                        "else if (c == 6) { skip++; t = mmss(p); if (t != seen) { seen = t; if (++places <= 8) where = where (where == \"\" ? \"\" : \", \") t } } "
                        "else if (c == 4 || c == 5 || c == 10 || c == 11) fixed++; "
                        "else if (c == 12) again++ } "
@@ -527,11 +528,11 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
                        "R=$?; if [ ! -s \"$O\" ]; then BAD=$((BAD+1)); printf '%-60s %s\\n' \"$NAME\" 'NOT COPIED' >> \"$LOG\"; echo \"! $NAME: not copied\"; "
                        "elif [ $R -ne 0 ]; then ERR=$((ERR+1)); echo \"! $NAME: read with errors\"; fi; O=; }; ";
             } else {
-                cmd += "rip() { O=$2; export T=\"$3\"; "
+                cmd += "rip() { O=$2; export T=\"$3\" NAME=\"${2##*/}\"; "
                        "{ ffmpeg -nostdin -v error -y -i \"$1\"" + meta + "-progress pipe:1 \"$O\" || rm -f \"$O\"; } | "
                        "awk -F= -v d=\"$4\" -v n=\"$5\" -v all=" + std::to_string(total) +
                        " '/^out_time_us=/ { s = $2 / 1000000; if (s < 0) s = 0; if (s > n) s = n; "
-                       "printf \"%d%%   %s\\n\", (d + s) * 100 / all, ENVIRON[\"T\"]; fflush() }'; "
+                       "printf \"@ %d%%   %s\\n%d%%   %s\\n\", n > 0 ? s * 100 / n : 0, ENVIRON[\"NAME\"], (d + s) * 100 / all, ENVIRON[\"T\"]; fflush() }'; "
                        "[ -s \"$O\" ] || { BAD=$((BAD+1)); echo \"! ${2##*/}: not copied\"; }; O=; }; ";
             }
             // the front cover into the album's folder (the player shows cover.jpg); none found: nothing happens
@@ -558,9 +559,8 @@ void copy(const shellcmd::Env &env, const std::vector<std::string> &tracks, cons
             int done = 0, i = 0;
             for (const One &o : all) {
                 ++i;
-                gchar *b = g_path_get_basename(o.to.c_str());
-                std::string what = std::to_string(i) + " / " + std::to_string(all.size()) + "   " + b;
-                g_free(b);
+                // the lower bar: all the chosen tracks (the upper one names the track itself)
+                std::string what = "Track " + std::to_string(i) + " of " + std::to_string(all.size());
                 if (overwrite || !g_file_test(o.to.c_str(), G_FILE_TEST_EXISTS))
                     cmd += "rip " + q(o.from) + " " + q(o.to) + " " + q(what) + " " + std::to_string(done) + " " +
                            std::to_string(o.sec) + " " + q(o.title) + " " + q(o.artist) + " " +

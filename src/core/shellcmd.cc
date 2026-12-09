@@ -194,6 +194,8 @@ struct Job {
     std::deque<std::string> last;                 // the last lines of output (shown if the command fails)
     GPid pid = 0;
     GtkWidget *win = nullptr, *bar = nullptr, *label = nullptr, *pct = nullptr;
+    // "@ NN%   text" lines: the progress of one item (a track of a CD) in a bar above the whole one, shown once used
+    GtkWidget *item_box = nullptr, *item_bar = nullptr, *item_label = nullptr, *item_pct = nullptr;
     bool eof = false, exited = false, cancelled = false, done = false;
     int status = 0;
 };
@@ -225,26 +227,56 @@ void job_finish(const JobP &j) {
     j->ctx->env.info("Command failed", text);
 }
 
+// The percentage before the first '%' of l (-1: none); rest = the text after it
+double line_percent(const std::string &l, std::string *rest) {
+    size_t pc = l.find('%');
+    if (pc == std::string::npos || pc == 0) return -1;
+    size_t s = pc;
+    while (s > 0 && (std::isdigit(static_cast<unsigned char>(l[s - 1])) || l[s - 1] == '.')) --s;
+    if (s == pc) return -1;
+    if (rest) {
+        size_t t = l.find_first_not_of(" \t", pc + 1);
+        *rest = t == std::string::npos ? "" : l.substr(t);
+    }
+    return std::atof(l.substr(s, pc - s).c_str());
+}
+
+void set_bar(GtkWidget *bar, GtkWidget *pct, double v) {
+    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), std::clamp(v / 100.0, 0.0, 1.0));
+    char t[32];
+    std::snprintf(t, sizeof t, "%.1f %%", v);
+    if (pct) gtk_label_set_text(GTK_LABEL(pct), t);
+}
+
 void job_line(const JobP &j, std::string l) {
     size_t b = l.find_first_not_of(" \t");
     if (b == std::string::npos) return;
     l = l.substr(b);
+    if (l.compare(0, 2, "@ ") == 0) {                    // one item: the upper bar
+        std::string text;
+        double v = line_percent(l.substr(2), &text);
+        if (v >= 0 && j->item_bar) {
+            gtk_widget_set_visible(j->item_box, TRUE);
+            set_bar(j->item_bar, j->item_pct, v);
+            gtk_label_set_text(GTK_LABEL(j->item_label), text.c_str());
+        }
+        return;
+    }
     // percentage: the last number before a '%'
     size_t pc = l.find('%');
     if (pc != std::string::npos && pc > 0) {
         size_t s = pc;
         while (s > 0 && (std::isdigit(static_cast<unsigned char>(l[s - 1])) || l[s - 1] == '.')) --s;
-        if (s < pc && j->bar) {
-            double v = std::atof(l.substr(s, pc - s).c_str());
-            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(j->bar), std::clamp(v / 100.0, 0.0, 1.0));
-            char t[32];
-            std::snprintf(t, sizeof t, "%.1f %%", v);
-            if (j->pct) gtk_label_set_text(GTK_LABEL(j->pct), t);
-        }
+        if (s < pc && j->bar) set_bar(j->bar, j->pct, std::atof(l.substr(s, pc - s).c_str()));
     } else if (j->bar && gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(j->bar)) <= 0.0) {
         gtk_progress_bar_pulse(GTK_PROGRESS_BAR(j->bar));
     }
-    if (j->label) gtk_label_set_text(GTK_LABEL(j->label), l.c_str());
+    if (j->label) {                                      // "NN%   text": the number is in the bar already
+        std::string text;
+        bool lead = std::isdigit(static_cast<unsigned char>(l[0])) && line_percent(l, &text) >= 0 &&
+                    l.find('%') == l.find_first_not_of("0123456789.") && !text.empty();
+        gtk_label_set_text(GTK_LABEL(j->label), lead ? text.c_str() : l.c_str());
+    }
     // yt-dlp names the file it writes: its title (without the [id] and the extension) names the window and its chip
     for (const char *tag : {"Destination: ", "Merging formats into \""}) {
         size_t d = l.find(tag);
@@ -344,6 +376,30 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
     }
     gtk_box_append(GTK_BOX(btns), hide);
     gtk_box_append(GTK_BOX(btns), cancel);
+    {   // the bar of one item (hidden until a "@ NN%" line comes): the same look, above the whole one
+        j->item_bar = gtk_progress_bar_new();
+        gtk_widget_add_css_class(j->item_bar, "cmd-bar");
+        gtk_widget_set_hexpand(j->item_bar, TRUE);
+        stripes::set(j->item_bar, true);
+        j->item_pct = gtk_label_new("");
+        gtk_widget_add_css_class(j->item_pct, "cmd-pct");
+        gtk_widget_set_halign(j->item_pct, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(j->item_pct, GTK_ALIGN_CENTER);
+        gtk_widget_set_can_target(j->item_pct, FALSE);
+        GtkWidget *row = gtk_overlay_new();
+        gtk_overlay_set_child(GTK_OVERLAY(row), j->item_bar);
+        gtk_overlay_add_overlay(GTK_OVERLAY(row), j->item_pct);
+        j->item_label = gtk_label_new("");
+        gtk_label_set_ellipsize(GTK_LABEL(j->item_label), PANGO_ELLIPSIZE_END);
+        gtk_label_set_xalign(GTK_LABEL(j->item_label), 0);
+        gtk_widget_add_css_class(j->item_label, "dim-label");
+        j->item_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_box_append(GTK_BOX(j->item_box), row);
+        gtk_box_append(GTK_BOX(j->item_box), j->item_label);
+        gtk_widget_set_margin_bottom(j->item_box, 6);
+        gtk_widget_set_visible(j->item_box, FALSE);
+        gtk_box_append(GTK_BOX(box), j->item_box);
+    }
     gtk_box_append(GTK_BOX(box), bar_row);
     gtk_box_append(GTK_BOX(box), j->label);
     gtk_box_append(GTK_BOX(outer), box);
@@ -358,6 +414,7 @@ void spawn_progress(const CtxP &ctx, const std::string &cmd, const std::string &
     g_signal_connect_data(win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer d) {
         auto &jp = *static_cast<JobP *>(d);
         jp->win = jp->bar = jp->label = jp->pct = nullptr;
+        jp->item_box = jp->item_bar = jp->item_label = jp->item_pct = nullptr;
     }), new JobP(j), [](gpointer d, GClosure *) { delete static_cast<JobP *>(d); }, G_CONNECT_DEFAULT);
     {   // Esc = Minimise (Hide without the strip)
         GtkEventController *k = gtk_event_controller_key_new();
