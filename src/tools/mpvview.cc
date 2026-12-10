@@ -106,6 +106,7 @@ struct Player {
     int64_t chapter = -1;
     std::string cover;                     // audio: the picture of the album ("" = none), for the tray icon
     bool paused = false;
+    double margin_top = -1, margin_bottom = -1;   // video: room kept for the bars (video-margin-ratio-*), as set
 };
 
 Player *g_cur_audio = nullptr;             // the audio player the tray icon shows and controls
@@ -563,9 +564,36 @@ void on_realize(GtkWidget *w, gpointer pp) {
     start_playback(p);
 }
 
+// A video in a window: the picture sits between the top bar and the control row, so they never cover it (with
+// the GTK theme the bars are taller than the black bands of a 16:9 video in the 1100 x 680 window). The room is
+// the bars' own height, kept also while they are hidden (the picture does not jump). Full screen: the whole screen.
+void keep_room_for_bars(Player *p) {
+    if (p->audio || !p->h) return;
+    int h = gtk_widget_get_height(p->area);
+    if (h <= 0) return;
+    double top = 0, bottom = 0;
+    if (!p->fullscreen) {
+        int mn = 0, nat = 0;
+        if (GtkWidget *t = gtk_revealer_get_child(GTK_REVEALER(p->top_rev))) {
+            gtk_widget_measure(t, GTK_ORIENTATION_VERTICAL, -1, &mn, &nat, nullptr, nullptr);
+            top = nat;
+        }
+        gtk_widget_measure(p->bar, GTK_ORIENTATION_VERTICAL, -1, &mn, &nat, nullptr, nullptr);
+        bottom = nat;
+        top = std::min(top / h, 0.25);
+        bottom = std::min(bottom / h, 0.25);
+    }
+    if (std::abs(top - p->margin_top) < 0.001 && std::abs(bottom - p->margin_bottom) < 0.001) return;
+    p->margin_top = top;
+    p->margin_bottom = bottom;
+    mpv_set_property(p->h, "video-margin-ratio-top", MPV_FORMAT_DOUBLE, &top);
+    mpv_set_property(p->h, "video-margin-ratio-bottom", MPV_FORMAT_DOUBLE, &bottom);
+}
+
 gboolean on_render(GtkGLArea *area, GdkGLContext *, gpointer pp) {
     auto *p = static_cast<Player *>(pp);
     if (!p->rc || p->closed) return TRUE;
+    keep_room_for_bars(p);
     using GetInt = void (*)(unsigned, int *);
     static GetInt get_integerv = reinterpret_cast<GetInt>(get_proc(nullptr, "glGetIntegerv"));
     int fbo = 0;
