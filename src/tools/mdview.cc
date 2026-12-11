@@ -4,6 +4,10 @@
 #include "mdview.hh"
 #include "dlgframe.hh"
 #include "winsize.hh"
+#ifdef HAVE_GTKSOURCEVIEW
+#include "syntaxtheme.hh"
+#include <gtksourceview/gtksource.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -25,6 +29,7 @@ struct View {
     std::vector<std::pair<GtkTextTag *, std::string>> links;      // link tag -> address
     std::map<std::string, GtkTextMark *> anchors;                 // heading slug -> position (for #links)
     std::string dir;                                              // folder of the file (relative links)
+    bool syntax = false;                                          // code blocks coloured like the editor (Claude tab)
 };
 
 void open_file(GtkWindow *parent, const std::string &path);      // defined below
@@ -222,6 +227,100 @@ void insert_box(View *v, const std::vector<std::string> &lines, const char *css_
     insert_widget(v, l);
 }
 
+// A code block with the colours of the editor (GtkSourceView, the scheme of Settings) in a rounded frame; the
+// language from the fence (```html, ```py …). Without GtkSourceView: the plain box.
+void insert_code(View *v, const std::vector<std::string> &lines, const std::string &lang_tag) {
+#ifdef HAVE_GTKSOURCEVIEW
+    if (!v->syntax) { insert_box(v, lines, "md-code", 120); return; }
+    std::string text;
+    int longest = 1;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        text += lines[i];
+        if (i + 1 < lines.size()) text += "\n";
+        longest = std::max(longest, static_cast<int>(g_utf8_strlen(lines[i].c_str(), -1)));
+    }
+    GtkSourceBuffer *sb = gtk_source_buffer_new(nullptr);
+    GtkSourceLanguageManager *lm = gtk_source_language_manager_get_default();
+    std::string tag = lang_tag;
+    static const std::map<std::string, std::string> alias = {
+        {"javascript", "js"}, {"typescript", "ts"}, {"python", "py"}, {"bash", "sh"}, {"shell", "sh"}, {"zsh", "sh"},
+        {"console", "sh"}, {"c++", "cpp"}, {"markdown", "md"}, {"yml", "yaml"}, {"rust", "rs"}, {"golang", "go"}};
+    if (auto a = alias.find(tag); a != alias.end()) tag = a->second;
+    GtkSourceLanguage *lang = tag.empty() ? nullptr : gtk_source_language_manager_get_language(lm, tag.c_str());
+    if (!lang && !tag.empty()) lang = gtk_source_language_manager_guess_language(lm, ("x." + tag).c_str(), nullptr);
+    if (lang) gtk_source_buffer_set_language(sb, lang);
+    gtk_source_buffer_set_highlight_syntax(sb, TRUE);
+    gtk_source_buffer_set_highlight_matching_brackets(sb, FALSE);   // read only: no cursor, no bracket pairs
+    GtkSettings *gs = gtk_settings_get_default();
+    gboolean prefer = FALSE;
+    gchar *theme = nullptr;
+    g_object_get(gs, "gtk-application-prefer-dark-theme", &prefer, "gtk-theme-name", &theme, nullptr);
+    bool dark = prefer || (theme && g_strrstr(theme, "ark"));
+    g_free(theme);
+    GtkSourceStyleScheme *scheme = syntaxtheme::scheme(dark);
+    if (scheme) gtk_source_buffer_set_style_scheme(sb, scheme);
+    gtk_text_buffer_set_text(GTK_TEXT_BUFFER(sb), text.c_str(), -1);
+    GtkTextIter a, e;
+    gtk_text_buffer_get_bounds(GTK_TEXT_BUFFER(sb), &a, &e);
+    GtkTextTag *fam = gtk_text_buffer_create_tag(GTK_TEXT_BUFFER(sb), nullptr, "family", g_code_family.c_str(), nullptr);
+    gtk_text_buffer_apply_tag(GTK_TEXT_BUFFER(sb), fam, &a, &e);
+    GtkWidget *sv = gtk_source_view_new_with_buffer(sb);
+    g_object_unref(sb);
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(sv), FALSE);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(sv), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(sv), TRUE);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(sv), 16);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(sv), 16);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(sv), 10);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(sv), 10);
+    // as wide as its longest line, at most 120 characters (longer lines wrap)
+    // (a text view in another text view does not ask for its text's size by itself: measured with the code font)
+    PangoLayout *pl = gtk_widget_create_pango_layout(sv, "MMMMMMMMMM");
+    PangoFontDescription *fd = pango_font_description_copy(pango_context_get_font_description(gtk_widget_get_pango_context(sv)));
+    pango_font_description_set_family(fd, g_code_family.c_str());
+    pango_layout_set_font_description(pl, fd);
+    pango_font_description_free(fd);
+    int w10 = 0, line_h = 0;
+    pango_layout_get_pixel_size(pl, &w10, &line_h);
+    g_object_unref(pl);
+    int cols = std::min(longest, 120);
+    int width = (w10 * cols + 9) / 10 + 32 + 8;
+    if (longest > 120) {
+        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(sv), GTK_WRAP_WORD_CHAR);
+        gtk_widget_set_size_request(sv, width, -1);
+    } else {
+        gtk_widget_set_size_request(sv, width, static_cast<int>(lines.size()) * line_h + 20 + 4);
+    }
+    std::string bg = "alpha(currentColor, 0.08)";
+    if (scheme)
+        if (GtkSourceStyle *st = gtk_source_style_scheme_get_style(scheme, "text")) {
+            gchar *c = nullptr;
+            gboolean set = FALSE;
+            g_object_get(st, "background", &c, "background-set", &set, nullptr);
+            if (set && c && *c) bg = c;
+            g_free(c);
+        }
+    static GtkCssProvider *cp = nullptr;                 // the colour of the chosen scheme (it may change in Settings)
+    if (!cp) {
+        cp = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
+    std::string css = ".md-codebox { background: " + bg + "; border-radius: 12px; border: 1px solid alpha(currentColor, 0.16); }\n"
+                      ".md-codebox textview, .md-codebox textview text { background: transparent; }\n";
+    gtk_css_provider_load_from_string(cp, css.c_str());
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(box, "md-codebox");
+    gtk_widget_set_overflow(box, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_halign(box, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(box), sv);
+    insert_widget(v, box);
+#else
+    (void)lang_tag;
+    insert_box(v, lines, "md-code", 120);
+#endif
+}
+
 // Table cells are plain text: drop ** ` ~~ and the link syntax.
 std::string strip_marks(std::string s) {
     for (const char *m : {"**", "__", "`", "~~"}) {
@@ -331,6 +430,7 @@ void render(View *v, const std::string &src) {
     GtkTextBuffer *b = v->buf;
     bool in_code = false, in_quote = false;
     std::vector<std::string> code_lines, quote_lines;
+    std::string code_lang;
     auto flush_quote = [&] { if (in_quote) insert_box(v, quote_lines, "md-quote", 100); quote_lines.clear(); in_quote = false; };
     size_t pos = 0;
     while (pos <= src.size()) {
@@ -343,7 +443,16 @@ void render(View *v, const std::string &src) {
         std::string t = trim_left(line, &indent);
         if (in_quote && (t.empty() || t[0] != '>')) flush_quote();
         if (t.rfind("```", 0) == 0 || t.rfind("~~~", 0) == 0) {
-            if (in_code) { insert_box(v, code_lines, "md-code", 120); code_lines.clear(); }
+            if (in_code) { insert_code(v, code_lines, code_lang); code_lines.clear(); }
+            else {                                          // ```html -> "html"
+                code_lang = t.substr(3);
+                while (!code_lang.empty() && (code_lang.back() == ' ' || code_lang.back() == '\t')) code_lang.pop_back();
+                while (!code_lang.empty() && (code_lang[0] == ' ' || code_lang[0] == '`' || code_lang[0] == '~')) code_lang.erase(0, 1);
+                if (size_t sp = code_lang.find_first_of(" {"); sp != std::string::npos) code_lang.resize(sp);
+                gchar *low = g_ascii_strdown(code_lang.c_str(), -1);
+                code_lang = low;
+                g_free(low);
+            }
             in_code = !in_code;
             continue;
         }
@@ -409,7 +518,7 @@ void render(View *v, const std::string &src) {
         inline_text(v, line, {});
         insert(b, "\n", {});
     }
-    if (in_code && !code_lines.empty()) insert_box(v, code_lines, "md-code", 120);   // unclosed code block
+    if (in_code && !code_lines.empty()) insert_code(v, code_lines, code_lang);   // unclosed code block
     flush_quote();
 }
 
@@ -531,6 +640,7 @@ GtkWidget *widget(const std::string &path) {
 
 GtkWidget *text_widget(const std::string &src) {
     auto *v = new View;
+    v->syntax = true;                                   // the Claude tab: code blocks like in the editor
     GtkWidget *sw = build_text(v, src);
     // only the text view: the message sits in the scrolled conversation, the margins come from its bubble
     g_object_ref(v->text);
