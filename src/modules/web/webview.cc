@@ -134,17 +134,6 @@ WebKitNetworkSession *session() {
     WebKitNetworkSession *&s = g_session;
     if (s) return s;
     follow_dark_mode();
-    // The web process sandbox sees only the opened .html file itself: the videos, pictures and sounds next to a
-    // local page could not be read ("Resource not found", a black video). The home and the mounted disks, read
-    // only; allowed once, before the first web process starts.
-    static bool sandbox_paths = false;
-    if (!sandbox_paths) {
-        sandbox_paths = true;
-        WebKitWebContext *ctx = webkit_web_context_get_default();
-        for (const char *p : {g_get_home_dir(), "/media", "/run/media", "/mnt"})
-            if (p && g_file_test(p, G_FILE_TEST_IS_DIR) && strcmp(p, "/") != 0)
-                webkit_web_context_add_path_to_sandbox(ctx, p, TRUE);
-    }
     gchar *data = g_build_filename(g_get_user_data_dir(), "opusfm", "web", nullptr);
     gchar *cache = g_build_filename(g_get_user_cache_dir(), "opusfm", "web", nullptr);
     g_mkdir_with_parents(data, 0700);
