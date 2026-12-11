@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "calc.hh"
+#include "taskbar.hh"
 
 #include <cctype>
 #include <cmath>
@@ -412,6 +413,7 @@ void ensure_css() {
         "  min-height: 64px; }"
         ".calc-display.digital .calc-history { font-size: 14pt; }"
         ".calc-ghost { opacity: 0; }"
+        ".calc-head { padding: 6px 8px; min-height: 34px; }"
         ".calc-display.digital .calc-big.calc-ghost { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
@@ -544,32 +546,43 @@ void open(GtkWindow *parent) {
     gtk_window_set_resizable(GTK_WINDOW(c->win), FALSE);   // as big as its keys: grows with Scientific, shrinks back
 
     // the head: Scientific, DEG / RAD, Copy
-    GtkWidget *hb = gtk_header_bar_new();
+    // not a GtkHeaderBar: it drags the window, and a dragged calculator was cut on Hyprland (the keys on the right gone,
+    // the wallpaper through its edges). A plain row in the look of a title bar: the window stays where it opened and
+    // goes into the strip of the main window with Minimize, like the copy and download windows.
+    GtkWidget *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_add_css_class(hb, "titlebar");
+    gtk_widget_add_css_class(hb, "calc-head");
     // the title on the left, the buttons right after it (not centred); the close stays on the right
     GtkWidget *title = gtk_label_new("Calculator");
     gtk_widget_add_css_class(title, "title");
     gtk_widget_set_margin_start(title, 4);
     gtk_widget_set_margin_end(title, 6);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), title);
-    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hb), gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0));
+    gtk_box_append(GTK_BOX(hb), title);
     GtkWidget *sci = gtk_toggle_button_new_with_label("Scientific");
     gtk_widget_set_tooltip_text(sci, "sin, cos, tan, ln, log, √, powers, n!, π, e, brackets");
     gtk_widget_add_css_class(sci, "calc-switch");
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), sci);
+    gtk_box_append(GTK_BOX(hb), sci);
     c->degbtn = gtk_toggle_button_new_with_label("DEG");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->degbtn), TRUE);
     gtk_widget_set_tooltip_text(c->degbtn, "Angles in degrees (DEG) or radians (RAD)");
     gtk_widget_set_visible(c->degbtn, FALSE);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), c->degbtn);
+    gtk_box_append(GTK_BOX(hb), c->degbtn);
     GtkWidget *det = gtk_toggle_button_new_with_label("Details");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(det), g_detailed);
     gtk_widget_set_tooltip_text(det, "Off: a simple display like a pocket calculator (the number typed or the result)\n"
                                      "On: the whole expression, and its result while typing");
     gtk_widget_add_css_class(det, "calc-switch");
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), det);
+    gtk_box_append(GTK_BOX(hb), det);
     GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
     gtk_widget_set_tooltip_text(copy, "Copy the result");
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(hb), copy);   // on the left with Scientific / DEG, the close alone
+    gtk_box_append(GTK_BOX(hb), copy);   // on the left with Scientific / DEG, the close alone
+    GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(gap, TRUE);
+    gtk_box_append(GTK_BOX(hb), gap);
+    if (GtkWidget *mini = taskbar::button(GTK_WINDOW(c->win), "Calculator", nullptr)) gtk_box_append(GTK_BOX(hb), mini);
+    GtkWidget *ctl = gtk_window_controls_new(GTK_PACK_END);
+    gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(ctl), ":close");
+    gtk_box_append(GTK_BOX(hb), ctl);
     gtk_window_set_titlebar(GTK_WINDOW(c->win), hb);
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
