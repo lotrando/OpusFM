@@ -310,19 +310,47 @@ GtkWidget *make_code(const std::string &lang_tag) {
         ext = tag;
     if (ext.empty()) ext = "txt";
     GtkWidget *code = box;
-    if (g_code_save) {                                  // a save button in the top right corner, over the code
-        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(sv), 44);
+    if (g_code_save) {                                  // copy and save buttons in the top right corner, over the code
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(sv), 76);
         GtkWidget *ov = gtk_overlay_new();
         gtk_overlay_set_child(GTK_OVERLAY(ov), box);
+        GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+        gtk_widget_set_halign(btns, GTK_ALIGN_END);
+        gtk_widget_set_valign(btns, GTK_ALIGN_START);
+        gtk_widget_set_margin_top(btns, 6);
+        gtk_widget_set_margin_end(btns, 6);
+        GtkWidget *cb = gtk_button_new_from_icon_name("opusfm-copy-symbolic");
+        gtk_widget_add_css_class(cb, "flat");
+        gtk_widget_add_css_class(cb, "md-codesave");
+        gtk_widget_set_tooltip_text(cb, "Copy the code");
+        g_object_set_data(G_OBJECT(cb), "opusfm-sv", sv);
+        g_signal_connect(cb, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer) {
+            GtkWidget *view = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(btn), "opusfm-sv"));
+            GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+            GtkTextIter a;
+            GtkTextIter e;
+            gtk_text_buffer_get_bounds(tb, &a, &e);
+            gchar *t = gtk_text_buffer_get_text(tb, &a, &e, FALSE);
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(btn)), t);
+            g_free(t);
+            gtk_button_set_icon_name(btn, "opusfm-msg-done-symbolic");      // a tick for a moment: copied
+            gtk_widget_set_tooltip_text(GTK_WIDGET(btn), "Copied");
+            g_object_ref(btn);
+            g_timeout_add(1400, [](gpointer p) -> gboolean {
+                GtkButton *bb = GTK_BUTTON(p);
+                gtk_button_set_icon_name(bb, "opusfm-copy-symbolic");
+                gtk_widget_set_tooltip_text(GTK_WIDGET(bb), "Copy the code");
+                g_object_unref(bb);
+                return G_SOURCE_REMOVE;
+            }, btn);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(btns), cb);
         GtkWidget *b = gtk_button_new_from_icon_name("opusfm-download-symbolic");
         gtk_widget_add_css_class(b, "flat");
         gtk_widget_add_css_class(b, "md-codesave");
         gtk_widget_set_tooltip_text(b, ("Save as a file (." + ext + ")…").c_str());
-        gtk_widget_set_halign(b, GTK_ALIGN_END);
-        gtk_widget_set_valign(b, GTK_ALIGN_START);
-        gtk_widget_set_margin_top(b, 6);
-        gtk_widget_set_margin_end(b, 6);
-        gtk_overlay_add_overlay(GTK_OVERLAY(ov), b);
+        gtk_box_append(GTK_BOX(btns), b);
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), btns);
         g_object_set_data_full(G_OBJECT(b), "opusfm-ext", g_strdup(ext.c_str()), g_free);
         g_object_set_data(G_OBJECT(b), "opusfm-sv", sv);
         g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer) {
