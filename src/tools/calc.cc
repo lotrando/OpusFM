@@ -373,6 +373,7 @@ GtkWidget *key(Calc *c, const char *label, const char *what, const char *css, co
 }
 
 bool g_digital = false;                            // the display in the digital font (Settings, set_digital)
+std::string g_lcd = "green";                       // its colour (Settings, set_lcd)
 
 void ensure_css() {
     static bool done = false;
@@ -410,13 +411,7 @@ void ensure_css() {
         ".calc-display.digital .calc-big { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; font-size: 30pt;"
         "  min-height: 64px; }"
         ".calc-display.digital .calc-history { font-size: 14pt; }"
-        /* the digital display lights green like an LCD, with a glow; behind the numbers the segments that are off */
-        ".calc-display.digital { background: #0a100b; box-shadow: inset 0 0 0 1px alpha(#4dff6e, 0.10); }"
-        ".calc-display.digital label, .calc-display.digital .calc-entry, .calc-display.digital .calc-entry text {"
-        "  color: #4dff6e; text-shadow: 0 0 6px alpha(#33ff5a, 0.75); }"
-        ".calc-display.digital .calc-entry text placeholder { color: #4dff6e; }"
         ".calc-ghost { opacity: 0; }"
-        ".calc-display.digital .calc-ghost { opacity: 1; color: alpha(#4dff6e, 0.06); text-shadow: none; }"
         ".calc-display.digital .calc-big.calc-ghost { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
@@ -431,6 +426,25 @@ void ensure_css() {
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
+    // the digital display lights like an LCD in one of four colours, with a glow; behind the numbers the segments
+    // that are off (Settings: calc_lcd)
+    struct Lcd { const char *name, *on, *bg; };
+    const Lcd lcds[] = {{"green", "#4dff6e", "#0a100b"}, {"yellow", "#ffd23f", "#12100a"},
+                        {"red", "#ff4b3e", "#130a09"}, {"blue", "#4dc3ff", "#090f14"}};
+    std::string css;
+    for (const Lcd &l : lcds) {
+        std::string d = std::string(".calc-display.digital.lcd-") + l.name;
+        css += d + " { background: " + l.bg + "; box-shadow: inset 0 0 0 1px alpha(" + l.on + ", 0.10); }\n";
+        css += d + " label, " + d + " .calc-entry, " + d + " .calc-entry text { color: " + l.on +
+               "; text-shadow: 0 0 6px alpha(" + l.on + ", 0.75); }\n";
+        css += d + " .calc-entry text placeholder { color: " + l.on + "; }\n";
+        css += d + " .calc-ghost { opacity: 1; color: alpha(" + l.on + ", 0.06); text-shadow: none; }\n";
+    }
+    GtkCssProvider *lp = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(lp, css.c_str());
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(lp),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(lp);
 }
 
 }  // namespace
@@ -500,6 +514,9 @@ void keep_centre(Calc *c) {
 }
 
 void set_digital(bool on) { g_digital = on; }
+void set_lcd(const std::string &color) {
+    g_lcd = color == "yellow" || color == "red" || color == "blue" ? color : "green";
+}
 
 void set_detailed(bool on, void (*saver)(bool)) {
     g_detailed = on;
@@ -562,6 +579,7 @@ void open(GtkWindow *parent) {
     GtkWidget *disp = c->disp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_add_css_class(disp, "calc-display");
     if (g_digital) gtk_widget_add_css_class(disp, "digital");
+    gtk_widget_add_css_class(disp, ("lcd-" + g_lcd).c_str());
     c->history = gtk_label_new("");
     gtk_widget_add_css_class(c->history, "calc-history");
     gtk_label_set_xalign(GTK_LABEL(c->history), 1.0f);

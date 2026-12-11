@@ -1237,6 +1237,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.palette = get(kf, "ui", "palette");
     out.buttons_3d = get(kf, "ui", "buttons_3d");
     out.calc_font = get(kf, "ui", "calc_font");
+    out.calc_lcd = get(kf, "ui", "calc_lcd");
     out.calc_detail = get(kf, "ui", "calc_detail");
     out.module_single = get(kf, "ui", "module_single");
     out.module_path = get(kf, "ui", "module_path");
@@ -1383,6 +1384,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.palette.empty()) g_key_file_set_string(kf, "ui", "palette", in.palette.c_str());
     if (!in.buttons_3d.empty()) g_key_file_set_string(kf, "ui", "buttons_3d", in.buttons_3d.c_str());
     if (!in.calc_font.empty()) g_key_file_set_string(kf, "ui", "calc_font", in.calc_font.c_str());
+    if (!in.calc_lcd.empty()) g_key_file_set_string(kf, "ui", "calc_lcd", in.calc_lcd.c_str());
     if (!in.calc_detail.empty()) g_key_file_set_string(kf, "ui", "calc_detail", in.calc_detail.c_str());
     if (!in.module_single.empty()) g_key_file_set_string(kf, "ui", "module_single", in.module_single.c_str());
     if (!in.module_path.empty()) g_key_file_set_string(kf, "ui", "module_path", in.module_path.c_str());

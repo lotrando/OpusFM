@@ -3317,6 +3317,26 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         gtk_box_append(GTK_BOX(row), dd);
         gen_add(fonts, row);
     }
+    {   // the colour of the digital display
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Digital display color"));
+        const char *items[] = {"Green", "Yellow", "Red", "Blue", nullptr};
+        static const char *const ids[] = {"", "yellow", "red", "blue"};
+        GtkWidget *dd = gtk_drop_down_new_from_strings(items);
+        guint sel = 0;
+        for (guint i = 1; i < 4; ++i) if (g_state.buttons.calc_lcd == ids[i]) sel = i;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), sel);
+        gtk_widget_set_tooltip_text(dd, "The color the digits of the calculator's digital display light in");
+        g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
+            guint i = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
+            g_state.buttons.calc_lcd = i < 4 ? ids[i] : "";
+            calc::set_lcd(g_state.buttons.calc_lcd);       // the next calculator window
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        }), nullptr);
+        gtk_box_append(GTK_BOX(row), dd);
+        gen_add(fonts, row);
+    }
 
     // ---- General ----
     GenCard window = card(G[0], "Behavior");
@@ -8020,6 +8040,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         bcfg::load(early);
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         calc::set_digital(early.calc_font == "digital");
+        calc::set_lcd(early.calc_lcd);
         calc::set_detailed(early.calc_detail == "1", [](bool on) {   // the switch in the calculator's head: kept
             g_state.buttons.calc_detail = on ? "1" : "";
             std::string err;

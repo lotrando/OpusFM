@@ -16,6 +16,8 @@ void open(GtkWindow *parent);
 
 // The display in the digital font DSEG (Settings → Look → Fonts; media-fonts/dseg, USE flag dseg) or the system's.
 void set_digital(bool on);
+// The colour of the digital display: "" / "green", "yellow", "red", "blue" (the next calculator window).
+void set_lcd(const std::string &color);
 // The display: simple (like a pocket calculator: the number typed or the result big, the expression small above it)
 // or detailed (the whole expression, the result while typing). The switch in the calculator's head calls `saver`.
 void set_detailed(bool on, void (*saver)(bool));
