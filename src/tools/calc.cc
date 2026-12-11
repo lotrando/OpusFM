@@ -414,6 +414,9 @@ void ensure_css() {
         ".calc-display.digital .calc-history { font-size: 14pt; }"
         ".calc-ghost { opacity: 0; }"
         ".calc-head { padding: 6px 8px; min-height: 34px; }"
+        /* the chip of a minimised calculator: a small display with the number */
+        ".calc-display.calc-chip { padding: 0 8px; border-radius: 4px; }"
+        ".calc-chip-num { font-family: \"DSEG7 Classic\", \"DSEG14 Classic\", monospace; font-size: 11pt; }"
         ".calc-display.digital .calc-big.calc-ghost { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
@@ -580,6 +583,28 @@ void open(GtkWindow *parent) {
     gtk_widget_set_hexpand(gap, TRUE);
     gtk_box_append(GTK_BOX(hb), gap);
     if (GtkWidget *mini = taskbar::button(GTK_WINDOW(c->win), "Calculator", nullptr)) gtk_box_append(GTK_BOX(hb), mini);
+    // minimised: the chip in the strip is a small calculator display with the number shown now
+    g_object_set_data(G_OBJECT(c->win), "calc", c);
+    g_object_set_data(G_OBJECT(c->win), "task-face", reinterpret_cast<gpointer>(+[](GtkWindow *w) -> GtkWidget * {
+        auto *cc = static_cast<Calc *>(g_object_get_data(G_OBJECT(w), "calc"));
+        std::string v;
+        if (!g_detailed) v = gtk_label_get_text(GTK_LABEL(cc->big));
+        else {
+            v = gtk_label_get_text(GTK_LABEL(cc->preview));
+            if (v.empty()) v = gtk_editable_get_text(GTK_EDITABLE(cc->entry));
+        }
+        if (v.empty()) v = "0";
+        GtkWidget *lcd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        for (const char *k : {"calc-display", "digital", "calc-chip"}) gtk_widget_add_css_class(lcd, k);
+        gtk_widget_add_css_class(lcd, ("lcd-" + g_lcd).c_str());
+        GtkWidget *num = gtk_label_new(v.c_str());
+        gtk_widget_add_css_class(num, "calc-chip-num");
+        gtk_label_set_xalign(GTK_LABEL(num), 1.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(num), PANGO_ELLIPSIZE_START);
+        gtk_widget_set_hexpand(num, TRUE);
+        gtk_box_append(GTK_BOX(lcd), num);
+        return lcd;
+    }));
     GtkWidget *ctl = gtk_window_controls_new(GTK_PACK_END);
     gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(ctl), ":close");
     gtk_box_append(GTK_BOX(hb), ctl);

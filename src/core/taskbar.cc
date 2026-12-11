@@ -119,8 +119,16 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     gtk_label_set_width_chars(GTK_LABEL(pct), 5);
     gtk_label_set_xalign(GTK_LABEL(pct), 1.0f);
     gtk_box_append(GTK_BOX(box), name);
-    gtk_box_append(GTK_BOX(box), mini);
-    gtk_box_append(GTK_BOX(box), pct);
+    // a window may show something of its own instead of the bar (the calculator: its last number on a small display)
+    using Face = GtkWidget *(*)(GtkWindow *);
+    if (auto face = reinterpret_cast<Face>(g_object_get_data(G_OBJECT(win), "task-face"))) {
+        GtkWidget *f = face(win);
+        gtk_widget_set_hexpand(f, TRUE);
+        gtk_box_append(GTK_BOX(box), f);
+    } else {
+        gtk_box_append(GTK_BOX(box), mini);
+        gtk_box_append(GTK_BOX(box), pct);
+    }
     gtk_button_set_child(GTK_BUTTON(chip), box);
     g_object_set_data(G_OBJECT(chip), "mini", mini);
     g_object_set_data(G_OBJECT(chip), "pct", pct);

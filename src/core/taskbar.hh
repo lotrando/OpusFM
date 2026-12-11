@@ -20,6 +20,9 @@ bool available();
 // its fraction. The chip goes away when the window is shown again or destroyed.
 void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar);
 
+// A window may set the data "task-face" (GtkWidget *(*)(GtkWindow *)) before it is minimised: its chip then shows
+// that widget instead of the bar and the percentage (the calculator shows its last number).
+
 // Shows a minimised window again (e.g. it has a question); nothing when it is not minimised.
 void restore(GtkWindow *win);
 
