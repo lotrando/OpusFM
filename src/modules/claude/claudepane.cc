@@ -30,6 +30,7 @@ namespace {
 std::string g_program, g_model, g_perm, g_effort;  // Settings → Services → Claude
 std::function<void(const std::string &, const std::string &, const std::string &)> g_save_choice;
 std::string g_voice_model, g_voice_lang;          // dictation
+std::function<void(const std::string &)> g_file_saved;   // a code block saved as a file (its folder)
 
 std::string home_path(const std::string &p) {
     if (p == "~") return g_get_home_dir();
@@ -71,6 +72,8 @@ void set_config(const std::string &program, const std::string &model, const std:
 void on_choice(std::function<void(const std::string &, const std::string &, const std::string &)> save) {
     g_save_choice = std::move(save);
 }
+
+void on_file_saved(std::function<void(const std::string &dir)> f) { g_file_saved = std::move(f); }
 
 namespace {
 // The choice of a tab becomes the default of new tabs and is kept in the settings.
@@ -1727,10 +1730,43 @@ void on_destroy(GtkWidget *, gpointer p) {
     release(v);
 }
 
+// The save button of a code block: a file of that code in the folder of the tab (the name asked, the extension of
+// its language already there; an existing file only after a question).
+void save_code(GtkWidget *from, const std::string &text, const std::string &ext) {
+    View *v = nullptr;
+    for (GtkWidget *w = from; w && !v; w = gtk_widget_get_parent(w))
+        v = static_cast<View *>(g_object_get_data(G_OBJECT(w), "opusfm-claude-view"));
+    std::string dir = v && !v->dir.empty() ? v->dir : g_get_home_dir();
+    GtkWindow *win = GTK_WINDOW(gtk_widget_get_root(from));
+    fileops::prompt_text(win, "Save the code", ("File name (in " + dir + "):").c_str(), ("code." + ext).c_str(),
+                         [win, dir, text](const std::string &name) {
+        if (name.empty()) return;
+        std::string path = g_path_is_absolute(name.c_str()) ? name : dir + "/" + name;
+        auto write = [win, path, text] {
+            GError *e = nullptr;
+            if (!g_file_set_contents(path.c_str(), text.c_str(), static_cast<gssize>(text.size()), &e)) {
+                fileops::show_message(win, "Save the code", std::string("Cannot save ") + path + ": " + (e ? e->message : "?"),
+                                      fileops::MsgKind::Error);
+                if (e) g_error_free(e);
+                return;
+            }
+            gchar *d = g_path_get_dirname(path.c_str());      // the listers showing that folder read it again
+            if (g_file_saved) g_file_saved(d);
+            g_free(d);
+        };
+        if (g_file_test(path.c_str(), G_FILE_TEST_EXISTS))
+            fileops::ask(win, "Save the code", name + " is there already. Overwrite it?", {"Cancel", "Overwrite"}, 0, 0,
+                         [write](int i) { if (i == 1) write(); });
+        else
+            write();
+    });
+}
+
 void ensure_css() {
     static bool done = false;
     if (done) return;
     done = true;
+    mdview::set_code_save(save_code);
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
         /* the head like the Tox and Torrents tabs: as high as the path line of the lister, Claude's square badge */
@@ -1883,6 +1919,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     }
 
     v->list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    g_object_set_data(G_OBJECT(v->list), "opusfm-claude-view", v);   // the save button of a code block finds its tab
     gtk_widget_add_css_class(v->list, "claude-list");
     v->scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(v->scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

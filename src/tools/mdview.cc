@@ -35,6 +35,7 @@ struct View {
 void open_file(GtkWindow *parent, const std::string &path);      // defined below
 
 std::string g_code_family = "monospace";        // the family of code, tables (set_code_font)
+CodeSave g_code_save;                            // the save button of code blocks (set_code_save)
 
 void make_tags(GtkTextBuffer *b) {
     const char *mono = g_code_family.c_str();
@@ -288,17 +289,62 @@ GtkWidget *make_code(const std::string &lang_tag) {
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     }
     std::string css = ".md-codebox { background: " + bg + "; border-radius: 12px; border: 1px solid alpha(currentColor, 0.16); }\n"
-                      ".md-codebox textview, .md-codebox textview text { background: transparent; }\n";
+                      ".md-codebox textview, .md-codebox textview text { background: transparent; }\n"
+                      ".md-codesave { min-width: 28px; min-height: 28px; padding: 2px; border-radius: 8px; opacity: .55; }\n"
+                      ".md-codesave:hover { opacity: 1; background: alpha(currentColor, .14); }\n";
     gtk_css_provider_load_from_string(cp, css.c_str());
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(box, "md-codebox");
     gtk_widget_set_overflow(box, GTK_OVERFLOW_HIDDEN);
-    gtk_widget_set_halign(box, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(box), sv);
-    g_object_set_data(G_OBJECT(box), "opusfm-sv", sv);
-    g_object_set_data(G_OBJECT(box), "opusfm-w10", GINT_TO_POINTER(w10));
-    g_object_set_data(G_OBJECT(box), "opusfm-lh", GINT_TO_POINTER(line_h));
-    return box;
+    // the extension of a file of this code: the language's first file pattern (*.py → py), else the fence's word
+    std::string ext;
+    if (lang)
+        if (gchar **globs = gtk_source_language_get_globs(lang)) {
+            for (gchar **g = globs; *g && ext.empty(); ++g)
+                if (g_str_has_prefix(*g, "*.") && !strpbrk(*g + 2, "*?[")) ext = *g + 2;
+            g_strfreev(globs);
+        }
+    if (ext.empty() && !tag.empty() && tag.size() <= 8 &&
+        std::all_of(tag.begin(), tag.end(), [](char c) { return g_ascii_isalnum(c); }))
+        ext = tag;
+    if (ext.empty()) ext = "txt";
+    GtkWidget *code = box;
+    if (g_code_save) {                                  // a save button in the top right corner, over the code
+        gtk_text_view_set_right_margin(GTK_TEXT_VIEW(sv), 44);
+        GtkWidget *ov = gtk_overlay_new();
+        gtk_overlay_set_child(GTK_OVERLAY(ov), box);
+        GtkWidget *b = gtk_button_new_from_icon_name("opusfm-download-symbolic");
+        gtk_widget_add_css_class(b, "flat");
+        gtk_widget_add_css_class(b, "md-codesave");
+        gtk_widget_set_tooltip_text(b, ("Save as a file (." + ext + ")…").c_str());
+        gtk_widget_set_halign(b, GTK_ALIGN_END);
+        gtk_widget_set_valign(b, GTK_ALIGN_START);
+        gtk_widget_set_margin_top(b, 6);
+        gtk_widget_set_margin_end(b, 6);
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), b);
+        g_object_set_data_full(G_OBJECT(b), "opusfm-ext", g_strdup(ext.c_str()), g_free);
+        g_object_set_data(G_OBJECT(b), "opusfm-sv", sv);
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer) {
+            GtkWidget *view = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(btn), "opusfm-sv"));
+            GtkTextBuffer *tb = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+            GtkTextIter a;
+            GtkTextIter e;
+            gtk_text_buffer_get_bounds(tb, &a, &e);
+            gchar *t = gtk_text_buffer_get_text(tb, &a, &e, FALSE);
+            std::string text = t;
+            g_free(t);
+            if (!text.empty() && text.back() != '\n') text += '\n';
+            if (g_code_save) g_code_save(GTK_WIDGET(btn), text, static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "opusfm-ext")));
+        }), nullptr);
+        code = ov;
+    }
+    gtk_widget_set_halign(code, GTK_ALIGN_START);
+    g_object_set_data(G_OBJECT(code), "opusfm-sv", sv);
+    g_object_set_data(G_OBJECT(code), "opusfm-w10", GINT_TO_POINTER(w10));
+    g_object_set_data(G_OBJECT(code), "opusfm-lh", GINT_TO_POINTER(line_h));
+    g_object_set_data(G_OBJECT(code), "opusfm-rm", GINT_TO_POINTER(gtk_text_view_get_right_margin(GTK_TEXT_VIEW(sv))));
+    return code;
 #else
     (void)lang_tag;
     GtkWidget *l = gtk_label_new("");
@@ -338,7 +384,8 @@ void set_code(GtkWidget *code, const std::string &text) {
     gtk_text_buffer_apply_tag_by_name(b, "opusfm-code-family", &a, &e);
     int w10 = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(code), "opusfm-w10"));
     int line_h = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(code), "opusfm-lh"));
-    int width = (w10 * std::min(longest, 120) + 9) / 10 + 32 + 8;      // as wide as its longest line, at most 120
+    int rm = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(code), "opusfm-rm"));
+    int width = (w10 * std::min(longest, 120) + 9) / 10 + 16 + rm + 8;  // as wide as its longest line, at most 120
     if (longest > 120) {                                               // characters (longer lines wrap)
         gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(sv), GTK_WRAP_WORD_CHAR);
         gtk_widget_set_size_request(sv, width, -1);
@@ -701,6 +748,7 @@ GtkWidget *text_widget(const std::string &src) {
 }
 
 GtkWidget *code_widget(const std::string &lang) { return make_code(lang); }
+void set_code_save(CodeSave f) { g_code_save = std::move(f); }
 void code_set_text(GtkWidget *code, const std::string &text) { set_code(code, text); }
 
 void set_code_font(const std::string &desc) {

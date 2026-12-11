@@ -6,6 +6,7 @@
 
 #include <gtk/gtk.h>
 
+#include <functional>
 #include <string>
 
 namespace mdview {
@@ -25,5 +26,10 @@ GtkWidget *text_widget(const std::string &src);
 // (html, py …); code_set_text sets its whole text again.
 GtkWidget *code_widget(const std::string &lang);
 void code_set_text(GtkWidget *code, const std::string &text);
+
+// Set: the code blocks of text_widget / code_widget get a save button; `from` = the button (for its window),
+// `text` = the code, `ext` = the extension of its language (py, html … "txt" when unknown).
+using CodeSave = std::function<void(GtkWidget *from, const std::string &text, const std::string &ext)>;
+void set_code_save(CodeSave f);
 
 }  // namespace mdview

@@ -33,6 +33,8 @@ void set_config(const std::string &program, const std::string &model, const std:
                 const std::string &effort);
 // A model, an effort or permissions chosen in a tab become the defaults: `save` stores them in the settings.
 void on_choice(std::function<void(const std::string &model, const std::string &effort, const std::string &perm)> save);
+// A code block of an answer saved as a file (its save button): `f` gets the folder (to read it again).
+void on_file_saved(std::function<void(const std::string &dir)> f);
 
 // Dictation (the microphone of the tab): the Whisper model (a ggml .bin of whisper.cpp; "" = found in
 // ~/.local/share/whisper) and the language ("" = that of the system, "auto", "cs", "en" …).

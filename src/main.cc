@@ -8040,6 +8040,15 @@ void on_app_activate(GtkApplication *app, gpointer) {
         FilePanel::status_at_bottom_ = early.status_pos != "top";
         FilePanel::auto_fit_ = early.fit_auto == "0" ? 0 : early.fit_auto == "reset" ? 2 : 1;
         claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm, early.claude_effort);
+        claudepane::on_file_saved([](const std::string &dir) {
+            GFile *d = g_file_new_for_path(dir.c_str());
+            for (int i = 0; i < 2; ++i) {
+                if (!g_state.lister[i]) continue;
+                FilePanel &p = g_state.lister[i]->current();
+                if (p.chat_pk().empty() && p.current_dir() && g_file_equal(d, p.current_dir())) p.reload();
+            }
+            g_object_unref(d);
+        });
         claudepane::on_choice([](const std::string &model, const std::string &effort, const std::string &perm) {
             g_state.buttons.claude_model = model;     // a choice in a Claude tab: the new default, kept
             g_state.buttons.claude_effort = effort;
