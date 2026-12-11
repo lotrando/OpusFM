@@ -3593,7 +3593,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
             playercolors::set_system(!own);              // at once, also while it plays
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        gen_add(pc, tip(row, "The music player in its own window: in the colors of the desktop, or of OpusFM"));
+        gen_add(pc, tip(row, "The music and video player in its own window: in the colors of the desktop, or of OpusFM"));
     }
     if (tray_cover_row) gen_add(pc, tray_cover_row);
     GenCard pc_player = pc;

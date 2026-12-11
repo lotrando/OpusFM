@@ -332,7 +332,7 @@ go to the previous / next picture instead (Ctrl + wheel zooms then). A big pictu
   keys of the keyboard go through the system (MPRIS) and work always; in text fields (the path, search) the keys
   stay the text's.
 - The player in its own window: the **right button** on the cover shows what is known about the song, the list button the
-  tracks, both over the cover. Its colors come from the system, or from OpusFM (Settings → Player & YouTube → *Player window colors*).
+  tracks, both over the cover. Its colors (and those of the video window) come from the system, or from OpusFM (Settings → Player & YouTube → *Player window colors*).
 
   | Key (default) | Does |
   |---|---|

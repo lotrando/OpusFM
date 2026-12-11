@@ -1319,10 +1319,8 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     } else {
         p->win = gtk_window_new();
         if (parent) gtk_window_set_transient_for(GTK_WINDOW(p->win), parent);
-        if (p->audio) {                          // music: the colours of the desktop
-            playercolors::use();
-            gtk_widget_add_css_class(p->win, "player-win");
-        }
+        playercolors::use();                     // music and video alike: the colours of the desktop (one switch for both)
+        gtk_widget_add_css_class(p->win, "player-win");
         if (p->audio) gtk_window_set_default_size(GTK_WINDOW(p->win), 480, -1);
         else gtk_window_set_default_size(GTK_WINDOW(p->win), 1100, 680);
         gtk_window_set_title(GTK_WINDOW(p->win), "OpusFM player");

@@ -332,7 +332,7 @@ se ignorují. Video a hudba se při dvojkliku otevírají tady.
   Bez hudby dělají klávesy to, co dřív (Ctrl+P: náhledové okno). Multimediální klávesy klávesnice jdou přes
   systém (MPRIS) a fungují vždycky; v textových polích (cesta, hledání) klávesy patří textu.
 - Přehrávač ve vlastním okně: **pravé tlačítko** na obalu ukáže informace o písničce, tlačítko seznamu skladby, obojí přes obal.
-  Barvy má ze systému, nebo z OpusFM (Settings → Player & YouTube → *Player window colors*).
+  Barvy má (stejně jako okno videa) ze systému, nebo z OpusFM (Settings → Player & YouTube → *Player window colors*).
 
   | Klávesa (výchozí) | Udělá |
   |---|---|
