@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.246',
+  version : '0.8.247',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 

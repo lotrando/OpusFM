@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Historie zpráv: jeden textový soubor na kontakt, jeden řádek na záznam.
 //
 //   <unix čas> TAB <příznaky> TAB <obsah s escapovanými \\, \n, \r, \t>

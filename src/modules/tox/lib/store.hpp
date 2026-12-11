@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Malá lokální úložiště klienta (bez GTK): přezdívky kontaktů, nastavení a čekající žádosti o přátelství.
 // Soubory jsou textové (klíč TAB hodnota, s escapováním), zapisují se atomicky a jen pro uživatele (0600).
 #pragma once

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // calc – a small calculator window: the normal keys (+ − × ÷ % ±) and a scientific panel (sin, cos, tan and their
 // inverses, ln, log, √, powers, n!, π, e, brackets; degrees / radians). The result shows while typing; Enter or "="
 // takes it, Esc clears (and closes when it is empty). The keyboard works as well as the buttons; "," and "." both

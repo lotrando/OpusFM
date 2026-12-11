@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // torrentpane – see torrentpane.hh. Transmission RPC: POST JSON to the address, the daemon answers 409 with
 // X-Transmission-Session-Id first; the request is then sent again with that header.
 #include "torrentpane.hh"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // filetypes – rules that decide how an entry of a lister looks (row colours) and
 // what opens it. Kept in ~/.config/opusfm/filetypes.conf ($OPUSFM_FILETYPES
 // overrides the path). The rules are tried from the top; the first one that matches wins.

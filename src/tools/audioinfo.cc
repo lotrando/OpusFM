@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
+
 #include "audioinfo.hh"
 
 #include <gio/gio.h>

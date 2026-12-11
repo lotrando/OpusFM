@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Lister – one side of the dual-panel window: tabs (each a FilePanel) plus
 // narrow clickable strips on the left and right edge that act as "cd ..",
 // like the parent gadgets of Directory Opus on the Amiga.

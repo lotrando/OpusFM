@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // buttoned – the "Buttons" page of the settings window: two grids that mirror a button bank
 // (left click | right click), a form per click for label, colours and function, the size of
 // the grid, banks and the column of path buttons. Buttons can be dragged: dropping one on

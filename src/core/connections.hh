@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // connections – saved servers (SFTP, FTP, SMB, WebDAV): name, protocol, host, port, user, start folder.
 // Stored in ~/.config/opusfm/connections.conf. Passwords only in the system keyring (libsecret, optional), never in the file.
 #pragma once

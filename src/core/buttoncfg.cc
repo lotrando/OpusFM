@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
+
 #include "buttoncfg.hh"
 
 #include <glib.h>
@@ -1037,6 +1040,8 @@ void ensure_default() {
     g_free(dir);
     std::string text = default_with_user_dirs();
     g_file_set_contents(file.c_str(), text.c_str(), -1, nullptr);
+    Config c, set;                              // a new user starts with the simple set (the author's is one click away)
+    if (load(c) && load_preset("simple", set)) { use_preset(c, set); save(c); }
 }
 
 namespace {
@@ -1196,6 +1201,7 @@ void parse(GKeyFile *kf, Config &out) {
         out.cols = std::max(1, geti("cols", 1));
         out.banks = std::max(1, geti("banks", 1));
         out.path_rows = std::max(0, geti("path_rows", 0));
+        out.preset = get(kf, "layout", "preset");
     }
 
     out.ui_selected = get(kf, "ui", "selected");
@@ -1342,6 +1348,7 @@ bool save(const Config &in, std::string *error) {
         g_key_file_set_integer(kf, "layout", "rows", in.rows);
         g_key_file_set_integer(kf, "layout", "cols", in.cols);
         g_key_file_set_integer(kf, "layout", "banks", in.banks);
+        if (!in.preset.empty()) g_key_file_set_string(kf, "layout", "preset", in.preset.c_str());
     }
     if (!in.ui_selected.empty()) g_key_file_set_string(kf, "ui", "selected", in.ui_selected.c_str());
     if (!in.ui_selected_text.empty()) g_key_file_set_string(kf, "ui", "selected_text", in.ui_selected_text.c_str());
@@ -1505,4 +1512,134 @@ bool save(const Config &in, std::string *error) {
     return ok;
 }
 
+// ---- button sets ----
+const Preset kPresets[4] = {{"simple", "Simple"}, {"categories", "By category"}, {"author", "By Author"}, {"mine", "Mine"}};
+
+namespace {
+// The ready-made sets are made of the buttons of the author's set (look, keys, right click and all):
+// {bank, slot} of the author's set per place, row by row; {-1, -1} = an empty place.
+struct Src { int bank, slot; };
+constexpr Src E{-1, -1};
+const std::vector<Src> kSimple = {
+    {0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6}, {0, 7},          // F2 … F9
+    {0, 10}, {0, 11}, {0, 12}, {0, 13}, {0, 14}, {0, 15}, {0, 16}, {0, 47},  // selection, hidden, reload, parent, grid, undo
+    {0, 20}, {0, 21}, {0, 22}, {0, 23}, {0, 24}, {0, 25}, {0, 26}, {0, 8},   // tabs, swap, mirror, sizes, find, fit
+    {0, 60}, {0, 61}, {0, 40}, {0, 55}, {0, 30}, {0, 36}, {0, 59}, {0, 69},  // terminal, command line, zip, unpack …
+};
+const std::vector<std::vector<Src>> kCategories = {
+    {   // the main bank: the simple one, with the way to the next banks
+        {0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6}, {0, 7},
+        {0, 10}, {0, 11}, {0, 12}, {0, 13}, {0, 14}, {0, 15}, {0, 16}, {0, 47},
+        {0, 20}, {0, 21}, {0, 22}, {0, 23}, {0, 24}, {0, 25}, {0, 26}, {0, 8},
+        {0, 60}, {0, 61}, {0, 40}, {0, 55}, {0, 30}, {0, 59}, {1, 7}, {0, 69},
+    },
+    {   // files and archives
+        {0, 36}, {0, 31}, {0, 32}, {0, 33}, {1, 0}, {1, 1}, {1, 3}, {1, 4},
+        {0, 41}, {0, 42}, {0, 43}, {0, 44}, {0, 45}, {0, 46}, {0, 50}, {0, 51},
+        {0, 52}, {0, 53}, {0, 54}, {0, 63}, {0, 64}, {1, 5}, E, E,
+        E, E, E, E, E, E, {1, 6}, {1, 7},
+    },
+    {   // viewers, players and tools
+        {0, 34}, {1, 8}, {0, 35}, {1, 12}, {1, 18}, {0, 49}, {0, 58}, {1, 10},
+        {0, 56}, {0, 65}, {0, 66}, {0, 67}, {1, 15}, {1, 16}, {1, 17}, E,
+        {1, 13}, {1, 14}, E, E, E, E, E, E,
+        E, E, E, E, E, E, {1, 6}, {1, 7},
+    },
+    {   // network and modules
+        {0, 48}, {0, 57}, {1, 11}, {0, 62}, {0, 19}, {0, 29}, {0, 39}, {0, 68},
+        {0, 9}, {0, 17}, {0, 18}, {0, 27}, {0, 28}, {0, 37}, {0, 38}, E,
+        {1, 2}, E, E, E, E, E, E, E,
+        E, E, E, E, E, E, {1, 6}, {1, 7},
+    },
+};
+
+std::string mine_path() {
+    gchar *dir = g_path_get_dirname(path().c_str());
+    gchar *p = g_build_filename(dir, "buttons-mine.conf", nullptr);
+    std::string r = p;
+    g_free(dir);
+    g_free(p);
+    return r;
+}
+
+bool build_set(const std::vector<std::vector<Src>> &banks, int rows, int cols, Config &out) {
+    Config author;
+    if (!load_default(author)) return false;
+    out = Config{};
+    out.owned = true;
+    out.rows = rows;
+    out.cols = cols;
+    out.banks = static_cast<int>(banks.size());
+    for (int b = 0; b < out.banks; ++b)
+        for (int i = 0; i < static_cast<int>(banks[b].size()); ++i) {
+            Src s = banks[b][i];
+            Override o{};
+            if (s.bank >= 0) {
+                auto it = author.slots.find({s.bank, s.slot});
+                if (it != author.slots.end()) o = it->second;
+            }
+            out.slots[{b, i}] = o;
+        }
+    return true;
+}
+}  // namespace
+
+bool has_mine() { return g_file_test(mine_path().c_str(), G_FILE_TEST_EXISTS); }
+
+bool load_preset(const std::string &id, Config &out) {
+    bool ok = false;
+    if (id == "simple") ok = build_set({kSimple}, 4, 8, out);
+    else if (id == "categories") ok = build_set(kCategories, 4, 8, out);
+    else if (id == "author") ok = load_default(out);
+    else if (id == "mine") {
+        gchar *text = nullptr;
+        if (g_file_get_contents(mine_path().c_str(), &text, nullptr, nullptr)) {
+            out = Config{};
+            ok = parse_text(text, out) && out.owned;
+        }
+        g_free(text);
+    }
+    if (ok) out.preset = id;
+    return ok;
+}
+
+void use_preset(Config &cur, const Config &set) {
+    for (auto it = cur.slots.begin(); it != cur.slots.end();)
+        it = it->first.first != kPathBank ? cur.slots.erase(it) : std::next(it);
+    for (auto it = cur.hidden.begin(); it != cur.hidden.end();)
+        it = std::get<0>(it->first) != kPathBank ? cur.hidden.erase(it) : std::next(it);
+    for (const auto &[key, o] : set.slots)
+        if (key.first != kPathBank) cur.slots[key] = o;
+    for (const auto &[key, o] : set.hidden)
+        if (std::get<0>(key) != kPathBank) cur.hidden[key] = o;
+    cur.owned = true;
+    cur.rows = set.rows;
+    cur.cols = set.cols;
+    cur.banks = set.banks;
+    cur.preset = set.preset;
+}
+
+bool save_mine(const Config &cur) {
+    GKeyFile *kf = g_key_file_new();
+    g_key_file_set_comment(kf, nullptr, nullptr, " OpusFM: your own button banks, kept when another button set was chosen "
+                                                 "(Settings → Buttons → Button set → Mine brings them back).", nullptr);
+    g_key_file_set_boolean(kf, "layout", "owned", TRUE);
+    g_key_file_set_integer(kf, "layout", "rows", cur.rows);
+    g_key_file_set_integer(kf, "layout", "cols", cur.cols);
+    g_key_file_set_integer(kf, "layout", "banks", cur.banks);
+    for (const auto &[key, o] : cur.slots)
+        if (key.first != kPathBank) write_override(kf, "b" + std::to_string(key.first) + "." + std::to_string(key.second), o);
+    for (const auto &[key, o] : cur.hidden)
+        if (std::get<0>(key) != kPathBank && o.any())
+            write_override(kf, "h" + std::to_string(std::get<0>(key)) + "." + std::to_string(std::get<1>(key)) + "." +
+                               std::to_string(std::get<2>(key)), o);
+    gsize len = 0;
+    gchar *data = g_key_file_to_data(kf, &len, nullptr);
+    bool ok = g_file_set_contents(mine_path().c_str(), data, static_cast<gssize>(len), nullptr);
+    g_free(data);
+    g_key_file_free(kf);
+    return ok;
+}
+
 } // namespace bcfg
+

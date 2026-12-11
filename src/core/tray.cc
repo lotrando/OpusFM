@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // tray – StatusNotifierItem + dbusmenu over GDBus (see tray.hh).
 #include "tray.hh"
 

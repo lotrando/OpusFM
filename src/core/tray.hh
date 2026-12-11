@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // tray – the OpusFM icon in the panel's tray (Waybar, KDE, …) through the StatusNotifierItem standard (D-Bus),
 // with its menu through com.canonical.dbusmenu. GTK 4 has no tray icon of its own; this needs no extra library.
 // Without a tray host (no StatusNotifierWatcher on the session bus) nothing is shown and available() stays false.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // imageview – built-in image viewer (F3 on pictures). Uses gdk-pixbuf, so it opens whatever the
 // installed loaders know (JPEG, PNG, GIF incl. animations, BMP, TIFF, ICO, WebP / SVG / AVIF with their modules).
 // Left / Right: previous / next picture of the same directory, mouse wheel: zoom (or previous / next picture,

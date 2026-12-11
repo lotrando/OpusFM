@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // dlgframe – one look for all OpusFM dialogs ("variant B"):
 //   * a title bar of our own: the title on the left, a ✕ button on the right (the ✕ closes the window the same way as
 //     Esc / the window manager would, i.e. it emits "close-request");

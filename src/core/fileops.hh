@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // fileops – file operations (copy, move, delete, trash, rename, mkdir).
 //
 // Copy/move/delete run in a worker thread with a progress window, a Cancel

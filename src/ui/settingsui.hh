@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // settingsui – one look for all pages of the Settings window (General, Buttons, File types, Disks and media, About):
 //   * every section is a framed card with a bold title,
 //   * the captions of the form rows are right-aligned in their own column,

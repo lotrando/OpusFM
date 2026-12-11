@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // notes – the notebook of OpusFM (function "notes", Ctrl+Alt+N): a window like the error report (write or dictate
 // with the microphone, add a picture of the OpusFM window or a file), with every note kept: a list on the left
 // (search, sorting, pinned notes first), the note on the right, saved by itself while you write.

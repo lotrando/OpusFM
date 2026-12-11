@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // palette – colour palettes for the whole look of OpusFM (Settings → Look → Palette). Each palette has five colours
 // (taken from palette pictures). Applying one maps every colour of the user's setup onto it: the buttons of
 // all banks, the path column, disks and system folders, the file type colours, the selection, the cursor, the frame

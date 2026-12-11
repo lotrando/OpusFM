@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // FilePanel – one file lister built on GTK4.
 //
 // Everything is plain GTK4 (GtkColumnView over a

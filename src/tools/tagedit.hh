@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // tagedit – the "Edit Tags" window: the tags (title, artist, album, year, genre …) and the cover inside music files
 // (MP3, FLAC, M4A, OGG, Opus, WAV …), one or many at once. Uses TagLib (optional).
 #pragma once

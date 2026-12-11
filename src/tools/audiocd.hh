@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // audiocd – audio CDs (the folder gvfs makes of one: …/gvfs/cdda:host=sr0 with "Track 1.wav" …): the names of the album
 // and of its tracks from the Internet (MusicBrainz; only the lengths of the tracks are sent, never anything about the
 // user), and copying the tracks straight into FLAC, MP3 … in the other lister.

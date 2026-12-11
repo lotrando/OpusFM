@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // speech – what dictation needs (whisper-cli of whisper.cpp, a recorder, a ggml model) and the download of the
 // models into ~/.local/share/whisper (curl; one download at a time, it goes on when the settings are closed).
 // Used by Settings → Services → Speech. The microphones themselves are in voice.cc and the Claude tab.

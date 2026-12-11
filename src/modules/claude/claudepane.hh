@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // claudepane – Claude (Claude Code) as a tab of a lister: a conversation with the assistant that works in the folder
 // the tab was opened in. The program `claude` runs in the background (--print with stream-json in and out); the
 // answers come in as they are written, the tools it uses show as small lines, and whatever needs a permission

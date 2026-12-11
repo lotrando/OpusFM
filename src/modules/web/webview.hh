@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // webview – HTML pages shown live (WebKitGTK 6, optional: meson -Dwebkit=disabled builds without it).
 // Links to the web open in the system browser; links inside the local files are followed in place.
 #pragma once

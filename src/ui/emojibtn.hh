@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // emojibtn – a button with GTK's emoji chooser, for a message field (the Tox chat, the Claude tab). The chooser
 // stays open for more emoji (GTK closes it after each one: it is opened again, at the same place of its list);
 // Esc or a click outside closes it for good, and `done` gives the keys back to the field.

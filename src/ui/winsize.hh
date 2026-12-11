@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // winsize – the sizes of the viewer / editor windows set in Settings ([ui] size_editor, size_viewer, size_image,
 // size_markdown as "WxH" in px). 0 / empty = the window's own default.
 #pragma once

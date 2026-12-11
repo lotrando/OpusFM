@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // preview – a small window that shows the file under the cursor (picture, text, folder contents or
 // file information) and follows the cursor while it stays open.
 #pragma once

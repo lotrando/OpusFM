@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // mdview – Markdown viewer: headings, bold / italic, code, lists, quotes, rules and links
 // are drawn as formatted text. Tables are shown as monospaced text, images as their alt text.
 #pragma once

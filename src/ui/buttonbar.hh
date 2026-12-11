@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // ButtonBar – the button bank: a grid of configurable buttons with
 // several switchable banks.
 //

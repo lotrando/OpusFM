@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Stahování náhledů odkazů (libsoup3). Bezpečnost shodná s Android verzí: jen http(s) na portech 80/443,
 // žádné přihlašovací údaje v URL, hostitel nesmí ukazovat do loopbacku ani lokální sítě (příchozí odkaz
 // od kontaktu by se jinak dal zneužít k GET požadavkům na router apod.). Kontroluje se i každé přesměrování.

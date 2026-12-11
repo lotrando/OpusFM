@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // debuglog – the trace of OpusFM in ~/.config/opusfm/debug.log (OPUSFM_DEBUG=0 switches it off).
 //
 // dbg::start() (once, in main) keeps the log of the previous run as debug.1.log, writes a header (version, built-in

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // ytview – search YouTube (through yt-dlp) and play or download the results.
 // A window with a search field (or a video / playlist / channel address), a list of results and buttons:
 // Play (built-in player), Download audio, Download video. yt-dlp must be installed.

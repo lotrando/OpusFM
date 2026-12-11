@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // termpane – a terminal as a tab of a lister (VTE, optional: meson -Dvte=disabled builds without it).
 // A bar with Copy, Paste, Find …; the colours and the font are those of kitty (~/.config/kitty/kitty.conf) if there.
 #pragma once

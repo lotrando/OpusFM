@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // state – remembered UI state of OpusFM, stored in its own file
 // ~/.config/opusfm/state.conf ($XDG_CONFIG_HOME is honoured, $OPUSFM_STATE
 // overrides the whole path).

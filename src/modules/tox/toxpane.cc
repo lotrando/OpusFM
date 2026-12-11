@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // toxpane – see toxpane.hh. Everything runs in the GTK main thread: toxcore is turned by a g_timeout (as in
 // toxchat-gtk), the audio of a call has its own PipeWire threads that never touch Tox.
 #include "toxpane.hh"

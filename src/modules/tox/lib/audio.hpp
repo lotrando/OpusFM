@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Zvuk hovoru přes PipeWire (nativní pw_stream, žádný PulseAudio): mikrofon + reproduktory a vyzvánění.
 // Zvukové vlákno PipeWire se Toxu nikdy nedotýká: zachycené rámce čeká fronta, ze které je hlavní vlákno
 // vybírá a posílá do jádra; přijatý zvuk hlavní vlákno vkládá do vyrovnávací paměti přehrávání.

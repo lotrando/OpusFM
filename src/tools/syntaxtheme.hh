@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // syntaxtheme – the colours of the code in the built-in editor, viewer and preview (GtkSourceView style schemes),
 // chosen in Settings; "terminal colors" = a scheme made from a terminal palette (foreground, background, color0–15).
 #pragma once

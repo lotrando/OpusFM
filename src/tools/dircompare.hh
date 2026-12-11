@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // dircompare – compares the folders of the two listers, the subfolders too (in a thread).
 // What differs is found by name, time and size (not by the contents): only on one side, newer, or the same time
 // with another size. The result says which top-level entries of each side are to be selected (a folder is selected

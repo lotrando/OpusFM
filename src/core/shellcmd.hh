@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // shellcmd – the commands of the buttons and file types: a shell command template with placeholders
 // ({f} {F} {a} {A} {p} {op} {Rs{question}{default}} …), run quietly, in a terminal or with a progress window.
 #pragma once

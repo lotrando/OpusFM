@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // taskbar – a strip in the main window for minimised progress windows (copy, move, delete, commands such as the
 // YouTube downloads). A minimised window is hidden and a small chip stands for it: its title, a little bar and the
 // percentage; a click on the chip shows the window again. The chips stand side by side like tabs. The strip is

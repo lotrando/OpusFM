@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // closebtn – a "Close" button row at the bottom of a window (windows without title bar, e.g. on tiling compositors,
 // otherwise have no visible way to be closed except Esc). Nothing is covered: the content sits above the row.
 #pragma once

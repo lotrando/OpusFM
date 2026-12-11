@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // OpusFM – a modern GTK dual-panel file manager inspired by Directory Opus: tabs, a button bank with
 // banks, keyboard control, edge strips, AVFS.
 

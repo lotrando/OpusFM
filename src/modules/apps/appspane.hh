@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // appspane – the installed applications (.desktop files) as a tab of a lister: icons, categories as folders,
 // Enter / double click starts an application, Copy (F5) into the tab opens the files selected in the other lister
 // with the application under the cursor ("open with", but you see where they go).

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // termwin – terminal in the current folder, command line, ssh: a tab of a lister (set_embedded) or an external terminal
 // emulator started in that folder ($TERMINAL, konsole, kitty, foot, ...).
 // Also ask_text(): a small modal question with one text field.

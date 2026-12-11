@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // findfiles – search for files: a name mask (*.jpg; *.png), optional text inside the files, from a folder down.
 // The search runs in the background; a double click on a result shows it in the active lister.
 #pragma once

@@ -714,6 +714,10 @@ jen se na ni přepne (*Open places in a new tab* vypnuto: v aktuální záložce
 - Pravá funkce bez popisku má popisek levé.
 - **Přetažení** tlačítka na jiné místo je prohodí, **s Ctrl** se tlačítko zkopíruje.
 - Nahoře se nastaví počet **řádků, sloupců a bank**.
+- **Button set** (sada tlačítek, horní řádek) přepíná hotové sady: *Simple* (jedna banka 4 × 8, sada nového
+  uživatele), *By category* (podle kategorií), *By Author* (autorovy vlastní banky, 7 × 10) a *Mine* (moje).
+  Vlastní banky se před výběrem jiné sady uloží do `buttons-mine.conf`, takže *Mine* je vrátí; úprava tlačítka
+  hotové sady z ní udělá Mine.
 - Funkce `buttons_editor` otevře tuhle stránku z tlačítka ve vlastním okně (parametr: velikost, např. `1400x1000`; prázdný = 2100x1310, na menší obrazovce menší).
 - **Find** (v horním řádku vedle bank): hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený
   rámeček, seznam pod polem ukazuje, kde jsou (klik tam skočí).
@@ -857,6 +861,7 @@ a výchozím stavem jsou sepsané v [docs/CONFIG.md](docs/CONFIG.md) (anglicky; 
 |---|---|---|
 | `state.conf` | okno, záložky, šířky sloupců, skryté soubory, aktivní lister a banka | `OPUSFM_STATE` |
 | `buttons.conf` | tvoje změny tlačítek, layout, barvy médií, zkratky | `OPUSFM_BUTTONS` |
+| `buttons-mine.conf` | tvoje vlastní banky, schované, když je vybraná hotová sada | (vedle `buttons.conf`) |
 | `filetypes.conf` | pravidla typů souborů | `OPUSFM_FILETYPES` |
 | `connections.conf` | uložené servery (hesla jen v klíčence) | |
 | `debug.log` | ladicí záznam | `OPUSFM_DEBUG=0` ho vypne |

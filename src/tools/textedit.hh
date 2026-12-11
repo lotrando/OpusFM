@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // textedit – built-in text viewer / editor window (F3 View, F4 Edit).
 // With GtkSourceView 5 (HAVE_GTKSOURCEVIEW) the text gets syntax highlighting; the language is
 // guessed from the file name, the content type and the "#!" line. Without it a plain GtkTextView is used.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // appspane – see appspane.hh. GAppInfo gives the applications the desktop menu shows; a GtkFlowBox shows them.
 #include "appspane.hh"
 

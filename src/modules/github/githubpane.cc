@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // githubpane – see githubpane.hh.
 #include "githubpane.hh"
 #include "stripes.hh"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // voice – dictation into any text view: a microphone button records (PipeWire: pw-record / parecord) and whisper.cpp
 // (whisper-cli) writes the speech down into the view. Used by the error report dialog. The model and the language
 // come from Settings → Services → Claude (claudepane::voice_model(); "" language = that of the system).

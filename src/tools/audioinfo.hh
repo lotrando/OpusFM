@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // audioinfo – what a sound file is: format, bit rate (constant / variable / lossless), read with ffprobe (ffmpeg) in a
 // thread. Without ffprobe nothing is shown.
 #pragma once

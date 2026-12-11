@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // githubpane – your GitHub repositories as a tab of a lister (the GitHub REST API, libsoup + json-glib):
 // name, description, language, stars, last push; typing filters; Enter clones the repository into the folder of
 // the other lister (SSH with your key, or HTTPS), or opens it there when it is already cloned.

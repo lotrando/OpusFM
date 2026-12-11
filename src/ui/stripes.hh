@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // stripes – progress bars with moving diagonal stripes while something is going on
 // (copying, commands with progress, cloning, downloading torrents, Tox transfers).
 // The stripes are a light layer over the bar's own colour (of the GTK theme), so they fit any theme.

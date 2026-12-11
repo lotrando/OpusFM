@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // thumbs – see thumbs.hh. The freedesktop thumbnail spec: the file is md5(uri).png with the tEXt keys Thumb::URI and
 // Thumb::MTime; a thumbnail whose MTime differs from the file is made again.
 #include "thumbs.hh"

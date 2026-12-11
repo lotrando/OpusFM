@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // mpris – see mpris.hh. Plain GDBus, no extra library; the player state comes from mpvview::now_playing().
 #include "mpris.hh"
 #include "mpvview.hh"

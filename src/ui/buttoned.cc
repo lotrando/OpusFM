@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
+
 #include "buttoned.hh"
 #include "settingsui.hh"
 
@@ -29,6 +32,7 @@ struct Editor {
     GtkCssProvider *css = nullptr;
     int bank = 0, slot = -1;
     bool updating = false;
+    GtkWidget *preset_dd = nullptr;                // Button set: Simple / By category / By Author / Mine
     // search and duplicates: the buttons found (bank key, slot, side) are marked in the grids; results lists them
     GtkWidget *search = nullptr, *results = nullptr;
     std::set<std::tuple<int, int, int>> found, dups;
@@ -142,6 +146,42 @@ GtkWidget *command_dropdown() {
 
 void say(const std::string &text) { gtk_label_set_text(GTK_LABEL(ed->status), text.c_str()); }
 
+// A change made in the editor: the bar is the user's own now ("Mine" in Button set), saved and rebuilt.
+bool save_edit(std::string *err) {
+    ed->host.config->preset = "mine";
+    return ed->host.apply(err);
+}
+
+// "Simple (1 bank)", "By category (4 banks)" …: how many banks each set has, so switching is not confusing
+// (with one bank only the buttons change, with more the ◂ / ▸ of the bar turn them).
+std::string preset_label(int i) {
+    int n = 0;
+    bcfg::Config c;
+    const std::string id = bcfg::kPresets[i].id;
+    if (id == "mine" && (ed->host.config->preset.empty() || ed->host.config->preset == "mine")) n = ed->host.banks();
+    else if (bcfg::load_preset(id, c)) n = c.banks;
+    std::string s = bcfg::kPresets[i].name;
+    if (n > 0) s += " (" + std::to_string(n) + (n == 1 ? " bank)" : " banks)");
+    return s;
+}
+
+void preset_labels() {
+    GtkStringList *sl = GTK_STRING_LIST(gtk_drop_down_get_model(GTK_DROP_DOWN(ed->preset_dd)));
+    std::vector<std::string> v;
+    for (int i = 0; i < 4; ++i) v.push_back(preset_label(i));
+    for (int i = 0; i < 4; ++i)
+        if (v[i] != gtk_string_list_get_string(sl, i)) {
+            const char *one[] = {v[i].c_str(), nullptr};
+            gtk_string_list_splice(sl, i, 1, one);
+        }
+}
+
+int preset_index(const std::string &id) {
+    for (int i = 0; i < 4; ++i)
+        if (id == bcfg::kPresets[i].id) return i;
+    return 3;                                   // "" = the user's own set from before the sets: Mine
+}
+
 // Before a change: keep the configuration as it is now, for Undo (the last 50 changes).
 void undo_buttons() {
     if (ed->undo_btn) gtk_widget_set_sensitive(ed->undo_btn, !ed->undo.empty());
@@ -221,7 +261,7 @@ void do_drop(const Drop &d) {
         if (d.copy) ed->host.config->copy_across(d.fbank, d.from, d.tbank, d.to);
         else ed->host.config->swap_across(d.fbank, d.from, d.tbank, d.to);
         std::string err;
-        bool ok = ed->host.apply(&err);
+        bool ok = save_edit(&err);
         select_slot(d.to);
         std::string bank = std::to_string(d.tbank + 1);
         say(ok ? (d.copy ? "Button copied to bank " + bank + "." : "Button moved to bank " + bank + ".") : "Cannot save: " + err);
@@ -236,7 +276,7 @@ void do_drop(const Drop &d) {
     } else if (d.copy) ed->host.config->copy_slot(key(), d.from, d.to);
     else ed->host.config->swap_slots(key(), d.from, d.to);
     std::string err;
-    bool ok = ed->host.apply(&err);
+    bool ok = save_edit(&err);
     select_slot(d.to);
     say(ok ? (d.copy ? "Button copied." : "Buttons swapped.") : "Cannot save: " + err);
 }
@@ -376,7 +416,41 @@ void refresh_grids() {
     ed->updating = true;
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ed->rows_spin), ed->host.rows());
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(ed->cols_spin), ed->host.cols());
+    if (ed->preset_dd) {
+        preset_labels();
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(ed->preset_dd), preset_index(ed->host.config->preset));
+    }
     ed->updating = false;
+}
+
+// Button set: the banks of a ready-made set replace the current ones. The user's own banks ("Mine") are kept in
+// buttons-mine.conf first, so choosing Mine brings them back; Undo takes the switch back too.
+void on_preset(GObject *dd, GParamSpec *, gpointer) {
+    if (!ed || ed->updating) return;
+    int i = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(dd)));
+    if (i < 0 || i > 3) return;
+    std::string id = bcfg::kPresets[i].id;
+    bcfg::Config &cur = *ed->host.config;
+    std::string now = cur.preset.empty() ? "mine" : cur.preset;
+    if (id == now) return;
+    bcfg::Config set;
+    if (!bcfg::load_preset(id, set)) {
+        say(id == "mine" ? "Nothing is kept as Mine yet: change the buttons of a set and they become Mine."
+                         : "Cannot load the button set.");
+        refresh_grids();
+        return;
+    }
+    remember();
+    ed->host.make_owned();                      // the path column as it is now stays
+    bool kept = now == "mine" && bcfg::save_mine(cur);
+    bcfg::use_preset(cur, set);
+    std::string err;
+    bool ok = ed->host.apply(&err);
+    ed->bank = 0;
+    select_slot(-1);
+    say(ok ? std::string("Button set: ") + bcfg::kPresets[i].name +
+                 (kept ? ". Your own buttons are kept: choose Mine to get them back." : ".")
+           : "Cannot save: " + err);
 }
 
 // The same buttons show another bank (labels, tooltips, colours): used while a button is dragged.
@@ -660,7 +734,7 @@ void on_apply(GtkButton *apply_btn, gpointer) {
     else ed->host.config->drop(key(), ed->slot);
 
     std::string err;
-    bool ok = ed->host.apply(&err);
+    bool ok = save_edit(&err);
     int keep = ed->slot;
     select_slot(keep);
     say(ok ? "Saved." : "Cannot save: " + err);
@@ -674,7 +748,8 @@ void on_reset(GtkButton *, gpointer) {
         // The button as it is in the built-in default set (same row and column); empty where the default has none.
         bcfg::Override o{};
         bcfg::Config def;
-        if (bcfg::load_default(def)) {
+        const std::string &ps = ed->host.config->preset;
+        if (ps == "simple" || ps == "categories" ? bcfg::load_preset(ps, def) : bcfg::load_default(def)) {
             int s = ed->slot, ds = -1;
             if (is_path()) {
                 ds = s;
@@ -693,7 +768,7 @@ void on_reset(GtkButton *, gpointer) {
         ed->host.config->drop(key(), ed->slot);
     }
     std::string err;
-    bool ok = ed->host.apply(&err);
+    bool ok = save_edit(&err);
     int keep = ed->slot;
     select_slot(keep);
     say(ok ? "Button restored to its original." : "Cannot save: " + err);
@@ -714,7 +789,7 @@ void on_size(GtkSpinButton *, gpointer) {
     ed->host.make_owned();
     ed->host.config->resize(r, c);
     std::string err;
-    bool ok = ed->host.apply(&err);
+    bool ok = save_edit(&err);
     select_slot(-1);
     say(ok ? "Grid size changed." : "Cannot save: " + err);
 }
@@ -725,7 +800,7 @@ void on_add_bank(GtkButton *, gpointer) {
     ed->host.config->set_banks(ed->host.config->banks + 1);
     ed->bank = ed->host.config->banks - 1;
     std::string err;
-    bool ok = ed->host.apply(&err);
+    bool ok = save_edit(&err);
     select_slot(-1);
     say(ok ? "Bank added." : "Cannot save: " + err);
 }
@@ -738,7 +813,7 @@ void on_remove_bank(GtkButton *, gpointer) {
     ed->host.config->remove_bank(ed->bank);
     ed->bank = std::min(ed->bank, ed->host.config->banks - 1);
     std::string err;
-    bool ok = ed->host.apply(&err);
+    bool ok = save_edit(&err);
     select_slot(-1);
     say(ok ? "Bank removed." : "Cannot save: " + err);
 }
@@ -905,6 +980,24 @@ GtkWidget *build(const Host &host) {
     gtk_widget_set_tooltip_text(ed->copy_check, "Dropping a button on another one copies it instead of swapping (same as holding Ctrl)");
     gtk_box_append(GTK_BOX(nav), ed->copy_check);
     GtkWidget *top = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    {
+        GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(prow), gtk_label_new("Button set"));
+        const char *names[] = {bcfg::kPresets[0].name, bcfg::kPresets[1].name, bcfg::kPresets[2].name,
+                               bcfg::kPresets[3].name, nullptr};
+        ed->preset_dd = gtk_drop_down_new_from_strings(names);
+        preset_labels();
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(ed->preset_dd), preset_index(ed->host.config->preset));
+        gtk_widget_set_tooltip_text(ed->preset_dd, "Ready-made banks: Simple (the basic functions), By category (more banks "
+                                                   "by topic), By Author (all of them, as the author uses OpusFM). Change "
+                                                   "any of them and it becomes Mine; it is kept when you try another set.");
+        g_signal_connect(ed->preset_dd, "notify::selected", G_CALLBACK(on_preset), nullptr);
+        gtk_box_append(GTK_BOX(prow), ed->preset_dd);
+        GtkWidget *hint = gtk_label_new("Try a set, then drag the buttons you like where you want them.");
+        settingsui::note(hint);
+        gtk_box_append(GTK_BOX(prow), hint);
+        gtk_box_append(GTK_BOX(top), prow);
+    }
     gtk_box_append(GTK_BOX(top), nav);
     ed->results = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);     // the buttons found, under the row
     gtk_widget_set_visible(ed->results, FALSE);

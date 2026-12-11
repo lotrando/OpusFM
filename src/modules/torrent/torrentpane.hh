@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // torrentpane – the torrents of a Transmission daemon as a tab of a lister (its RPC over HTTP, JSON).
 // The list (name, progress, speeds, time left) refreshes every 2 s; Space pauses / resumes, Delete removes,
 // Enter shows the download folder in the other lister; Copy (F5) of .torrent files into the tab adds them.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // undo – the last 3 file operations can be taken back (Ctrl+Z, the function "undo").
 // Only while OpusFM runs. A permanent delete cannot be undone: it is remembered as such, so that Undo says so
 // instead of silently taking back the step before it.

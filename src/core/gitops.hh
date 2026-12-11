@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // gitops – Git on the folder of a lister: pull, push, commit (the selected files, or all changes), log and diff
 // in a window. Runs `git` in the background; SSH passphrases are asked with opusfm-askpass (SSH_ASKPASS).
 #pragma once

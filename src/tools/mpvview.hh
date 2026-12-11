@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // mpvview – a window with an embedded mpv player (libmpv render API in a GtkGLArea). mpv reads the
 // user's own configuration (~/.config/mpv: mpv.conf, input.conf, scripts), so it behaves like mpv.
 // Without libmpv at build time (HAVE_LIBMPV) the file is played by an external `mpv` window instead.

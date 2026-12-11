@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // writeimage – see writeimage.hh. The look follows the other tools (dlgframe variant B).
 #include "writeimage.hh"
 #include "dlgframe.hh"

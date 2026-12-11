@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Čistá logika odkazů a náhledů (bez sítě): hledání URL v textu, ořezání interpunkce, čtení OpenGraph značek.
 // Port z Android verze (LinkPreviewCore.kt), takže se oba klienti chovají stejně.
 #pragma once

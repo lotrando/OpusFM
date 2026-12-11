@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // perms – change the mode (chmod) and the owner / group (chown) of the selected files.
 #pragma once
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // diffview – see diffview.hh. `diff -u` (diffutils) runs in the background; its output is coloured in a text view.
 #include "diffview.hh"
 #include "dlgframe.hh"

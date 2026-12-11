@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // Jádro klienta: tenký C++ obal nad toxcore. Žádná závislost na GTK ani na vláknech UI –
 // všechno (včetně callbacků) se děje ve vlákně, které volá iterate().
 #pragma once

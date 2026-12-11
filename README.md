@@ -689,7 +689,10 @@ presets 600 … 775, 666 and 777.
 
 Click a button in the preview and edit its **left** and **right** function: label, text and background color,
 function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
-*Restore original* resets a button. The function `buttons_editor` opens this page in its own window from a button
+*Restore original* resets a button. **Button set** (top row) switches between ready-made sets: *Simple*
+(one bank of 4 × 8, the set of a new user), *By category*, *By Author* (the author's own banks, 7 × 10) and *Mine*.
+Your own banks are kept in `buttons-mine.conf` before another set is chosen, so *Mine* brings them back; editing a
+button of a ready-made set makes it Mine. The function `buttons_editor` opens this page in its own window from a button
 (parameter: its size, e.g. `1400x1000`; empty = 2100x1310, smaller on a small screen). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
 the buttons found are framed green, the list under it shows where (a click goes there). **Duplicates**
 frames red the buttons that have the same function as another one (labels and colors may differ) and lists them.
@@ -799,6 +802,7 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 |---|---|---|
 | `state.conf` | window, tabs, column widths, hidden files, the active lister and bank | `OPUSFM_STATE` |
 | `buttons.conf` | buttons, layout, colors, fonts and the options of Settings (`[ui]`) | `OPUSFM_BUTTONS` |
+| `buttons-mine.conf` | your own banks, kept while a ready-made button set is chosen | (next to `buttons.conf`) |
 | `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
 | `connections.conf` | saved servers (in the keyring when possible) | |
 | `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |

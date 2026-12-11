@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // playercolors – the music player's own window in the colours of the desktop, whatever it is: GTK's colours
 // (~/.config/gtk-4.0/gtk.css: matugen, KDE …), on a tiling desktop the palette of Waybar or pywal, the accent of the
 // portal (GNOME, KDE); what is not found comes from the GTK theme. A change of the palette shows at once.

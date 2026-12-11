@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // toxpane – Tox chat inside OpusFM (built with -Dtox; the Tox layer in lib/ comes from toxchat-gtk).
 //
 // A lister tab shows the contacts or a conversation in place of its file list (FilePanel::open_chat).

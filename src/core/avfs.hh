@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // avfs – glue to AVFS (A Virtual File System) to look inside archives.
 //
 // A GIO/GTK program cannot link libavfs into its main loop, so we use

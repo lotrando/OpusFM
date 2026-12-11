@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Miroslav Klika
 // checksum – see checksum.hh. The look follows the Version window (dlgframe variant B, a table that scrolls).
 #include "checksum.hh"
 #include "dlgframe.hh"
