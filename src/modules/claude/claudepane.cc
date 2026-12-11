@@ -371,7 +371,9 @@ struct View {
     int interrupt_no = 0;
 
     GtkWidget *stream = nullptr;                   // the label the answer is written into now
-    std::string stream_text;
+    GtkWidget *stream_box = nullptr;               // its row: the finished parts (formatted) and the label
+    std::string stream_text;                       // what the label shows (not formatted yet)
+    size_t stream_done = 0;                        // bytes of the text block already formatted (finished code blocks)
     std::map<std::string, GtkWidget *> tools;      // tool_use_id → its expander
     std::set<std::string> always;                  // tools allowed without asking (in this tab)
     std::vector<Ask *> asks;
@@ -602,29 +604,66 @@ bool start(View *v) {
 
 void end_stream(View *v) {
     v->stream = nullptr;
+    v->stream_box = nullptr;
     v->stream_text.clear();
+    v->stream_done = 0;
+}
+
+// The end of the first finished code block in `t` (after the newline of its closing fence), or 0.
+size_t finished_code_block(const std::string &t) {
+    bool in_code = false;
+    size_t pos = 0;
+    while (pos < t.size()) {
+        size_t nl = t.find('\n', pos);
+        if (nl == std::string::npos) return 0;              // the last line is not complete yet
+        size_t a = t.find_first_not_of(" \t", pos);
+        bool fence = a != std::string::npos && a < nl && (t.compare(a, 3, "```") == 0 || t.compare(a, 3, "~~~") == 0);
+        if (fence) {
+            if (in_code) return nl + 1;
+            in_code = true;
+        }
+        pos = nl + 1;
+    }
+    return 0;
 }
 
 void stream_delta(View *v, const char *text) {
     if (!v->stream) {
-        v->stream = note("", "claude-text");
+        v->stream_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_add_css_class(v->stream_box, "claude-text");
+        v->stream = note("", "claude-stream");
         gtk_label_set_selectable(GTK_LABEL(v->stream), FALSE);   // while it is written (a selection would jump)
-        add_row(v, v->stream);
+        gtk_box_append(GTK_BOX(v->stream_box), v->stream);
+        add_row(v, v->stream_box);
     }
     v->stream_text += text;
+    // a code block written to its end: formatted at once (coloured), the rest goes on below it
+    while (size_t cut = finished_code_block(v->stream_text)) {
+        GtkWidget *md = mdview::text_widget(v->stream_text.substr(0, cut));
+        gtk_box_insert_child_after(GTK_BOX(v->stream_box), md, gtk_widget_get_prev_sibling(v->stream));
+        v->stream_done += cut;
+        v->stream_text.erase(0, cut);
+    }
     gtk_label_set_text(GTK_LABEL(v->stream), v->stream_text.c_str());
+    gtk_widget_set_visible(v->stream, v->stream_text.find_first_not_of(" \n\t") != std::string::npos);
     scroll_down(v);
 }
 
-// A finished text block: formatted (Markdown) in place of the plain label it was written into.
+// A finished text block: formatted (Markdown) in place of the plain label it was written into (the code blocks
+// formatted already while it was written are not done again).
 void text_block(View *v, const char *text) {
-    GtkWidget *md = mdview::text_widget(text);
-    gtk_widget_add_css_class(md, "claude-text");
     if (v->stream) {
-        gtk_box_insert_child_after(GTK_BOX(v->list), md, v->stream);
-        gtk_box_remove(GTK_BOX(v->list), v->stream);
+        std::string rest = text;
+        if (v->stream_done && v->stream_done <= rest.size()) rest.erase(0, v->stream_done);
+        if (rest.find_first_not_of(" \n\t") != std::string::npos) {
+            GtkWidget *md = mdview::text_widget(rest);
+            gtk_box_insert_child_after(GTK_BOX(v->stream_box), md, v->stream);
+        }
+        gtk_box_remove(GTK_BOX(v->stream_box), v->stream);
         scroll_down(v);
     } else {
+        GtkWidget *md = mdview::text_widget(text);
+        gtk_widget_add_css_class(md, "claude-text");
         add_row(v, md);
     }
     end_stream(v);
