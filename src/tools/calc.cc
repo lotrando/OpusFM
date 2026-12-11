@@ -410,6 +410,14 @@ void ensure_css() {
         ".calc-display.digital .calc-big { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; font-size: 30pt;"
         "  min-height: 64px; }"
         ".calc-display.digital .calc-history { font-size: 14pt; }"
+        /* the digital display lights green like an LCD, with a glow; behind the numbers the segments that are off */
+        ".calc-display.digital { background: #0a100b; box-shadow: inset 0 0 0 1px alpha(#4dff6e, 0.10); }"
+        ".calc-display.digital label, .calc-display.digital .calc-entry, .calc-display.digital .calc-entry text {"
+        "  color: #4dff6e; text-shadow: 0 0 6px alpha(#33ff5a, 0.75); }"
+        ".calc-display.digital .calc-entry text placeholder { color: #4dff6e; }"
+        ".calc-ghost { opacity: 0; }"
+        ".calc-display.digital .calc-ghost { opacity: 1; color: alpha(#4dff6e, 0.06); text-shadow: none; }"
+        ".calc-display.digital .calc-big.calc-ghost { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
         /* the accent of the palette (Settings → Look): GTK's theme has no @accent_bg_color, the palette recolours
@@ -583,10 +591,28 @@ void open(GtkWindow *parent) {
     gtk_label_set_single_line_mode(GTK_LABEL(c->big), TRUE);
     gtk_label_set_selectable(GTK_LABEL(c->big), TRUE);
     gtk_widget_set_focusable(c->big, FALSE);        // the keys stay with the window (no cursor in it)
+    // the segments that are off, behind a line of the digital display: a row of 8s from the right (cut at the left)
+    auto ghosted = [](GtkWidget *line, const char *klass) {
+        GtkWidget *ov = gtk_overlay_new();
+        gtk_widget_set_overflow(ov, GTK_OVERFLOW_HIDDEN);
+        GtkWidget *g = gtk_label_new(std::string(40, '8').c_str());
+        gtk_widget_add_css_class(g, klass);
+        gtk_widget_add_css_class(g, "calc-ghost");
+        gtk_widget_set_halign(g, GTK_ALIGN_END);
+        gtk_widget_set_valign(g, GTK_ALIGN_FILL);
+        gtk_label_set_xalign(GTK_LABEL(g), 1.0f);       // too long for the display: its right end stays in sight
+        gtk_label_set_yalign(GTK_LABEL(g), gtk_label_get_yalign(GTK_LABEL(line)));
+        gtk_widget_set_can_target(g, FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), g);
+        gtk_overlay_set_child(GTK_OVERLAY(ov), line);
+        // the lit line above the 8s: the overlay child is drawn first, so the 8s go under it by order
+        gtk_widget_insert_before(g, ov, line);
+        return ov;
+    };
     gtk_box_append(GTK_BOX(disp), c->history);
-    gtk_box_append(GTK_BOX(disp), c->big);
+    gtk_box_append(GTK_BOX(disp), ghosted(c->big, "calc-big"));
     gtk_box_append(GTK_BOX(disp), c->entry);
-    gtk_box_append(GTK_BOX(disp), c->preview);
+    gtk_box_append(GTK_BOX(disp), ghosted(c->preview, "calc-preview"));
     gtk_box_append(GTK_BOX(box), disp);
 
     GtkWidget *keys = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
