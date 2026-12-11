@@ -373,7 +373,9 @@ struct View {
     GtkWidget *stream = nullptr;                   // the label the answer is written into now
     GtkWidget *stream_box = nullptr;               // its row: the finished parts (formatted) and the label
     std::string stream_text;                       // what the label shows (not formatted yet)
-    size_t stream_done = 0;                        // bytes of the text block already formatted (finished code blocks)
+    size_t stream_done = 0;                        // bytes of the text block already shown formatted / as code
+    GtkWidget *code = nullptr;                     // the code block being written now (coloured at once)
+    bool skip_line = false;                        // the rest of a closing fence line still to come: dropped
     std::map<std::string, GtkWidget *> tools;      // tool_use_id → its expander
     std::set<std::string> always;                  // tools allowed without asking (in this tab)
     std::vector<Ask *> asks;
@@ -607,24 +609,105 @@ void end_stream(View *v) {
     v->stream_box = nullptr;
     v->stream_text.clear();
     v->stream_done = 0;
+    v->code = nullptr;
+    v->skip_line = false;
 }
 
-// The end of the first finished code block in `t` (after the newline of its closing fence), or 0.
-size_t finished_code_block(const std::string &t) {
-    bool in_code = false;
-    size_t pos = 0;
-    while (pos < t.size()) {
-        size_t nl = t.find('\n', pos);
-        if (nl == std::string::npos) return 0;              // the last line is not complete yet
-        size_t a = t.find_first_not_of(" \t", pos);
-        bool fence = a != std::string::npos && a < nl && (t.compare(a, 3, "```") == 0 || t.compare(a, 3, "~~~") == 0);
-        if (fence) {
-            if (in_code) return nl + 1;
-            in_code = true;
+bool is_fence(const std::string &t, size_t line_start, size_t line_end) {
+    size_t a = t.find_first_not_of(" \t", line_start);
+    return a != std::string::npos && a < line_end && a + 3 <= t.size() &&
+           (t.compare(a, 3, "```") == 0 || t.compare(a, 3, "~~~") == 0);
+}
+
+bool blank(const std::string &t) { return t.find_first_not_of(" \n\t\r") == std::string::npos; }
+
+// A finished part of the answer (Markdown) or a code block, in the row above the label being written.
+void stream_put(View *v, GtkWidget *w) {
+    gtk_box_insert_child_after(GTK_BOX(v->stream_box), w, gtk_widget_get_prev_sibling(v->stream));
+}
+
+// What has come so far: text before a code block formatted, the code block shown coloured from its first line
+// (and filled in as it is written), the text after it in the label again. `final`: the whole block is here.
+void pump(View *v, bool final) {
+    std::string &t = v->stream_text;
+    for (;;) {
+        if (v->skip_line) {                                   // the rest of the closing fence line
+            size_t nl = t.find('\n');
+            if (nl == std::string::npos) {
+                if (final) { v->stream_done += t.size(); t.clear(); v->skip_line = false; }
+                break;
+            }
+            v->stream_done += nl + 1;
+            t.erase(0, nl + 1);
+            v->skip_line = false;
+            continue;
         }
-        pos = nl + 1;
+        if (!v->code) {                                       // text: look for the line that opens a code block
+            size_t pos = 0, open_at = std::string::npos, open_end = 0;
+            while (pos < t.size()) {
+                size_t nl = t.find('\n', pos);
+                if (nl == std::string::npos && !final) break;   // the fence line is not complete yet
+                size_t end = nl == std::string::npos ? t.size() : nl;
+                if (is_fence(t, pos, end)) { open_at = pos; open_end = end; break; }
+                pos = end + 1;
+            }
+            if (open_at == std::string::npos) {
+                if (final) {
+                    if (!blank(t)) stream_put(v, mdview::text_widget(t));
+                    v->stream_done += t.size();
+                    t.clear();
+                }
+                break;
+            }
+            if (!blank(t.substr(0, open_at))) stream_put(v, mdview::text_widget(t.substr(0, open_at)));
+            size_t a = t.find_first_not_of(" \t`~", open_at);
+            std::string lang = a != std::string::npos && a < open_end ? t.substr(a, open_end - a) : "";
+            if (size_t sp = lang.find_first_of(" {\r"); sp != std::string::npos) lang.resize(sp);
+            gchar *low = g_ascii_strdown(lang.c_str(), -1);
+            v->code = mdview::code_widget(low);
+            g_free(low);
+            gtk_widget_set_margin_top(v->code, 6);
+            gtk_widget_set_margin_bottom(v->code, 6);
+            stream_put(v, v->code);
+            size_t cut = std::min(open_end + 1, t.size());
+            v->stream_done += cut;
+            t.erase(0, cut);
+            continue;
+        }
+        // in a code block: up to its closing fence (a line starting with ``` even before its end has come)
+        size_t pos = 0, close_at = std::string::npos;
+        while (pos < t.size()) {
+            size_t nl = t.find('\n', pos);
+            size_t end = nl == std::string::npos ? t.size() : nl;
+            if (is_fence(t, pos, end)) { close_at = pos; break; }
+            if (nl == std::string::npos) break;
+            pos = nl + 1;
+        }
+        if (close_at == std::string::npos) {
+            std::string code = t;
+            if (!final) {                                     // a beginning fence of the last line ("``") not shown
+                size_t ls = code.rfind('\n');
+                ls = ls == std::string::npos ? 0 : ls + 1;
+                size_t a = code.find_first_not_of(" \t", ls);
+                if (a != std::string::npos && (code[a] == '`' || code[a] == '~')) code.resize(ls);
+            }
+            while (!code.empty() && code.back() == '\n') code.pop_back();
+            mdview::code_set_text(v->code, code);
+            if (final) { v->stream_done += t.size(); t.clear(); v->code = nullptr; }
+            break;
+        }
+        std::string code = t.substr(0, close_at);
+        while (!code.empty() && code.back() == '\n') code.pop_back();
+        mdview::code_set_text(v->code, code);
+        v->code = nullptr;
+        size_t nl = t.find('\n', close_at);
+        size_t cut = nl == std::string::npos ? t.size() : nl + 1;
+        if (nl == std::string::npos && !final) v->skip_line = true;
+        v->stream_done += cut;
+        t.erase(0, cut);
     }
-    return 0;
+    gtk_label_set_text(GTK_LABEL(v->stream), v->code ? "" : t.c_str());
+    gtk_widget_set_visible(v->stream, !v->code && !blank(t));
 }
 
 void stream_delta(View *v, const char *text) {
@@ -637,28 +720,16 @@ void stream_delta(View *v, const char *text) {
         add_row(v, v->stream_box);
     }
     v->stream_text += text;
-    // a code block written to its end: formatted at once (coloured), the rest goes on below it
-    while (size_t cut = finished_code_block(v->stream_text)) {
-        GtkWidget *md = mdview::text_widget(v->stream_text.substr(0, cut));
-        gtk_box_insert_child_after(GTK_BOX(v->stream_box), md, gtk_widget_get_prev_sibling(v->stream));
-        v->stream_done += cut;
-        v->stream_text.erase(0, cut);
-    }
-    gtk_label_set_text(GTK_LABEL(v->stream), v->stream_text.c_str());
-    gtk_widget_set_visible(v->stream, v->stream_text.find_first_not_of(" \n\t") != std::string::npos);
+    pump(v, false);
     scroll_down(v);
 }
 
-// A finished text block: formatted (Markdown) in place of the plain label it was written into (the code blocks
-// formatted already while it was written are not done again).
+// A finished text block: what is not shown formatted yet (from where the written parts ended) formatted now.
 void text_block(View *v, const char *text) {
     if (v->stream) {
-        std::string rest = text;
-        if (v->stream_done && v->stream_done <= rest.size()) rest.erase(0, v->stream_done);
-        if (rest.find_first_not_of(" \n\t") != std::string::npos) {
-            GtkWidget *md = mdview::text_widget(rest);
-            gtk_box_insert_child_after(GTK_BOX(v->stream_box), md, v->stream);
-        }
+        std::string all = text;
+        v->stream_text = v->stream_done <= all.size() ? all.substr(v->stream_done) : std::string();
+        pump(v, true);
         gtk_box_remove(GTK_BOX(v->stream_box), v->stream);
         scroll_down(v);
     } else {

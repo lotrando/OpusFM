@@ -21,4 +21,9 @@ GtkWidget *widget(const std::string &path);
 // Markdown text (not a file) as a text view without its own scrolling and margins, e.g. a message in the Claude tab.
 GtkWidget *text_widget(const std::string &src);
 
+// A code block alone (coloured like the editor, rounded), for code written piece by piece: `lang` from the fence
+// (html, py …); code_set_text sets its whole text again.
+GtkWidget *code_widget(const std::string &lang);
+void code_set_text(GtkWidget *code, const std::string &text);
+
 }  // namespace mdview

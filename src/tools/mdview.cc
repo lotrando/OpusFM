@@ -228,17 +228,11 @@ void insert_box(View *v, const std::vector<std::string> &lines, const char *css_
 }
 
 // A code block with the colours of the editor (GtkSourceView, the scheme of Settings) in a rounded frame; the
-// language from the fence (```html, ```py …). Without GtkSourceView: the plain box.
-void insert_code(View *v, const std::vector<std::string> &lines, const std::string &lang_tag) {
+// language from the fence (```html, ```py …). Without GtkSourceView: the plain box. Made empty, the text set with
+// code_set_text (also again and again while Claude writes it).
+GtkWidget *make_code(const std::string &lang_tag) {
+    ensure_css();
 #ifdef HAVE_GTKSOURCEVIEW
-    if (!v->syntax) { insert_box(v, lines, "md-code", 120); return; }
-    std::string text;
-    int longest = 1;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        text += lines[i];
-        if (i + 1 < lines.size()) text += "\n";
-        longest = std::max(longest, static_cast<int>(g_utf8_strlen(lines[i].c_str(), -1)));
-    }
     GtkSourceBuffer *sb = gtk_source_buffer_new(nullptr);
     GtkSourceLanguageManager *lm = gtk_source_language_manager_get_default();
     std::string tag = lang_tag;
@@ -259,11 +253,7 @@ void insert_code(View *v, const std::vector<std::string> &lines, const std::stri
     g_free(theme);
     GtkSourceStyleScheme *scheme = syntaxtheme::scheme(dark);
     if (scheme) gtk_source_buffer_set_style_scheme(sb, scheme);
-    gtk_text_buffer_set_text(GTK_TEXT_BUFFER(sb), text.c_str(), -1);
-    GtkTextIter a, e;
-    gtk_text_buffer_get_bounds(GTK_TEXT_BUFFER(sb), &a, &e);
-    GtkTextTag *fam = gtk_text_buffer_create_tag(GTK_TEXT_BUFFER(sb), nullptr, "family", g_code_family.c_str(), nullptr);
-    gtk_text_buffer_apply_tag(GTK_TEXT_BUFFER(sb), fam, &a, &e);
+    gtk_text_buffer_create_tag(GTK_TEXT_BUFFER(sb), "opusfm-code-family", "family", g_code_family.c_str(), nullptr);
     GtkWidget *sv = gtk_source_view_new_with_buffer(sb);
     g_object_unref(sb);
     gtk_text_view_set_editable(GTK_TEXT_VIEW(sv), FALSE);
@@ -273,8 +263,7 @@ void insert_code(View *v, const std::vector<std::string> &lines, const std::stri
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(sv), 16);
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(sv), 10);
     gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(sv), 10);
-    // as wide as its longest line, at most 120 characters (longer lines wrap)
-    // (a text view in another text view does not ask for its text's size by itself: measured with the code font)
+    // a text view in another text view does not ask for its text's size by itself: measured with the code font
     PangoLayout *pl = gtk_widget_create_pango_layout(sv, "MMMMMMMMMM");
     PangoFontDescription *fd = pango_font_description_copy(pango_context_get_font_description(gtk_widget_get_pango_context(sv)));
     pango_font_description_set_family(fd, g_code_family.c_str());
@@ -283,14 +272,6 @@ void insert_code(View *v, const std::vector<std::string> &lines, const std::stri
     int w10 = 0, line_h = 0;
     pango_layout_get_pixel_size(pl, &w10, &line_h);
     g_object_unref(pl);
-    int cols = std::min(longest, 120);
-    int width = (w10 * cols + 9) / 10 + 32 + 8;
-    if (longest > 120) {
-        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(sv), GTK_WRAP_WORD_CHAR);
-        gtk_widget_set_size_request(sv, width, -1);
-    } else {
-        gtk_widget_set_size_request(sv, width, static_cast<int>(lines.size()) * line_h + 20 + 4);
-    }
     std::string bg = "alpha(currentColor, 0.08)";
     if (scheme)
         if (GtkSourceStyle *st = gtk_source_style_scheme_get_style(scheme, "text")) {
@@ -314,11 +295,73 @@ void insert_code(View *v, const std::vector<std::string> &lines, const std::stri
     gtk_widget_set_overflow(box, GTK_OVERFLOW_HIDDEN);
     gtk_widget_set_halign(box, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(box), sv);
-    insert_widget(v, box);
+    g_object_set_data(G_OBJECT(box), "opusfm-sv", sv);
+    g_object_set_data(G_OBJECT(box), "opusfm-w10", GINT_TO_POINTER(w10));
+    g_object_set_data(G_OBJECT(box), "opusfm-lh", GINT_TO_POINTER(line_h));
+    return box;
 #else
     (void)lang_tag;
-    insert_box(v, lines, "md-code", 120);
+    GtkWidget *l = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 120);
+    gtk_widget_set_halign(l, GTK_ALIGN_START);
+    gtk_widget_add_css_class(l, "md-code");
+    PangoAttrList *al = pango_attr_list_new();
+    pango_attr_list_insert(al, pango_attr_family_new(g_code_family.c_str()));
+    gtk_label_set_attributes(GTK_LABEL(l), al);
+    pango_attr_list_unref(al);
+    return l;
 #endif
+}
+
+void set_code(GtkWidget *code, const std::string &text) {
+    int longest = 1, lines = 1;
+    size_t pos = 0;
+    while (true) {
+        size_t nl = text.find('\n', pos);
+        std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        longest = std::max(longest, static_cast<int>(g_utf8_strlen(line.c_str(), -1)));
+        if (nl == std::string::npos) break;
+        ++lines;
+        pos = nl + 1;
+    }
+#ifdef HAVE_GTKSOURCEVIEW
+    GtkWidget *sv = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(code), "opusfm-sv"));
+    if (!sv) return;
+    GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(sv));
+    gtk_text_buffer_set_text(b, text.c_str(), -1);
+    GtkTextIter a, e;
+    gtk_text_buffer_get_bounds(b, &a, &e);
+    gtk_text_buffer_apply_tag_by_name(b, "opusfm-code-family", &a, &e);
+    int w10 = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(code), "opusfm-w10"));
+    int line_h = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(code), "opusfm-lh"));
+    int width = (w10 * std::min(longest, 120) + 9) / 10 + 32 + 8;      // as wide as its longest line, at most 120
+    if (longest > 120) {                                               // characters (longer lines wrap)
+        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(sv), GTK_WRAP_WORD_CHAR);
+        gtk_widget_set_size_request(sv, width, -1);
+    } else {
+        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(sv), GTK_WRAP_NONE);
+        gtk_widget_set_size_request(sv, width, lines * line_h + 20 + 4);
+    }
+#else
+    gtk_label_set_text(GTK_LABEL(code), text.c_str());
+    gtk_label_set_width_chars(GTK_LABEL(code), std::min(longest, 120));
+#endif
+}
+
+void insert_code(View *v, const std::vector<std::string> &lines, const std::string &lang_tag) {
+    if (!v->syntax) { insert_box(v, lines, "md-code", 120); return; }
+    std::string text;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        text += lines[i];
+        if (i + 1 < lines.size()) text += "\n";
+    }
+    GtkWidget *w = make_code(lang_tag);
+    set_code(w, text);
+    insert_widget(v, w);
 }
 
 // Table cells are plain text: drop ** ` ~~ and the link syntax.
@@ -656,6 +699,9 @@ GtkWidget *text_widget(const std::string &src) {
     g_object_force_floating(G_OBJECT(w));   // our reference becomes the floating one: the parent that adds it owns it
     return w;
 }
+
+GtkWidget *code_widget(const std::string &lang) { return make_code(lang); }
+void code_set_text(GtkWidget *code, const std::string &text) { set_code(code, text); }
 
 void set_code_font(const std::string &desc) {
     std::string fam = "monospace";
