@@ -162,7 +162,10 @@ std::string expand(const std::string &tpl, const Sides &s, bool shell) {
             const auto &list = other ? s.oth : s.act;
             auto value = [&](const Entry &e) {
                 std::string v = (kind == 'f' || kind == 'a') ? e.name : e.path;
-                return noext ? strip_ext(v) : v;
+                if (noext) v = strip_ext(v);
+                // a name starting with "-" would be taken for an option ("-TT=cmd" makes zip run cmd): "./-name"
+                if (!v.empty() && v[0] == '-') v = "./" + v;
+                return v;
             };
             if (kind == 'f' || kind == 'F') {
                 if (!list.empty()) out += q(value(list[0]));
