@@ -3294,13 +3294,14 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     }), "The Name column without the extension where the Extension column is shown"));
     {   // what the columns do when a folder / a new tab opens
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        gtk_box_append(GTK_BOX(row), gtk_label_new("A folder that opens"));
+        gtk_box_append(GTK_BOX(row), gtk_label_new("When another folder opens in a tab"));
         const char *items[] = {"Fit the columns to its texts (Fit Columns)", "Default widths (Reset Columns)",
                                "Keep the columns as they are", nullptr};
         GtkWidget *dd = gtk_drop_down_new_from_strings(items);
         gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), FilePanel::auto_fit_ == 1 ? 0 : FilePanel::auto_fit_ == 2 ? 1 : 2);
         gtk_widget_set_tooltip_text(dd, "Fit: every column as wide as its longest text; a long name is cut so that "
-                                        "all the columns stay in sight");
+                                        "all the columns stay in sight. Widths you drag with the mouse stay in their "
+                                        "folder (also after a restart) until another folder opens in that tab");
         g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
             guint s = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
             g_state.buttons.fit_auto = s == 0 ? "1" : s == 1 ? "reset" : "0";
@@ -3309,7 +3310,8 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
             bcfg::save(g_state.buttons, &err);
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
-        gen_add(columns, tip(row, "What the column widths do when a folder or a new tab opens"));
+        gen_add(columns, tip(row, "What the column widths do when another folder opens in a tab (a new tab too); "
+                                  "widths dragged with the mouse are kept in their folder"));
     }
     GenCard thumbs = card(row_columns, "Thumbnails");
     gen_add(thumbs, tip(check("Thumbnails in the list", g_state.buttons.thumbs_rows == "1", [](bool on) {

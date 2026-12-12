@@ -155,7 +155,7 @@ module stays. Both can be changed in Settings → General → Modules.
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | right click on a column header | the columns of **this tab**: every column with a tick; *As in Settings* goes back to Settings → Listers → Columns. A tab keeps its own columns until it is closed, also after a restart; a later change in Settings leaves it as it is |
-| opening a folder | Settings → Listers → Columns → *A folder that opens*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
+| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab. Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
