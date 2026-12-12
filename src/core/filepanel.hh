@@ -122,6 +122,9 @@ public:
     void measure_dirs(const std::string &only = "");   // sizes of the folders (`only` / the selected ones / all) into Size
     std::vector<int> fit_columns();               // every column as wide as its longest text (returns the widths)
     std::vector<int> reset_columns();             // the default widths (returns them)
+    // The widths are the user's for the folder shown now (dragged, or restored from the session): Settings →
+    // Columns (fit / reset on a folder that opens) leaves them alone until another folder opens in this tab.
+    void keep_columns_here();
 
     // ---- keyboard control: the cursor is separate from the selection ----
     static constexpr int kPage = 100000;          // pass ±kPage to move by one screenful
@@ -175,6 +178,11 @@ public:
     void set_focus_callback(std::function<void(FilePanel *)> cb) { on_focus_ = std::move(cb); }
 
 private:
+    int  cols_by_us_ = 0;                         // >0: the program sets the widths (not a drag of the user)
+    std::string keep_cols_dir_;                   // the folder whose widths the user set ("" = none)
+    bool keep_cols_next_ = false;                 // not loaded yet: the first folder that loads keeps them
+    bool keep_cols() const;
+    static void on_col_width(GObject *col, GParamSpec *, gpointer self);
     // GTK callbacks (static trampolines)
     static inline std::function<bool(FilePanel &, const std::string &)> open_handler_;
     static inline std::function<bool(FilePanel &, const std::string &)> uri_handler_;

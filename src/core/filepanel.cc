@@ -1027,8 +1027,11 @@ void FilePanel::build_columns() {
         g_object_unref(sorter);
         gtk_column_view_column_set_resizable(col, TRUE);
         gtk_column_view_column_set_expand(col, expand);
+        ++cols_by_us_;
         if (width > 0) gtk_column_view_column_set_fixed_width(col, width);
         gtk_column_view_append_column(cv, col);
+        --cols_by_us_;
+        g_signal_connect(col, "notify::fixed-width", G_CALLBACK(on_col_width), this);   // a drag of the user
         g_object_unref(col);
         return col;  // still valid: the column view holds a reference
     };
@@ -1713,6 +1716,12 @@ void FilePanel::load(GFile *dir) {
     char *p = g_file_get_path(cur_);
     std::string path = p ? p : "";
     g_free(p);
+    if (keep_cols_next_) {                               // restored widths: kept in the first folder that loads
+        keep_cols_dir_ = path;
+        keep_cols_next_ = false;
+    } else if (path != keep_cols_dir_) {
+        keep_cols_dir_.clear();                          // another folder: Settings → Columns again
+    }
     if (!path.empty()) {                                 // ▾ in the address line: the recent folders of this tab
         recent_.erase(std::remove(recent_.begin(), recent_.end(), path), recent_.end());
         recent_.insert(recent_.begin(), path);
@@ -1779,6 +1788,39 @@ std::string FilePanel::display_path() const {
     return s;
 }
 
+// The widths set by the program, not dragged by the user, while one of these lives.
+namespace {
+struct ColsByUs {
+    int &n;
+    explicit ColsByUs(int &c) : n(c) { ++n; }
+    ~ColsByUs() { --n; }
+};
+}
+
+void FilePanel::on_col_width(GObject *, GParamSpec *, gpointer self) {
+    auto *p = static_cast<FilePanel *>(self);
+    if (p->cols_by_us_ == 0) p->keep_columns_here();    // dragged: these widths stay in this folder
+}
+
+void FilePanel::keep_columns_here() {
+    char *path = cur_ ? g_file_get_path(cur_) : nullptr;
+    if (path) {
+        keep_cols_dir_ = path;
+        keep_cols_next_ = false;
+    } else {
+        keep_cols_next_ = true;                          // a tab not loaded yet (restored in the background)
+    }
+    g_free(path);
+}
+
+bool FilePanel::keep_cols() const {
+    if (keep_cols_dir_.empty() || !cur_) return false;
+    char *path = g_file_get_path(cur_);
+    bool same = path && keep_cols_dir_ == path;
+    g_free(path);
+    return same;
+}
+
 std::vector<int> FilePanel::column_widths() const {
     std::vector<int> w;
     for (int i = 0; i <= kColumns; ++i)                  // by the column, not by its place on screen
@@ -1787,6 +1829,7 @@ std::vector<int> FilePanel::column_widths() const {
 }
 
 void FilePanel::set_column_widths(const std::vector<int> &w) {
+    ColsByUs guard(cols_by_us_);
     for (size_t i = 0; i < w.size() && i <= static_cast<size_t>(kColumns); ++i)
         // never narrower than the measured minimum: old or odd saved values must not clip a column
         if (w[i] > 0 && canon(static_cast<int>(i)))
@@ -1894,6 +1937,7 @@ bool FilePanel::measure_tick() {
 
 // "Fit": each column gets the width of its longest text in the folder (+ padding); Modified and Mode have a fixed format.
 std::vector<int> FilePanel::fit_columns() {
+    ColsByUs guard(cols_by_us_);
     constexpr int kPad = 40;
     PangoLayout *l = gtk_widget_create_pango_layout(list_, "");
     PangoFontDescription *mono = pango_font_description_copy(pango_context_get_font_description(pango_layout_get_context(l)));
@@ -1952,6 +1996,7 @@ std::vector<int> FilePanel::fit_columns() {
 }
 
 std::vector<int> FilePanel::reset_columns() {
+    ColsByUs guard(cols_by_us_);
     int pad = 40;
     int w[10] = {-1, col_min_[1], col_min_[2], col_min_[3], text_width("wwwwwwwwww") + pad, text_width("wwwwwwwwww") + pad,
                 text_width("wwwwwwwwwwwwwwwwwwww") + pad, text_width("wwwww") + pad, text_width("wwwwwwwwww") + pad,
@@ -2179,7 +2224,7 @@ void FilePanel::name_cd_tracks() {
             refilter_hide_.clear();
             gtk_filter_changed(filter_, GTK_FILTER_CHANGE_LESS_STRICT);
             if (int pos = at.empty() ? -1 : find_position(at.c_str()); pos >= 0) cursor_ = static_cast<guint>(pos);
-            if (!grid_mode_ && !chat_ && auto_fit_ == 1) fit_columns();
+            if (!grid_mode_ && !chat_ && auto_fit_ == 1 && !keep_cols()) fit_columns();
             update_status();
         }
     });
@@ -2227,7 +2272,7 @@ void FilePanel::after_loaded() {
     pending_select_.clear();
     name_cd_tracks();
     apply_size_cache();
-    if (!grid_mode_ && !chat_) {                         // Settings → Listers → Columns
+    if (!grid_mode_ && !chat_ && !keep_cols()) {         // Settings → Listers → Columns (not over the user's widths)
         if (auto_fit_ == 1) fit_columns();               // everything of the new folder readable
         else if (auto_fit_ == 2) reset_columns();        // the default widths
     }

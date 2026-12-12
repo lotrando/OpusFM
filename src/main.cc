@@ -7869,7 +7869,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
                                 k < side.tab_sort.size() ? side.tab_sort[k] : ""});
             if (own_start) tabs[0].path = start_dir[i];
             g_state.lister[i]->restore_tabs(tabs, side.current);
-            if (!side.columns.empty()) g_state.lister[i]->apply_column_widths(side.columns);
+            if (!side.columns.empty()) g_state.lister[i]->restore_column_widths(side.columns);
         }
     }
 

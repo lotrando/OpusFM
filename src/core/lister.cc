@@ -334,6 +334,11 @@ void Lister::apply_column_widths(const std::vector<int> &w) {
     for (auto &t : tabs_) t.panel->set_column_widths(w);
 }
 
+void Lister::restore_column_widths(const std::vector<int> &w) {
+    apply_column_widths(w);
+    for (auto &t : tabs_) t.panel->keep_columns_here();
+}
+
 void Lister::copy_from(const Lister &other) {
     if (&other == this) return;
     std::vector<TabInfo> infos = other.tab_infos();

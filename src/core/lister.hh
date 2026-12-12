@@ -49,6 +49,7 @@ public:
     void restore_tabs(const std::vector<TabInfo> &tabs, int current);
     std::vector<int> column_widths() { return current().column_widths(); }
     void apply_column_widths(const std::vector<int> &w);
+    void restore_column_widths(const std::vector<int> &w);   // from the session: kept in the folders reopened
     void fit_columns() { apply_column_widths(current().fit_columns()); }      // all tabs get the widths of this one
     void reset_columns() { apply_column_widths(current().reset_columns()); }   // all tabs, and tabs opened later
 
