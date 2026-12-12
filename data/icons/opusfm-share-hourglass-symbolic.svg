@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="24"
+   height="24"
+   viewBox="0 0 24 24"
+  
+  
+  
+  
+  
+   version="1.1"
+   id="svg4"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs4" />
+  <path
+     style="baseline-shift:baseline;display:inline;overflow:visible;vector-effect:none;fill:#bebebe;stroke-linecap:butt;stroke-linejoin:miter;enable-background:accumulate;stop-color:#000000;stop-opacity:1;opacity:1"
+     d="m 6.5,6 a 1,1 0 0 0 -1,1 1,1 0 0 0 1,1 h 11 a 1,1 0 0 0 1,-1 1,1 0 0 0 -1,-1 z"
+     id="path1" />
+  <path
+     style="baseline-shift:baseline;display:inline;overflow:visible;vector-effect:none;fill:#bebebe;stroke-linecap:butt;stroke-linejoin:miter;enable-background:accumulate;stop-color:#000000;stop-opacity:1;opacity:1"
+     d="m 6.5,16 a 1,1 0 0 0 -1,1 1,1 0 0 0 1,1 h 11 a 1,1 0 0 0 1,-1 1,1 0 0 0 -1,-1 z"
+     id="path2" />
+  <path
+     style="baseline-shift:baseline;display:inline;overflow:visible;vector-effect:none;fill:#bebebe;stroke-linecap:butt;stroke-linejoin:miter;enable-background:accumulate;stop-color:#000000;stop-opacity:1;opacity:1"
+     d="m 12,11 c -3.8541476,0 -7,3.145849 -7,7 v 2 c 0,1.092725 0.9072751,2 2,2 h 10 c 1.092725,0 2,-0.907275 2,-2 v -2 c 0,-3.854151 -3.145852,-7 -7,-7 z m 0,2 c 2.773269,0 5,2.226729 5,5 v 2 H 7 v -2 c 0,-2.773271 2.2267307,-5 5,-5 z"
+     id="path3" />
+  <path
+     style="baseline-shift:baseline;display:inline;overflow:visible;vector-effect:none;fill:#bebebe;stroke-linecap:butt;stroke-linejoin:miter;enable-background:accumulate;stop-color:#000000;stop-opacity:1;opacity:1"
+     d="M 7,2 C 5.9072751,2 5,2.9072751 5,4 v 2 c 0,3.8541505 3.1458524,7 7,7 3.854148,0 7,-3.1458495 7,-7 V 4 C 19,2.9072751 18.092725,2 17,2 Z m 0,2 h 10 v 2 c 0,2.773271 -2.226731,5 -5,5 C 9.2267307,11 7,8.773271 7,6 Z"
+     id="path4" />
+</svg>

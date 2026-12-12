@@ -290,14 +290,22 @@ Pokud se po připojení soubory neukážou, chybí `gvfs` s `USE=fuse` nebo neb�
 
 ### Sdílet složku přes web
 
+Malý souborový server přímo v OpusFM: nasdílíš složku po síti – do mobilu, na jiný počítač nebo do virtuálky – jedním
+kliknutím, bez instalování čehokoli.
+
 Funkce **share_web** (Network and services) nasdílí složku listeru přes HTTP přímo z OpusFM, bez webového serveru:
 stránka s ikonami podle typu, náhledy obrázků, velikostmi a daty, **řazením kliknutím na záhlaví sloupce** (jméno,
-velikost, změněno, typ; znovu = obráceně), polem na filtrování a ikonou stažení u každého souboru; světlá nebo tmavá
-podle systému. Okno ukáže adresy (tento počítač, virtuální počítač jako `http://10.0.2.2:port`, místní síť), *Copy the
-address*, *Open in the browser* a **QR kód** pro mobil. Jen čtení, jen ta složka a co je pod ní; skryté soubory a
-odkazy ven z ní vynechá. Výchozí je jen tento počítač (a jeho virtuální počítače); *Also for the local network* pustí
-i jiné počítače a mobily. Sdílení skončí zavřením okna. Parametr tlačítka: port a `lan`, např. `8000 lan` (prázdný =
-8000, jen tento počítač). Volba mesonu / USE flag `share` (libsoup).
+velikost, změněno, typ; znovu = obráceně), polem na filtrování, ikonou stažení u každého souboru a přepínačem světlá
+/ tmavá / podle systému; ikony (Tabler) mají barvy tvých typů souborů, zvýraznění barvu OpusFM a otevřená stránka se
+přebarví sama, když přepneš paletu. Okno ukáže složku a kolik se sdílí, adresy po řádcích s ikonou kopírování (tento
+počítač, virtuální počítač jako `http://10.0.2.2:port`, místní síť), **QR kód** pro mobil, *Stop automatically*
+(nikdy, 15 minut, 1 hodina, 4 hodiny) a jak dlouho běží; *Stop sharing* vlevo, *Minimize* a *Open in the browser*
+vpravo. **Víc složek najednou**, každá na svém portu (obsazený port: další volný); tlačítko znovu ve sdílené složce
+vrátí její okno. Minimalizované sdílení je čip v liště jako kopírování: složka, adresa, jak dlouho běží, kolik zbývá.
+Jen čtení, jen ta složka a co je pod ní; skryté soubory a odkazy ven z ní vynechá. Výchozí je jen tento počítač (a jeho
+virtuální počítače); *Also for the local network* pustí i jiné počítače a mobily. Zavření okna to sdílení ukončí.
+Parametr tlačítka: první port a `lan`, např. `8000 lan` (prázdný = 8000, jen tento počítač). Volba mesonu / USE flag
+`share` (libsoup).
 
 ## Vestavěné nástroje
 

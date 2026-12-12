@@ -292,15 +292,23 @@ user, start folder and **password**.
 
 ### Share a folder over the web
 
+A small file server in OpusFM: share a folder over the network – to a phone, to another computer or into a virtual
+machine – in one click, without installing anything.
+
 The function **share_web** (Network and services) shares the folder of the lister over HTTP from OpusFM itself, no
 web server needed: a page with icons by type, thumbnails of pictures, sizes and dates, **sorting by a click on a column
-title** (name, size, modified, type; again = the other way), a filter field and a download icon at every file; light or
-dark like the system. A window shows the addresses (this computer, a virtual machine as `http://10.0.2.2:port`, the local
-network), *Copy the address*, *Open in the browser* and a **QR code** for a phone. Read only, only that folder and what
-is under it; hidden files and links out of it are left out. By default only this computer (and its virtual machines)
-can open it; *Also for the local network* lets other computers and phones in. The sharing stops when the window is
-closed. Parameter of the button: the port and `lan`, e.g. `8000 lan` (empty = 8000, this computer only). Meson option /
-USE flag `share` (libsoup).
+title** (name, size, modified, type; again = the other way), a filter field, a download icon at every file and a
+light / dark / like-the-system switch; the icons (Tabler) take the colours of your file types, the highlights the
+accent of OpusFM, and an open page follows them when you switch the palette. A window shows the folder and how much is
+shared, the addresses one per line with a copy key (this computer, a virtual machine as `http://10.0.2.2:port`, the
+local network), a **QR code** for a phone, *Stop automatically* (never, 15 minutes, 1 hour, 4 hours) and how long it
+runs; *Stop sharing* on the left, *Minimize* and *Open in the browser* on the right. **Several folders at once**, each
+on its own port (a taken port: the next free one); the button again in a shared folder brings its window back.
+Minimised, every sharing is a chip in the strip like a copy: the folder, the address, how long it runs, the time left.
+Read only, only that folder and what is under it; hidden files and links out of it are left out. By default only this
+computer (and its virtual machines) can open it; *Also for the local network* lets other computers and phones in.
+Closing the window stops that sharing. Parameter of the button: the first port and `lan`, e.g. `8000 lan` (empty =
+8000, this computer only). Meson option / USE flag `share` (libsoup).
 
 ## Built-in tools
 
