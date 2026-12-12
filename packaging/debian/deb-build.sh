@@ -47,5 +47,6 @@ fi
 docker run --rm -v "$WORK:/build" -w "/build/opusfm-$VER" $IMAGE \
   bash -c "dpkg-buildpackage -b -us -uc && chown -R $(id -u):$(id -g) /build"
 
+find "$OUT" -maxdepth 1 -name 'opusfm_*_amd64.deb' ! -name "opusfm_${VER}_amd64.deb" -delete   # only one version there
 cp "$WORK/opusfm_${VER}_amd64.deb" "$OUT/"
 echo "Done: $OUT/opusfm_${VER}_amd64.deb"
