@@ -445,7 +445,11 @@ void ensure_css() {
         ".calc-clear { background: alpha(@error_color, 0.35); }"
         /* Scientific / Details switched on: lit in the palette's accent (the theme showed no difference) */
         ".calc-switch:checked { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
-        ".calc-eq { background: @theme_selected_bg_color; color: @theme_selected_fg_color; font-weight: 700; }");
+        ".calc-eq { background: @theme_selected_bg_color; color: @theme_selected_fg_color; font-weight: 700; }"
+        /* Copy beside the display: lit green for a moment when the number went to the clipboard */
+        ".calc-copy { min-width: 0; min-height: 0; padding: 4px; margin: 6px; border-radius: 6px; opacity: 0.7; }"
+        ".calc-copy:hover { opacity: 1; }"
+        "button.calc-copied, button.calc-copied:hover { background: #2ec27e; color: #0b2e1b; opacity: 1; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -613,6 +617,22 @@ void place_face(GtkWidget *fx) {
     }
 }
 
+// Copy: the result (or the number typed) to the clipboard; the key lights green for a moment.
+static void copy_result(Calc *c, GtkWidget *key) {
+    std::string e = gtk_editable_get_text(GTK_EDITABLE(c->entry));
+    bool ok = false;
+    double v = e.empty() ? 0 : evaluate(e, c->deg, &ok);
+    std::string t = ok ? format(v) : c->ans;
+    gdk_clipboard_set_text(gtk_widget_get_clipboard(key), t.c_str());
+    gtk_widget_add_css_class(key, "calc-copied");
+    g_object_ref(key);
+    g_timeout_add(700, [](gpointer w) -> gboolean {
+        gtk_widget_remove_css_class(GTK_WIDGET(w), "calc-copied");
+        g_object_unref(w);
+        return G_SOURCE_REMOVE;
+    }, key);
+}
+
 static Calc *g_open_calc = nullptr;              // only one calculator: the button again shows the open one
 
 void open(GtkWindow *parent) {
@@ -656,9 +676,6 @@ void open(GtkWindow *parent) {
                                      "On: the whole expression, and its result while typing");
     gtk_widget_add_css_class(det, "calc-switch");
     gtk_box_append(GTK_BOX(hb), det);
-    GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
-    gtk_widget_set_tooltip_text(copy, "Copy the result");
-    gtk_box_append(GTK_BOX(hb), copy);   // on the left with Scientific / DEG, the close alone
     GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(gap, TRUE);
     gtk_box_append(GTK_BOX(hb), gap);
@@ -694,6 +711,12 @@ void open(GtkWindow *parent) {
         gtk_widget_set_hexpand(num, TRUE);
         gtk_box_append(GTK_BOX(lcd), num);
         gtk_box_append(GTK_BOX(head), lcd);
+        GtkWidget *ccopy = gtk_button_new_from_icon_name("edit-copy-symbolic");
+        for (const char *k : {"calc-chip-key", "calc-fn"}) gtk_widget_add_css_class(ccopy, k);
+        gtk_widget_set_focusable(ccopy, FALSE);
+        gtk_widget_set_tooltip_text(ccopy, "Copy the number");
+        g_signal_connect(ccopy, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) { copy_result(static_cast<Calc *>(p), GTK_WIDGET(b)); }), cc);
+        gtk_box_append(GTK_BOX(head), ccopy);
         gtk_fixed_put(GTK_FIXED(fx), head, 0, 0);
         cc->chip_num = num;
         g_object_add_weak_pointer(G_OBJECT(num), reinterpret_cast<gpointer *>(&cc->chip_num));
@@ -724,7 +747,15 @@ void open(GtkWindow *parent) {
             place_face(f);
             return G_SOURCE_CONTINUE;
         }, nullptr, nullptr);
-        return fx;
+        // the keys keep their places of the last width: on a GtkFixed they would hold the window that wide (after the
+        // window came back from the tray wider for a moment, its right part was cut off). In a scrolled window with an
+        // external scrollbar the face asks for no width; place_face puts the keys over the columns again.
+        GtkWidget *sw = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+        gtk_widget_set_hexpand(sw, TRUE);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), fx);
+        return sw;
     }));
     GtkWidget *ctl = gtk_window_controls_new(GTK_PACK_END);
     gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(ctl), ":close");
@@ -796,7 +827,16 @@ void open(GtkWindow *parent) {
     gtk_box_append(GTK_BOX(disp), ghosted(c->big, "calc-big"));
     gtk_box_append(GTK_BOX(disp), c->entry);
     gtk_box_append(GTK_BOX(disp), ghosted(c->preview, "calc-preview"));
-    gtk_box_append(GTK_BOX(box), disp);
+    GtkWidget *dov = gtk_overlay_new();                // Copy in the top left corner of the display
+    gtk_overlay_set_child(GTK_OVERLAY(dov), disp);
+    GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
+    for (const char *k : {"flat", "calc-copy"}) gtk_widget_add_css_class(copy, k);
+    gtk_widget_set_focusable(copy, FALSE);
+    gtk_widget_set_tooltip_text(copy, "Copy the result");
+    gtk_widget_set_halign(copy, GTK_ALIGN_START);
+    gtk_widget_set_valign(copy, GTK_ALIGN_START);
+    gtk_overlay_add_overlay(GTK_OVERLAY(dov), copy);
+    gtk_box_append(GTK_BOX(box), dov);
 
     GtkWidget *keys = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_widget_set_vexpand(keys, TRUE);
@@ -861,14 +901,7 @@ void open(GtkWindow *parent) {
         update_simple(c);
         gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
     }), c);
-    g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-        auto *c = static_cast<Calc *>(p);
-        std::string e = gtk_editable_get_text(GTK_EDITABLE(c->entry));
-        bool ok = false;
-        double v = e.empty() ? 0 : evaluate(e, c->deg, &ok);
-        std::string t = ok ? format(v) : c->ans;
-        gdk_clipboard_set_text(gtk_widget_get_clipboard(c->win), t.c_str());
-    }), c);
+    g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) { copy_result(static_cast<Calc *>(p), GTK_WIDGET(b)); }), c);
     g_signal_connect(det, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
         g_detailed = gtk_toggle_button_get_active(t);
         if (g_detail_saver) g_detail_saver(g_detailed);

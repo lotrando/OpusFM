@@ -39,7 +39,7 @@ public:
     void prev_tab();
 
     // ---- persistent state (see state.hh)
-    struct TabInfo { std::string path; bool hidden; std::string cols; };   // cols: the tab's own columns ("" = Settings)
+    struct TabInfo { std::string path; bool hidden; std::string cols; std::string sort = ""; };   // cols: the tab's own columns ("" = Settings); sort: FilePanel::sort_spec
     std::vector<TabInfo> tab_infos() const;
     int current_index() const;
     // Makes this lister a copy of `other` (the same tabs, folders, hidden-file flags, selected tab).

@@ -8,6 +8,7 @@
 #include "sizefmt.hh"
 #include "version.hh"
 #include "checksum.hh"
+#include "webshare.hh"
 #include "writeimage.hh"
 #include "toxpane.hh"
 #include "torrentpane.hh"
@@ -195,9 +196,21 @@ bool archive_blocks(FilePanel &p, const char *what) {
 // After an operation: a panel whose folder did not change is not touched at all; a changed local folder is updated
 // by its file monitor (rows disappear / appear in place, the list does not jump); a folder without a working monitor
 // (network, archive) is read again.
+// After an operation in a folder: a folder without live updates is read again. Servers (gvfs) and folders on file
+// systems the kernel does not report changes of (FUSE: gvfs's own /run/user/…/gvfs, AVFS archives, sshfs; network
+// file systems) would show the old names until a reload.
+bool unwatched_dir(GFile *d) {
+    if (!g_file_is_native(d)) return true;
+    GFileInfo *fi = g_file_query_filesystem_info(d, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE, nullptr, nullptr);
+    if (!fi) return false;
+    std::string t = g_file_info_get_attribute_string(fi, G_FILE_ATTRIBUTE_FILESYSTEM_TYPE) ?: "";
+    g_object_unref(fi);
+    return t.rfind("fuse", 0) == 0 || t == "nfs" || t == "nfs4" || t == "cifs" || t == "smb3" || t == "smbfs" || t == "9p";
+}
+
 void touched(FilePanel *p) {
     GFile *d = p ? p->current_dir() : nullptr;
-    if (d && !g_file_is_native(d)) p->reload();
+    if (d && unwatched_dir(d)) p->reload();
 }
 
 shellcmd::Env make_env();
@@ -760,6 +773,7 @@ ostate::Data collect_state() {
             s.tabs.push_back(t.path);
             s.hidden.push_back(t.hidden ? 1 : 0);
             s.tab_columns.push_back(t.cols);
+            s.tab_sort.push_back(t.sort);
         }
         s.current = std::clamp(cur, 0, std::max(0, static_cast<int>(s.tabs.size()) - 1));
         s.columns = g_state.lister[i]->column_widths();
@@ -971,6 +985,46 @@ std::string font_css(const std::string &desc) {
 
 // One line of the General page: a font (lists, buttons, tabs, bottom bar).
 struct UiFont { std::string *field; GtkWidget *button; bool updating; };
+std::vector<UiFont *> g_font_rows;              // the font lines shown now (a button set or "All fonts" changes them)
+
+// The font lines show the fonts of the configuration again (after a button set or "All fonts" changed them).
+void refresh_font_rows() {
+    for (UiFont *u : g_font_rows) {
+        PangoFontDescription *fd = u->field->empty() ? nullptr : pango_font_description_from_string(u->field->c_str());
+        if (!fd) fd = pango_font_description_copy(pango_context_get_font_description(gtk_widget_get_pango_context(u->button)));
+        u->updating = true;
+        gtk_font_dialog_button_set_font_desc(GTK_FONT_DIALOG_BUTTON(u->button), fd);
+        u->updating = false;
+        pango_font_description_free(fd);
+    }
+}
+
+// "All fonts": one font for the lists, buttons, tabs and bottom bar at once; the editor's (monospace) one stays.
+// Its button stands for them all: it shows the font of the buttons. The line is made like a font line (UiFont).
+void set_all_fonts(const std::string &f) {
+    auto &b = g_state.buttons;
+    b.font_list = b.font_buttons = b.font_tabs = b.font_status = f;
+    std::string err;
+    bcfg::save(b, &err);
+    apply_ui_css();
+    refresh_font_rows();
+}
+
+GtkWidget *ui_font_row(const char *text, std::string *field);
+
+GtkWidget *all_fonts_row() {
+    GtkWidget *row = ui_font_row("All fonts at once", &g_state.buttons.font_buttons);
+    // the line's own handlers set only the buttons' font; these (connected later, run after them) set the rest
+    GtkWidget *btn = gtk_widget_get_next_sibling(gtk_widget_get_first_child(row));
+    GtkWidget *reset = gtk_widget_get_next_sibling(btn);
+    g_signal_connect(btn, "notify::font-desc", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer) {
+        for (UiFont *u : g_font_rows)
+            if (u->updating) return;             // shown again by refresh_font_rows, not chosen
+        set_all_fonts(g_state.buttons.font_buttons);
+    }), nullptr);
+    g_signal_connect(reset, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) { set_all_fonts(""); }), nullptr);
+    return row;
+}
 
 GtkWidget *ui_font_row(const char *text, std::string *field) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -980,6 +1034,7 @@ GtkWidget *ui_font_row(const char *text, std::string *field) {
     GtkWidget *btn = gtk_font_dialog_button_new(gtk_font_dialog_new());
     GtkWidget *reset = gtk_button_new_with_label("Default");
     auto *u = new UiFont{field, btn, true};
+    g_font_rows.push_back(u);
     PangoFontDescription *fd = field->empty() ? nullptr : pango_font_description_from_string(field->c_str());
     if (!fd) fd = pango_font_description_copy(pango_context_get_font_description(gtk_widget_get_pango_context(btn)));
     gtk_font_dialog_button_set_font_desc(GTK_FONT_DIALOG_BUTTON(btn), fd);
@@ -1008,7 +1063,11 @@ GtkWidget *ui_font_row(const char *text, std::string *field) {
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_ui_css();
-    }), u, +[](gpointer p, GClosure *) { delete static_cast<UiFont *>(p); }, GConnectFlags(0));
+    }), u, +[](gpointer p, GClosure *) {
+        auto *uf = static_cast<UiFont *>(p);
+        g_font_rows.erase(std::remove(g_font_rows.begin(), g_font_rows.end(), uf), g_font_rows.end());
+        delete uf;
+    }, GConnectFlags(0));
     gtk_box_append(GTK_BOX(row), lbl);
     gtk_box_append(GTK_BOX(row), btn);
     gtk_box_append(GTK_BOX(row), reset);
@@ -3289,6 +3348,9 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         gen_add_field(pal, swatches);
     }
     GenCard fonts = card(row_looks, "Fonts and code colors");
+    gen_add(fonts, tip(all_fonts_row(), "One font for the file lists, buttons, tabs and bottom bar at once (a narrow "
+                                        "one such as Roboto Condensed fits more text on a button). The font of the "
+                                        "editor and viewer stays: it should be a monospace one"));
     gen_add(fonts, tip(ui_font_row("File lists and paths", &g_state.buttons.font_list),
                        "The lists of files and the tabs Torrents, GitHub, Tox and Claude; best seen after a restart"));
     gen_add(fonts, ui_font_row("Buttons", &g_state.buttons.font_buttons));
@@ -5212,6 +5274,8 @@ const Cmd kCommands[] = {
     {"terminal_root",  "Terminal as root in the current folder (sudo)", nullptr},
     {"cmdline",        "Command line (run a command in the current folder)", nullptr},
     {"ssh",            "SSH session in a terminal window",  nullptr},
+    {"share_web",      "Share the folder of the lister over the web (a page with sorting and thumbnails; a phone by the QR code)",
+                       "Port, and \"lan\" for the local network, e.g. 8000 lan (empty = 8000, this computer only)"},
     {"connect",        "Connections: saved servers and connecting (SFTP, FTP, SMB, WebDAV ...)", nullptr},
     {"connections",    "Saved servers (name, host, port, user, folder)", nullptr},
     {"preview",        "Preview window on / off (Alt+P; Ctrl+P while no music plays)",           nullptr},
@@ -5244,7 +5308,7 @@ int cmd_group(const std::string &id) {
             {"version", "comment", "checksum", "tags", "write_image", "compare", "diff", "dirsize", "find"},
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
-            {"web", "web_clear", "connect", "connections", "ssh", "tox", "torrents"},
+            {"web", "web_clear", "connect", "connections", "ssh", "share_web", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "notes", "as_root"},
             {"settings", "buttons_editor", "documentation", "shortcuts", "report", "quit"},
         };
@@ -6714,6 +6778,21 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "terminal_root") return [] { open_terminal_root(); };
     if (id == "cmdline")   return [] { open_cmdline(); };
     if (id == "ssh")       return [] { open_ssh(); };
+    if (id == "share_web") {                               // parameter: "8000", "8000 lan", "lan"
+        int port = 0;
+        std::sscanf(arg.c_str(), "%d", &port);
+        bool lan = arg.find("lan") != std::string::npos;
+        return [port, lan] {
+            FilePanel &p = active_panel();
+            char *dir = p.current_dir() ? g_file_get_path(p.current_dir()) : nullptr;
+            if (!dir) {
+                fileops::show_message(p.window(), "Share over the web", "Only a folder on this computer can be shared.");
+                return;
+            }
+            webshare::open(p.window(), dir, port, lan, g_state.buttons.ui_active);
+            g_free(dir);
+        };
+    }
     if (id == "connect")   return [] { connections::open(active_panel().window(), connect_to); };   // the manager window
     if (id == "connections") return [] { connections::open(active_panel().window(), connect_to); };
     if (id == "preview")   return [] { toggle_preview(); };
@@ -7648,6 +7727,8 @@ GtkWidget *build_buttons_page() {
     h.apply = [](std::string *err) {
         bool ok = bcfg::save(g_state.buttons, err);
         rebuild_bar();
+        apply_ui_css();                          // a button set may bring its fonts
+        refresh_font_rows();
         return ok;
     };
     h.close = [] { close_settings_page(); };
@@ -8009,7 +8090,10 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     seed_config_from_user();
     migrate_ini_to_conf();
-    bcfg::ensure_default();               // first start: the default layout becomes buttons.conf (before anything reads it)
+    if (bcfg::ensure_default() && calc::digital_font_installed()) {   // first start: the default layout becomes buttons.conf
+        bcfg::Config fresh;                                             // (before anything reads it); the calculator in
+        if (bcfg::load(fresh)) { fresh.calc_font = "digital"; bcfg::save(fresh); }   // DSEG when it is there
+    }
 
     // ---- file types (row colours, openers)
     if (!ftypes::load(g_state.rules)) g_state.rules = ftypes::defaults();
@@ -8247,7 +8331,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
         if (use_saved) {
             std::vector<Lister::TabInfo> tabs;
             for (size_t k = 0; k < side.tabs.size(); ++k)
-                tabs.push_back({side.tabs[k], side.hidden[k] != 0, k < side.tab_columns.size() ? side.tab_columns[k] : ""});
+                tabs.push_back({side.tabs[k], side.hidden[k] != 0, k < side.tab_columns.size() ? side.tab_columns[k] : "",
+                                k < side.tab_sort.size() ? side.tab_sort[k] : ""});
             if (own_start) tabs[0].path = start_dir[i];
             g_state.lister[i]->restore_tabs(tabs, side.current);
             if (!side.columns.empty()) g_state.lister[i]->apply_column_widths(side.columns);

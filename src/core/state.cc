@@ -92,6 +92,9 @@ bool load(Data &out) {
         s.tab_columns = get_strings(kf, kSides[i], "tab_columns");
         for (auto &c : s.tab_columns) if (c == "-") c.clear();
         s.tab_columns.resize(s.tabs.size());
+        s.tab_sort = get_strings(kf, kSides[i], "tab_sort");
+        for (auto &c : s.tab_sort) if (c == "-") c.clear();
+        s.tab_sort.resize(s.tabs.size());
         s.current = get_int(kf, kSides[i], "current", 0);
         if (s.current < 0 || s.current >= static_cast<int>(s.tabs.size())) s.current = 0;
         s.columns = get_ints(kf, kSides[i], "columns");
@@ -135,6 +138,16 @@ bool save(const Data &in, std::string *error) {
             std::vector<const gchar *> cv;
             for (const auto &c : keep) cv.push_back(c.c_str());
             g_key_file_set_string_list(kf, kSides[i], "tab_columns", cv.data(), cv.size());
+        }
+        bool sorted = false;
+        for (const auto &c : s.tab_sort) sorted = sorted || !c.empty();
+        if (sorted) {                                  // only when a tab is not sorted by name
+            std::vector<std::string> keep;
+            for (size_t k = 0; k < s.tabs.size(); ++k)
+                keep.push_back(k < s.tab_sort.size() && !s.tab_sort[k].empty() ? s.tab_sort[k] : "-");
+            std::vector<const gchar *> sv;
+            for (const auto &c : keep) sv.push_back(c.c_str());
+            g_key_file_set_string_list(kf, kSides[i], "tab_sort", sv.data(), sv.size());
         }
         g_key_file_set_integer(kf, kSides[i], "current", s.current);
         if (s.columns.size() >= 4 && s.columns.size() <= 10)

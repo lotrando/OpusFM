@@ -2944,3 +2944,29 @@ std::string FilePanel::dir_name() const {
     std::string name = slash == std::string::npos ? shown : shown.substr(slash + 1);
     return g_str_has_prefix(name.c_str(), "cdda:") ? "CD Audio" : name;
 }
+
+// The sorting of the tab, kept with it (a restart, Copy Lister): the title of the column and its direction.
+std::string FilePanel::sort_spec() const {
+    if (!list_) return "";
+    auto *srt = GTK_COLUMN_VIEW_SORTER(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(list_)));
+    if (!srt) return "";
+    GtkColumnViewColumn *col = gtk_column_view_sorter_get_primary_sort_column(srt);
+    if (!col) return "";
+    const char *title = gtk_column_view_column_get_title(col);
+    bool desc = gtk_column_view_sorter_get_primary_sort_order(srt) == GTK_SORT_DESCENDING;
+    if (!title || (col == name_col_ && !desc)) return "";            // the usual: by name, A→Z
+    return std::string(title) + (desc ? ":d" : ":a");
+}
+
+void FilePanel::set_sort_spec(const std::string &spec) {
+    if (!list_ || spec.empty()) return;
+    size_t colon = spec.rfind(':');
+    std::string title = spec.substr(0, colon);
+    bool desc = colon != std::string::npos && spec.substr(colon + 1) == "d";
+    for (int i = 0; i <= kColumns; ++i)
+        if (GtkColumnViewColumn *c = canon(i))
+            if (const char *t = gtk_column_view_column_get_title(c); t && title == t) {
+                gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(list_), c, desc ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING);
+                return;
+            }
+}

@@ -107,6 +107,8 @@ public:
     bool col_on(int i) const { return own_cols_ ? my_col_[i] : show_col_[side_][i]; }
     std::string own_columns() const;              // "" = as in Settings; else "name,size,…" (saved with the tab)
     void set_own_columns(const std::string &keys);   // "" = back to Settings
+    std::string sort_spec() const;                // the tab's sorting, "Size:d" ("" = by name, A→Z); saved with the tab
+    void set_sort_spec(const std::string &spec);
     void columns_menu(double x, double y);        // the list of columns with ticks (at x, y of the list)
     static const char *column_key(int i);         // "size", "mtime", … (buttons.conf)
     static const char *column_title(int i);       // "Size", "Modified", …

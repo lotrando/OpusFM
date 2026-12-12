@@ -24,6 +24,7 @@ struct Side {
     std::vector<std::string> tabs;
     std::vector<int> hidden;      // same length as tabs after load()
     std::vector<std::string> tab_columns;   // the tabs' own columns ("name,size,…"; "" = as in Settings), as tabs
+    std::vector<std::string> tab_sort;      // the tabs' sorting ("Size:d"; "" = by name), as tabs
     int current = 0;
     std::vector<int> columns;     // 0 or 4…9 values (Name, Size, Modified, Mode, Owner, Group, Comment, Ext, Type)
 };

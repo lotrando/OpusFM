@@ -290,6 +290,18 @@ user, start folder and **password**.
 - **SSH keys:** *Import ssh config* turns `~/.ssh/config` into SFTP entries; `ssh` takes the key, port, user
   and ProxyJump from the config.
 
+### Share a folder over the web
+
+The function **share_web** (Network and services) shares the folder of the lister over HTTP from OpusFM itself, no
+web server needed: a page with icons by type, thumbnails of pictures, sizes and dates, **sorting by a click on a column
+title** (name, size, modified, type; again = the other way), a filter field and a download icon at every file; light or
+dark like the system. A window shows the addresses (this computer, a virtual machine as `http://10.0.2.2:port`, the local
+network), *Copy the address*, *Open in the browser* and a **QR code** for a phone. Read only, only that folder and what
+is under it; hidden files and links out of it are left out. By default only this computer (and its virtual machines)
+can open it; *Also for the local network* lets other computers and phones in. The sharing stops when the window is
+closed. Parameter of the button: the port and `lan`, e.g. `8000 lan` (empty = 8000, this computer only). Meson option /
+USE flag `share` (libsoup).
+
 ## Built-in tools
 
 ### Text viewer and editor
@@ -393,7 +405,7 @@ inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. Two dis
 remembered; lit while on): **simple** (the default, like a pocket calculator: the number you type or the result big, the
 expression small above it, `2 + 3 +` shows 5) or **detailed** (the whole expression, and its result while you type).
 Enter or `=` takes the result; a number typed after it starts anew, an operator goes on with it. Esc clears (and closes
-when empty), the copy button puts the result into the clipboard. The digits of the display are in a light shade of the
+when empty), the copy button (in the corner of the display, and beside the docked one) puts the result into the clipboard and lights green. The digits of the display are in a light shade of the
 palette's colour, the keys in the font of the buttons (Settings → Fonts → Buttons). The keyboard
 works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
 display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
@@ -700,7 +712,10 @@ function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, c
 *Restore original* resets a button. **Button set** (top row) switches between ready-made sets: *Simple*
 (one bank of 4 × 8, the set of a new user), *By category*, *By Author* (the author's own banks, 7 × 10) and *Mine*.
 Your own banks are kept in `buttons-mine.conf` before another set is chosen, so *Mine* brings them back; editing a
-button of a ready-made set makes it Mine. The function `buttons_editor` opens this page in its own window from a button
+button of a ready-made set makes it Mine. A set brings its fonts too: *Simple* the system's, *By Author* the author's
+(Roboto Condensed for the lists, buttons, tabs and bottom bar, JetBrains Mono for the editor; USE flag `fonts`; a font not
+installed falls back to the system's), *Mine* the ones kept with it; *By category* leaves them. Settings → Look →
+*All fonts at once* sets one font for the lists, buttons, tabs and bottom bar (the editor's monospace font stays). The function `buttons_editor` opens this page in its own window from a button
 (parameter: its size, e.g. `1400x1000`; empty = 2100x1310, smaller on a small screen). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
 the buttons found are framed green, the list under it shows where (a click goes there). **Duplicates**
 frames red the buttons that have the same function as another one (labels and colors may differ) and lists them.

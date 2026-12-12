@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace bcfg {
 
@@ -1032,16 +1033,21 @@ std::string default_with_user_dirs() {
 }
 }  // namespace
 
-void ensure_default() {
+bool ensure_default() {
     std::string file = path();
-    if (g_file_test(file.c_str(), G_FILE_TEST_EXISTS)) return;   // the user's own configuration: it wins
+    if (g_file_test(file.c_str(), G_FILE_TEST_EXISTS)) return false;   // the user's own configuration: it wins
     gchar *dir = g_path_get_dirname(file.c_str());
     g_mkdir_with_parents(dir, 0700);
     g_free(dir);
     std::string text = default_with_user_dirs();
     g_file_set_contents(file.c_str(), text.c_str(), -1, nullptr);
     Config c, set;                              // a new user starts with the simple set (the author's is one click away)
-    if (load(c) && load_preset("simple", set)) { use_preset(c, set); save(c); }
+    if (!load(c)) return true;
+    if (load_preset("simple", set)) use_preset(c, set);
+    c.show_keys = "1";                          // a new user sees the keys he presses (he learns the shortcuts)
+    c.settings_tab = "1";                       // and gets Settings in a tab of the lister
+    save(c);
+    return true;
 }
 
 namespace {
@@ -1600,11 +1606,21 @@ bool load_preset(const std::string &id, Config &out) {
         if (g_file_get_contents(mine_path().c_str(), &text, nullptr, nullptr)) {
             out = Config{};
             ok = parse_text(text, out) && out.owned;
+            out.preset_fonts = ok && std::strstr(text, "\nfonts=") != nullptr;   // kept since the sets have fonts
         }
         g_free(text);
     }
-    if (ok) out.preset = id;
-    return ok;
+    if (!ok) return false;
+    out.preset = id;
+    if (id == "simple") {                       // the simple set: the fonts of the system
+        out.font_list = out.font_buttons = out.font_tabs = out.font_status = out.font_code = "";
+        out.preset_fonts = true;
+    } else if (id == "author") {                // the author's: narrow Roboto Condensed (more text on a button), JetBrains
+        out.font_list = out.font_buttons = out.font_tabs = out.font_status = "Roboto Condensed, Medium 12px";
+        out.font_code = "JetBrains Mono Semi-Bold 12px";   // a font not installed falls back to the system's
+        out.preset_fonts = true;
+    }
+    return true;
 }
 
 void use_preset(Config &cur, const Config &set) {
@@ -1621,6 +1637,14 @@ void use_preset(Config &cur, const Config &set) {
     cur.cols = set.cols;
     cur.banks = set.banks;
     cur.preset = set.preset;
+    if (set.preset == "author") cur.calc_font = "digital";   // the author's calculator display (DSEG, if installed)
+    if (set.preset_fonts) {
+        cur.font_list = set.font_list;
+        cur.font_buttons = set.font_buttons;
+        cur.font_tabs = set.font_tabs;
+        cur.font_status = set.font_status;
+        cur.font_code = set.font_code;
+    }
 }
 
 bool save_mine(const Config &cur) {
@@ -1631,6 +1655,11 @@ bool save_mine(const Config &cur) {
     g_key_file_set_integer(kf, "layout", "rows", cur.rows);
     g_key_file_set_integer(kf, "layout", "cols", cur.cols);
     g_key_file_set_integer(kf, "layout", "banks", cur.banks);
+    g_key_file_set_boolean(kf, "layout", "fonts", TRUE);   // the fonts below come back with Mine
+    const std::pair<const char *, const std::string *> fonts[] = {{"font_list", &cur.font_list},
+        {"font_buttons", &cur.font_buttons}, {"font_tabs", &cur.font_tabs}, {"font_status", &cur.font_status},
+        {"font_code", &cur.font_code}};
+    for (const auto &[k, v] : fonts) g_key_file_set_string(kf, "ui", k, v->c_str());
     for (const auto &[key, o] : cur.slots)
         if (key.first != kPathBank) write_override(kf, "b" + std::to_string(key.first) + "." + std::to_string(key.second), o);
     for (const auto &[key, o] : cur.hidden)

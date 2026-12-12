@@ -156,6 +156,8 @@ struct Config {
     int path_rows = 0;                                 // rows of the path column (0 = same as rows)
     std::string preset;                                // [layout] preset: the button set it came from (simple / categories /
                                                        // author / mine; "" = the user's own from before the sets)
+    bool preset_fonts = false;                         // a loaded set brings its fonts too (Simple: the system's, By Author:
+                                                       // the author's, Mine: the kept ones); not saved in buttons.conf
     int prows() const { return path_rows > 0 ? path_rows : rows; }
 
     // Buttons that fell outside the grid when it was made smaller (bank, row, column; the path column: column 0).
@@ -187,7 +189,7 @@ std::string path();
 std::string paths_path();                // paths.conf: the path column (deleted: back from the default)
 bool load(Config &out);                  // false: no file / unreadable
 bool load_default(Config &out);          // the built-in default set (the one written on the first start)
-void ensure_default();                   // writes the built-in default buttons.conf when there is none
+bool ensure_default();                   // writes the built-in default buttons.conf when there is none (true = a new user)
 bool save(const Config &in, std::string *error = nullptr);
 
 // Button sets (Settings → Buttons → Button set): ready-made banks to switch between. Only the banks change
@@ -195,7 +197,7 @@ bool save(const Config &in, std::string *error = nullptr);
 struct Preset { const char *id, *name; };
 extern const Preset kPresets[4];         // simple, categories, author, mine
 bool load_preset(const std::string &id, Config &out);   // "mine" = the set kept in buttons-mine.conf
-void use_preset(Config &cur, const Config &set);        // the banks of `set` into `cur`
+void use_preset(Config &cur, const Config &set);        // the banks of `set` into `cur` (and its fonts, if it has them)
 bool save_mine(const Config &cur);       // the banks of `cur` into buttons-mine.conf (kept when another set is chosen)
 bool has_mine();
 

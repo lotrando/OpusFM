@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.248',
+  version : '0.8.249',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2'])
 
@@ -90,6 +90,17 @@ if webkit.found() and soup_w.found()
   add_project_arguments('-DOPUSFM_WEBKIT_VERSION="' + webkit.version() + '"', language : 'cpp')
 endif
 
+# Sharing a folder over the web (optional): a small HTTP server in OpusFM (libsoup); the QR code of the address if
+# libqrencode is there (it is for Tox anyway)
+soup_s = dependency('libsoup-3.0', required : get_option('share'))
+qrencode_s = dependency('libqrencode', required : false)
+if soup_s.found()
+  add_project_arguments('-DHAVE_SHARE=1', language : 'cpp')
+  if qrencode_s.found()
+    add_project_arguments('-DHAVE_QRENCODE=1', language : 'cpp')
+  endif
+endif
+
 # The terminal as a tab of a lister (optional)
 vte = dependency('vte-2.91-gtk4', version : '>=0.76', required : get_option('vte'))
 if vte.found()
@@ -112,12 +123,12 @@ executable('opusfm',
    'src/tools/dircompare.cc', 'src/tools/dirsize.cc', 'src/tools/findfiles.cc', 'src/tools/imageview.cc',
    'src/tools/mdview.cc', 'src/tools/mpvview.cc', 'src/tools/notes.cc', 'src/tools/perms.cc', 'src/tools/playercolors.cc', 'src/tools/preview.cc',
    'src/tools/syntaxtheme.cc', 'src/tools/tagedit.cc', 'src/tools/termwin.cc', 'src/tools/textedit.cc', 'src/tools/voice.cc', 'src/tools/speech.cc',
-   'src/tools/writeimage.cc', 'src/tools/ytview.cc',
+   'src/tools/webshare.cc', 'src/tools/writeimage.cc', 'src/tools/ytview.cc',
    # src/modules/: the optional tabs (each switched by its USE flag)
    'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',
    'src/modules/terminal/termpane.cc', 'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
   ] + tox_src,
-  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w, vte],
+  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w, vte, soup_s, qrencode_s],
   # the sources: src/core (the file manager itself), src/ui (shared parts of the look), src/tools (built-in tools),
   # src/modules/* (the optional tabs: apps, claude, github, torrent, web, tox); headers are included by their name
   include_directories : include_directories('src', 'src/core', 'src/ui', 'src/tools', 'src/modules/apps',

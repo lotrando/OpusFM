@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif cdda cdr claude dseg +gif +github heif jpegxl +keyring +mpv +sourceview +svg +taglib +torrent tox vte webkit +webp whisper +yt-dlp"
+IUSE="+avfs avif cdda cdr claude dseg fonts +gif +github heif jpegxl +keyring +mpv +share +sourceview +svg +taglib +torrent tox vte webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -24,6 +24,7 @@ RDEPEND="
 	jpegxl? ( media-libs/libjxl[gdk-pixbuf] )
 	keyring? ( app-crypt/libsecret )
 	mpv? ( media-video/mpv[libmpv(-)] )
+	share? ( net-libs/libsoup:3.0 )
 	sourceview? ( gui-libs/gtksourceview:5 )
 	svg? ( gnome-base/librsvg )
 	taglib? ( >=media-libs/taglib-2:= )
@@ -66,6 +67,10 @@ RDEPEND+="
 	tox? ( media-fonts/noto-emoji )
 	webkit? ( media-fonts/noto-emoji )
 	dseg? ( media-fonts/dseg )
+	fonts? (
+		media-fonts/roboto
+		media-fonts/jetbrains-mono
+	)
 	whisper? (
 		app-accessibility/whisper-cpp
 		media-video/pipewire
@@ -75,7 +80,7 @@ RDEPEND+="
 BDEPEND="virtual/pkgconfig"
 
 src_configure() {
-	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) $(meson_feature vte) )
+	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature share) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) $(meson_feature vte) )
 	meson_src_configure
 }
 

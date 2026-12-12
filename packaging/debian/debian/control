@@ -26,7 +26,8 @@ Rules-Requires-Root: no
 Package: opusfm
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Recommends: git, gvfs-backends, ffmpeg, curl, fonts-noto-color-emoji
+Recommends: git, gvfs-backends, ffmpeg, curl, fonts-noto-color-emoji,
+ fonts-roboto-unhinted, fonts-jetbrains-mono, fonts-dseg
 Suggests: avfs, yt-dlp, cdparanoia, xorriso, transmission-daemon
 Description: Modern GTK dual-panel file manager inspired by Directory Opus
  OpusFM is a dual-panel file manager for GTK 4 with a grid of configurable

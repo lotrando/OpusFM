@@ -304,7 +304,7 @@ bool Lister::list_has_focus() const {
 
 std::vector<Lister::TabInfo> Lister::tab_infos() const {
     std::vector<TabInfo> out;
-    for (const auto &t : tabs_) out.push_back({t.panel->display_path(), t.panel->show_hidden(), t.panel->own_columns()});
+    for (const auto &t : tabs_) out.push_back({t.panel->display_path(), t.panel->show_hidden(), t.panel->own_columns(), t.panel->sort_spec()});
     return out;
 }
 
@@ -317,11 +317,13 @@ void Lister::restore_tabs(const std::vector<TabInfo> &tabs, int current) {
     if (tabs.empty()) return;
     tabs_[0].panel->set_show_hidden(tabs[0].hidden);
     tabs_[0].panel->set_own_columns(tabs[0].cols);
+    tabs_[0].panel->set_sort_spec(tabs[0].sort.empty() ? "Name:a" : tabs[0].sort);   // the re-used tab: its old sorting goes
     tabs_[0].panel->open_display_path(tabs[0].path);
     for (size_t i = 1; i < tabs.size(); ++i) {
         FilePanel *p = add_panel(tabs[i].path);
         p->set_show_hidden(tabs[i].hidden);
         p->set_own_columns(tabs[i].cols);
+        p->set_sort_spec(tabs[i].sort);
     }
     if (current < 0 || current >= static_cast<int>(tabs_.size())) current = 0;
     gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), current);

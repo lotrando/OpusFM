@@ -288,6 +288,17 @@ Seznam je v `~/.config/opusfm/connections.conf`.
 
 Pokud se po připojení soubory neukážou, chybí `gvfs` s `USE=fuse` nebo neběží `gvfsd-fuse`.
 
+### Sdílet složku přes web
+
+Funkce **share_web** (Network and services) nasdílí složku listeru přes HTTP přímo z OpusFM, bez webového serveru:
+stránka s ikonami podle typu, náhledy obrázků, velikostmi a daty, **řazením kliknutím na záhlaví sloupce** (jméno,
+velikost, změněno, typ; znovu = obráceně), polem na filtrování a ikonou stažení u každého souboru; světlá nebo tmavá
+podle systému. Okno ukáže adresy (tento počítač, virtuální počítač jako `http://10.0.2.2:port`, místní síť), *Copy the
+address*, *Open in the browser* a **QR kód** pro mobil. Jen čtení, jen ta složka a co je pod ní; skryté soubory a
+odkazy ven z ní vynechá. Výchozí je jen tento počítač (a jeho virtuální počítače); *Also for the local network* pustí
+i jiné počítače a mobily. Sdílení skončí zavřením okna. Parametr tlačítka: port a `lan`, např. `8000 lan` (prázdný =
+8000, jen tento počítač). Volba mesonu / USE flag `share` (libsoup).
+
 ## Vestavěné nástroje
 
 ### Prohlížeč a editor textu
@@ -391,7 +402,7 @@ funkce, ln, log, √, mocniny, n!, π, e, závorky, stupně nebo radiány. Dva d
 pamatuje se; zapnutý svítí): **jednoduchý** (výchozí, jako kalkulačka v mobilu: velké číslo, které píšeš, nebo výsledek,
 nad ním malým písmem příklad, `2 + 3 +` ukáže 5) nebo **podrobný** (celý příklad a jeho výsledek už při psaní).
 Enter nebo `=` výsledek potvrdí; číslo napsané potom začne znovu, operace pokračuje s výsledkem. Esc smaže (a když je
-prázdno, zavře ji), tlačítko kopírování dá výsledek do schránky. Číslice displeje mají světlý odstín barvy palety,
+prázdno, zavře ji), tlačítko kopírování (v rohu displeje a vedle zadokovaného) dá výsledek do schránky a blikne zeleně. Číslice displeje mají světlý odstín barvy palety,
 tlačítka písmo tlačítek (Settings → Fonts → Buttons). Píše se i
 z klávesnice (`,` i `.` je desetinná čárka; funguje i `2π`, `3(4+1)`, `200*15%`). Displej může mít **digitální
 písmo** jako opravdová kalkulačka: Settings → Look → *Calculator display* → Digital (písmo DSEG, `media-fonts/dseg`
@@ -723,7 +734,10 @@ jen se na ni přepne (*Open places in a new tab* vypnuto: v aktuální záložce
 - **Button set** (sada tlačítek, horní řádek) přepíná hotové sady: *Simple* (jedna banka 4 × 8, sada nového
   uživatele), *By category* (podle kategorií), *By Author* (autorovy vlastní banky, 7 × 10) a *Mine* (moje).
   Vlastní banky se před výběrem jiné sady uloží do `buttons-mine.conf`, takže *Mine* je vrátí; úprava tlačítka
-  hotové sady z ní udělá Mine.
+  hotové sady z ní udělá Mine. Sada s sebou přinese i písma: *Simple* systémová, *By Author* autorova (Roboto
+  Condensed pro seznamy, tlačítka, záložky a spodní lištu, JetBrains Mono pro editor; USE flag `fonts`; nenainstalované
+  písmo nahradí systémové), *Mine* ta uložená s ní; *By category* je nechá. Settings → Look → *All fonts at once*
+  nastaví jedno písmo pro seznamy, tlačítka, záložky a spodní lištu najednou (neproporcionální písmo editoru zůstane).
 - Funkce `buttons_editor` otevře tuhle stránku z tlačítka ve vlastním okně (parametr: velikost, např. `1400x1000`; prázdný = 2100x1310, na menší obrazovce menší).
 - **Find** (v horním řádku vedle bank): hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený
   rámeček, seznam pod polem ukazuje, kde jsou (klik tam skočí).

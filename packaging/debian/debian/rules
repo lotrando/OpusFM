@@ -7,4 +7,4 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 override_dh_auto_configure:
 	dh_auto_configure -- -Dsourceview=enabled -Dmpv=enabled -Dlibsecret=enabled \
 		-Dtaglib=enabled -Dtox=enabled -Dtorrent=enabled -Dgithub=enabled \
-		-Dclaude=enabled -Dwebkit=enabled -Dvte=enabled
+		-Dclaude=enabled -Dwebkit=enabled -Dvte=enabled -Dshare=enabled
