@@ -663,15 +663,15 @@ void open(GtkWindow *parent) {
         if (!g_docked && g_dock_saver) g_dock_saver(true);           // docked now: the next one opens docked too
         g_docked = true;
         // the display over the side column, the keys two by two over each button of the grid below, "Calculator" (the
-        // window again) beside the close key at the right
+        // window again, an Undock arrow) beside the close key at the right
         // (placed on a GtkFixed by place_face, again whenever the columns move)
         GtkWidget *fx = gtk_fixed_new();
         gtk_widget_set_hexpand(fx, TRUE);
         GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-        GtkWidget *back = gtk_button_new_with_label("Calculator");
+        GtkWidget *back = gtk_button_new_from_icon_name("go-up-symbolic");   // Undock: the arrow of the docked player
         gtk_widget_add_css_class(back, "calc-chip-key");
         gtk_widget_set_focusable(back, FALSE);
-        gtk_widget_set_tooltip_text(back, "The calculator in its own window");
+        gtk_widget_set_tooltip_text(back, "Undock: the calculator in its own window");
         g_signal_connect(back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
             taskbar::restore(GTK_WINDOW(static_cast<Calc *>(p)->win));
         }), cc);
