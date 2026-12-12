@@ -8046,6 +8046,11 @@ void on_app_activate(GtkApplication *app, gpointer) {
             std::string err;
             bcfg::save(g_state.buttons, &err);
         });
+        calc::set_docked(early.calc_docked == "1", [](bool on) {   // docked or a window: the next one opens so
+            g_state.buttons.calc_docked = on ? "1" : "";
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
         taskbar::set_chip_width(std::atoi(early.chip_width.c_str()));
         toxpane::set_call_bar_shown(early.tox_call_bar != "0");
         toxpane::set_received(early.tox_received, early.tox_per_contact == "1");

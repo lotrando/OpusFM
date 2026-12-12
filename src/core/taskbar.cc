@@ -28,7 +28,8 @@ void ensure_css() {
         ".task-bar { padding: 3px 4px 0 4px; }"   /* the same edge as the buttons below; 3 px as between them (below: dock_gap) */
         ".task-chip { padding: 4px 12px; }"   /* the theme's button (as the buttons of the bar); main.cc adds their height and font */
         ".task-chip progressbar trough, .task-chip progressbar progress { min-height: 6px; border-radius: 3px; }"
-        ".task-chip .task-pct { font-feature-settings: \"tnum\"; opacity: 0.8; }");
+        ".task-chip .task-pct { font-feature-settings: \"tnum\"; opacity: 0.8; }"
+        ".task-chip.task-face { padding: 0 4px 0 0; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -43,7 +44,10 @@ void update_visible() {
         g_filler = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         g_object_ref_sink(g_filler);
     }
-    bool want = n == 1;
+    bool face = false;                                   // a chip with its own face (the docked calculator): whole width
+    for (GtkWidget *c = gtk_widget_get_first_child(g_host); c; c = gtk_widget_get_next_sibling(c))
+        if (c != g_filler && gtk_widget_has_css_class(c, "task-face")) face = true;
+    bool want = n == 1 && !face;
     if (want != (gtk_widget_get_parent(g_filler) == g_host)) {
         if (want) gtk_box_append(GTK_BOX(g_host), g_filler);
         else gtk_box_remove(GTK_BOX(g_host), g_filler);
@@ -96,8 +100,13 @@ void restore(GtkWindow *win) {
 
 void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     if (!g_host || !win || chip_of(win)) return;
-    GtkWidget *chip = gtk_button_new();
+    using Face = GtkWidget *(*)(GtkWindow *);
+    auto face = reinterpret_cast<Face>(g_object_get_data(G_OBJECT(win), "task-face"));
+    // a window with its own face (the calculator: a display and keys to go on counting) gets a row, not one button:
+    // only its name brings the window back
+    GtkWidget *chip = face ? gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) : gtk_button_new();
     gtk_widget_add_css_class(chip, "task-chip");
+    if (face) gtk_widget_add_css_class(chip, "task-face");
     gtk_widget_set_focusable(chip, FALSE);
     gtk_widget_set_tooltip_text(chip, (title + "\nClick: show the window again").c_str());
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -118,18 +127,24 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     gtk_widget_add_css_class(pct, "task-pct");
     gtk_label_set_width_chars(GTK_LABEL(pct), 5);
     gtk_label_set_xalign(GTK_LABEL(pct), 1.0f);
-    gtk_box_append(GTK_BOX(box), name);
-    // a window may show something of its own instead of the bar (the calculator: its last number on a small display)
-    using Face = GtkWidget *(*)(GtkWindow *);
-    if (auto face = reinterpret_cast<Face>(g_object_get_data(G_OBJECT(win), "task-face"))) {
+    if (face) {
+        GtkWidget *back = gtk_button_new();
+        gtk_widget_add_css_class(back, "flat");
+        gtk_widget_set_focusable(back, FALSE);
+        gtk_widget_set_tooltip_text(back, "Show the window again");
+        gtk_button_set_child(GTK_BUTTON(back), name);
+        g_signal_connect(back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) { restore(GTK_WINDOW(w)); }), win);
+        gtk_box_append(GTK_BOX(chip), back);
         GtkWidget *f = face(win);
         gtk_widget_set_hexpand(f, TRUE);
-        gtk_box_append(GTK_BOX(box), f);
+        gtk_box_append(GTK_BOX(chip), f);
+        g_object_unref(g_object_ref_sink(box));
     } else {
+        gtk_box_append(GTK_BOX(box), name);
         gtk_box_append(GTK_BOX(box), mini);
         gtk_box_append(GTK_BOX(box), pct);
+        gtk_button_set_child(GTK_BUTTON(chip), box);
     }
-    gtk_button_set_child(GTK_BUTTON(chip), box);
     g_object_set_data(G_OBJECT(chip), "mini", mini);
     g_object_set_data(G_OBJECT(chip), "pct", pct);
     if (bar) {
@@ -139,7 +154,7 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
             follow(GTK_WIDGET(c), GTK_WIDGET(b));
         }), chip, G_CONNECT_DEFAULT);
     }
-    g_signal_connect(chip, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) { restore(GTK_WINDOW(w)); }), win);
+    if (!face) g_signal_connect(chip, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) { restore(GTK_WINDOW(w)); }), win);
     g_object_set_data(G_OBJECT(win), "task-chip", chip);
     if (!g_object_get_data(G_OBJECT(win), "task-watch")) {   // the window ends (the job is done): its chip too
         g_object_set_data(G_OBJECT(win), "task-watch", GINT_TO_POINTER(1));

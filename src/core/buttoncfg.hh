@@ -90,6 +90,7 @@ struct Config {
     std::string module_path;                        // "replace" = a folder opened over a module replaces it (default: a new tab)
     std::string calc_detail;                        // "1" = the calculator shows the whole expression and the result while typing
     std::string calc_font;                          // "digital" = the calculator's display in DSEG ("" = the system's)
+    std::string calc_docked;                        // "1" = the calculator opens docked in the strip of the main window
     std::string calc_lcd;                           // the colour of the digital display: "" green, yellow, red, blue
     std::string show_keys;                          // "1" = a small sign shows each shortcut used (to learn them)
     std::string settings_desc, settings_tips;       // Settings: "0" = no descriptions under the options / no help on hover

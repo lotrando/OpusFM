@@ -21,6 +21,9 @@ void set_lcd(const std::string &color);
 // The display: simple (like a pocket calculator: the number typed or the result big, the expression small above it)
 // or detailed (the whole expression, the result while typing). The switch in the calculator's head calls `saver`.
 void set_detailed(bool on, void (*saver)(bool));
+// Docked (in the strip of the main window, across its width, like the docked player) or a window of its own: the
+// last way is kept (`saver`) and the next calculator opens so.
+void set_docked(bool on, void (*saver)(bool));
 bool digital_font_installed();
 
 // The value of an expression ("2*sin(30)+1"); ok false = it cannot be computed. degrees: sin / cos / tan take degrees.

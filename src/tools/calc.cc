@@ -164,6 +164,7 @@ std::string format(double v) {
 struct Calc {
     GtkWidget *win = nullptr, *entry = nullptr, *preview = nullptr, *history = nullptr, *sci = nullptr, *degbtn = nullptr;
     GtkWidget *disp = nullptr, *big = nullptr;     // the display; its big line (the simple display)
+    GtkWidget *chip_num = nullptr;                 // the number on the chip of the minimised window (or null)
     bool deg = true;
     bool result = false;                           // the simple display shows a result ("=" was pressed, nothing typed since)
     bool in_equals = false;
@@ -358,6 +359,21 @@ void press(Calc *c, const std::string &what) {
     gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
 }
 
+// The chip of the minimised window shows what the display shows (the number typed, or the result).
+void chip_show(Calc *c) {
+    if (!c->chip_num) return;
+    std::string v;
+    if (!g_detailed) {
+        update_simple(c);
+        v = gtk_label_get_text(GTK_LABEL(c->big));
+        std::string h = gtk_label_get_text(GTK_LABEL(c->history));
+        if (!c->result && !h.empty()) v = h + " " + v;              // "36 × 2": the expression so far too
+    } else {
+        v = gtk_editable_get_text(GTK_EDITABLE(c->entry));
+    }
+    gtk_label_set_text(GTK_LABEL(c->chip_num), v.empty() ? "0" : v.c_str());
+}
+
 GtkWidget *key(Calc *c, const char *label, const char *what, const char *css, const char *tip = nullptr) {
     GtkWidget *b = gtk_button_new_with_label(label);
     gtk_widget_add_css_class(b, "calc-key");
@@ -416,7 +432,9 @@ void ensure_css() {
         ".calc-head { padding: 6px 8px; min-height: 34px; }"
         /* the chip of a minimised calculator: a small display with the number */
         ".calc-display.calc-chip { padding: 0 8px; border-radius: 4px; }"
-        ".calc-chip-num { font-family: \"DSEG7 Classic\", \"DSEG14 Classic\", monospace; font-size: 11pt; }"
+        ".calc-chip-num { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; font-size: 11pt; }"
+        ".calc-chip-key { min-width: 30px; min-height: 0; padding: 0 2px; margin: 2px 0; font-size: 12pt; font-weight: 600;"
+        "  border-radius: 6px; }"
         ".calc-display.digital .calc-big.calc-ghost { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
@@ -523,6 +541,13 @@ void set_lcd(const std::string &color) {
     g_lcd = color == "yellow" || color == "red" || color == "blue" ? color : "green";
 }
 
+bool g_docked = false;
+void (*g_dock_saver)(bool) = nullptr;
+void set_docked(bool on, void (*saver)(bool)) {
+    g_docked = on;
+    g_dock_saver = saver;
+}
+
 void set_detailed(bool on, void (*saver)(bool)) {
     g_detailed = on;
     g_detail_saver = saver;
@@ -587,28 +612,59 @@ void open(GtkWindow *parent) {
     g_object_set_data(G_OBJECT(c->win), "calc", c);
     g_object_set_data(G_OBJECT(c->win), "task-face", reinterpret_cast<gpointer>(+[](GtkWindow *w) -> GtkWidget * {
         auto *cc = static_cast<Calc *>(g_object_get_data(G_OBJECT(w), "calc"));
-        std::string v;
-        if (!g_detailed) v = gtk_label_get_text(GTK_LABEL(cc->big));
-        else {
-            v = gtk_label_get_text(GTK_LABEL(cc->preview));
-            if (v.empty()) v = gtk_editable_get_text(GTK_EDITABLE(cc->entry));
-        }
-        if (v.empty()) v = "0";
+        if (!g_docked && g_dock_saver) g_dock_saver(true);           // docked now: the next one opens docked too
+        g_docked = true;
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
         GtkWidget *lcd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         for (const char *k : {"calc-display", "digital", "calc-chip"}) gtk_widget_add_css_class(lcd, k);
         gtk_widget_add_css_class(lcd, ("lcd-" + g_lcd).c_str());
-        GtkWidget *num = gtk_label_new(v.c_str());
+        gtk_widget_set_hexpand(lcd, FALSE);
+        GtkWidget *num = gtk_label_new("");
         gtk_widget_add_css_class(num, "calc-chip-num");
         gtk_label_set_xalign(GTK_LABEL(num), 1.0f);
         gtk_label_set_ellipsize(GTK_LABEL(num), PANGO_ELLIPSIZE_START);
+        gtk_label_set_width_chars(GTK_LABEL(num), 14);
         gtk_widget_set_hexpand(num, TRUE);
         gtk_box_append(GTK_BOX(lcd), num);
-        return lcd;
+        gtk_box_append(GTK_BOX(row), lcd);
+        cc->chip_num = num;
+        g_object_add_weak_pointer(G_OBJECT(num), reinterpret_cast<gpointer *>(&cc->chip_num));
+        chip_show(cc);
+        // the basic keys beside it: one can go on counting in the strip
+        static const char *const ks[][3] = {{"C", "@C", "calc-clear"}, {"⌫", "@back", "calc-fn"},
+            {"7", "7", "calc-num"}, {"8", "8", "calc-num"}, {"9", "9", "calc-num"}, {"÷", "÷", "calc-op"},
+            {"4", "4", "calc-num"}, {"5", "5", "calc-num"}, {"6", "6", "calc-num"}, {"×", "×", "calc-op"},
+            {"1", "1", "calc-num"}, {"2", "2", "calc-num"}, {"3", "3", "calc-num"}, {"−", "-", "calc-op"},
+            {"0", "0", "calc-num"}, {".", ".", "calc-num"}, {"+", "+", "calc-op"}, {"=", "@=", "calc-eq"},
+            {"✕", "@close", "calc-fn"}};
+        for (const auto &k : ks) {
+            GtkWidget *b = gtk_button_new_with_label(k[0]);
+            for (const char *cl : {"calc-chip-key", k[2]}) gtk_widget_add_css_class(b, cl);
+            gtk_widget_set_focusable(b, FALSE);
+            gtk_widget_set_hexpand(b, TRUE);                       // across the width of the window: big keys
+            if (!strcmp(k[1], "@close")) gtk_widget_set_tooltip_text(b, "Close the calculator (it opens docked again)");
+            g_object_set_data_full(G_OBJECT(b), "what", g_strdup(k[1]), g_free);
+            g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+                auto *c = static_cast<Calc *>(p);
+                const char *what = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "what"));
+                if (!strcmp(what, "@close")) { gtk_window_destroy(GTK_WINDOW(c->win)); return; }
+                press(c, what);
+                chip_show(c);
+            }), cc);
+            gtk_box_append(GTK_BOX(row), b);
+        }
+        return row;
     }));
     GtkWidget *ctl = gtk_window_controls_new(GTK_PACK_END);
     gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(ctl), ":close");
     gtk_box_append(GTK_BOX(hb), ctl);
     gtk_window_set_titlebar(GTK_WINDOW(c->win), hb);
+    // shown again from the strip: a window of its own from now on (the next one opens so too)
+    g_signal_connect(c->win, "notify::visible", G_CALLBACK(+[](GObject *w, GParamSpec *, gpointer) {
+        if (!gtk_widget_get_visible(GTK_WIDGET(w)) || !g_docked) return;
+        g_docked = false;
+        if (g_dock_saver) g_dock_saver(false);
+    }), nullptr);
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start, gtk_widget_set_margin_end})
@@ -792,6 +848,10 @@ void open(GtkWindow *parent) {
     gtk_widget_add_controller(c->win, k);
     g_signal_connect(c->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<Calc *>(p); }), c);
     show_mode(c);
+    if (g_docked && taskbar::available()) {        // docked last time: straight into the strip
+        taskbar::minimise(GTK_WINDOW(c->win), "Calculator", nullptr);
+        return;
+    }
     gtk_window_present(GTK_WINDOW(c->win));
     gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
 }
