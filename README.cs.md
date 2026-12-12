@@ -288,6 +288,11 @@ Seznam je v `~/.config/opusfm/connections.conf`.
 
 Pokud se po připojení soubory neukážou, chybí `gvfs` s `USE=fuse` nebo neběží `gvfsd-fuse`.
 
+### Jen editor: `opusfm --edit SOUBOR…`
+
+Otevře soubory v editoru OpusFM (F4) bez správce souborů, s tvým písmem editoru a zalamováním; soubory roota uloží přes
+sudo s oknem pro heslo. Nastavení Portage ve FUGIS (fugis-portage) s ním upravuje `/etc/portage`.
+
 ### Sdílet složku přes web
 
 Malý souborový server přímo v OpusFM: nasdílíš složku po síti – do mobilu, na jiný počítač nebo do virtuálky – jedním

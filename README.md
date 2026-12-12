@@ -290,6 +290,11 @@ user, start folder and **password**.
 - **SSH keys:** *Import ssh config* turns `~/.ssh/config` into SFTP entries; `ssh` takes the key, port, user
   and ProxyJump from the config.
 
+### Only the editor: `opusfm --edit FILE…`
+
+Opens the files in the editor of OpusFM (F4) without the file manager, with your editor font and word wrap; files of
+root are saved through sudo with a password window. FUGIS's Portage settings (fugis-portage) edit `/etc/portage` with it.
+
 ### Share a folder over the web
 
 A small file server in OpusFM: share a folder over the network – to a phone, to another computer or into a virtual

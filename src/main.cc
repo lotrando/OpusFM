@@ -8142,6 +8142,53 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
 // `opusfm --askpass [prompt]`: a graphical password window for `sudo -A` (SUDO_ASKPASS). Prints the
 // typed password on stdout; exit code 1 when cancelled.
+// opusfm --edit FILE…: only the editor of OpusFM (F4), each file in its own window; OpusFM's editor font and word
+// wrap; root files are saved through sudo (the password window). Used by fugis-portage for /etc/portage.
+int run_edit_cli(int n, char **files) {
+    static std::vector<std::string> paths;
+    for (int i = 0; i < n; ++i) {
+        char *abs = g_canonicalize_filename(files[i], nullptr);
+        paths.push_back(abs);
+        g_free(abs);
+    }
+    if (paths.empty()) {
+        std::fprintf(stderr, "usage: opusfm --edit FILE…\n");
+        return 2;
+    }
+    GtkApplication *app = gtk_application_new("org.example.OpusFM.Editor", G_APPLICATION_NON_UNIQUE);
+    g_signal_connect(app, "activate", G_CALLBACK(+[](GApplication *a, gpointer) {
+        bcfg::Config c;
+        bcfg::load(c);
+        textedit::set_wrap(c.text_wrap == "1");
+        std::string css;
+        if (std::string f = font_css(c.font_code); !f.empty())
+            css += "textview.opusfm-code, textview.opusfm-code text { " + f + " }\n";
+        if (!c.ui_caret.empty()) css += "textview, textview text { caret-color: " + c.ui_caret + "; }\n";
+        if (!css.empty()) {
+            GtkCssProvider *cp = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(cp, css.c_str());
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(cp);
+        }
+        GtkIconTheme *th = gtk_icon_theme_get_for_display(gdk_display_get_default());
+#ifdef OPUSFM_DOCDIR
+        gtk_icon_theme_add_search_path(th, OPUSFM_DOCDIR "/icons");
+#endif
+        gtk_icon_theme_add_search_path(th, "/usr/share/opusfm/icons");
+        for (const auto &p : paths) textedit::open(nullptr, p, true);
+        g_application_hold(a);                        // the editor windows are not the application's: it waits for them
+        g_timeout_add(500, [](gpointer app) -> gboolean {
+            if (g_list_model_get_n_items(gtk_window_get_toplevels()) > 0) return G_SOURCE_CONTINUE;
+            g_application_release(G_APPLICATION(app));
+            return G_SOURCE_REMOVE;
+        }, a);
+    }), nullptr);
+    int status = g_application_run(G_APPLICATION(app), 1, files - 2);
+    g_object_unref(app);
+    return status;
+}
+
 int run_askpass(const char *prompt) {
     gtk_init();
     struct Ctx { GMainLoop *loop; GtkWidget *entry; bool ok; };
@@ -8327,6 +8374,7 @@ int main(int argc, char **argv) {
     // WebKit draws by a timer, not by the vblank of a monitor (which may disconnect in its sleep)
     g_setenv("WEBKIT_FORCE_VBLANK_TIMER", "1", FALSE);
     if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
+    if (argc > 1 && std::string(argv[1]) == "--edit") return run_edit_cli(argc - 2, argv + 2);
     if (argc > 1 && std::string(argv[1]) == "--version") {
         std::printf("OpusFM %s\n", OPUSFM_VERSION);
         return 0;
