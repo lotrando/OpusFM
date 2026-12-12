@@ -613,9 +613,16 @@ void place_face(GtkWidget *fx) {
     }
 }
 
+static Calc *g_open_calc = nullptr;              // only one calculator: the button again shows the open one
+
 void open(GtkWindow *parent) {
+    if (g_open_calc) {                             // open already: docked stays docked, a window comes to the front
+        if (gtk_widget_get_visible(g_open_calc->win)) gtk_window_present(GTK_WINDOW(g_open_calc->win));
+        return;
+    }
     ensure_css();
     auto *c = new Calc;
+    g_open_calc = c;
     c->win = gtk_window_new();
     gtk_window_set_title(GTK_WINDOW(c->win), "Calculator");
     if (parent) gtk_window_set_transient_for(GTK_WINDOW(c->win), parent);
@@ -910,7 +917,10 @@ void open(GtkWindow *parent) {
         return FALSE;
     }), c);
     gtk_widget_add_controller(c->win, k);
-    g_signal_connect(c->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<Calc *>(p); }), c);
+    g_signal_connect(c->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) {
+        if (g_open_calc == p) g_open_calc = nullptr;
+        delete static_cast<Calc *>(p);
+    }), c);
     show_mode(c);
     if (g_docked && taskbar::available()) {        // docked last time: straight into the strip
         taskbar::minimise(GTK_WINDOW(c->win), "Calculator", nullptr);
