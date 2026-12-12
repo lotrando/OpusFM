@@ -482,7 +482,9 @@ login with a key). The last connections are remembered (▾ next to the address)
 **Terminals in a tab** (Settings → Services → Terminal, needs `vte`): terminals open in a tab of the lister, with a bar
 on top: copy, paste, find, smaller / bigger text, clear, a new terminal, and the folder: the
 tab shows the files again, in the folder the terminal is in (while a program runs there, in a new tab). **F5** writes
-the full paths of the selected files on the command line. The right button opens a menu, Ctrl+click opens a link, dropped files write their names. All keys belong to
+the full paths of the selected files on the command line. **Terminal Here** (Ctrl+Shift+T) opens the terminal in the
+same tab over its list, like Ctrl+O of Midnight Commander: when the shell ends (`exit`, Ctrl+D) the list comes back,
+in the folder the shell was in last. The right button opens a menu, Ctrl+click opens a link, dropped files write their names. All keys belong to
 the program in the terminal (Tab, Esc, F-keys; F5 while a program runs) except Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
 other lister) and Ctrl + wheel. The colors and the font are those of kitty. Quitting OpusFM ends what runs there.
 

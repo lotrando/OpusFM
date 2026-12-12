@@ -13,7 +13,7 @@ bool is_term(const std::string &pk) {
 
 namespace termpane {
 bool available() { return false; }
-void run_next(const std::vector<std::string> &, const std::string &, bool) {}
+void run_next(const std::vector<std::string> &, const std::string &, bool, bool) {}
 GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
 std::string folder(FilePanel *) { return ""; }
 void insert(FilePanel *, const std::vector<std::string> &) {}
@@ -55,9 +55,12 @@ struct View {
     GPid pid = 0;
     guint tick = 0;
     bool gone = false;                               // the program has ended
+    bool in_place = false;                           // Terminal Here: back to the list when the shell ends
+    std::string last_dir;                            // … in this folder (the shell's, followed while it runs)
+    guint follow = 0;
 };
 
-struct Pending { std::vector<std::string> argv; std::string title; bool keep = false, set = false; };
+struct Pending { std::vector<std::string> argv; std::string title; bool keep = false, set = false, in_place = false; };
 Pending g_next;
 Hooks g_hooks;
 
@@ -380,6 +383,28 @@ void close_later(View *v) {
     }, g_object_ref(v->root), g_object_unref);
 }
 
+// Terminal Here: the folder the shell is in, followed often (when it ends, /proc tells nothing any more); the
+// shell's own word first when it gives it (OSC 7: oh-my-zsh, vte.sh)
+void follow_dir(View *v) {
+    if (v->gone) return;
+    std::string d;
+    if (const char *u = vte_terminal_get_current_directory_uri(T(v)))
+        if (gchar *p = g_filename_from_uri(u, nullptr, nullptr)) { d = p; g_free(p); }
+    if (d.empty() && v->pid) d = link_of("/proc/" + std::to_string(v->pid) + "/cwd");
+    if (!d.empty() && g_file_test(d.c_str(), G_FILE_TEST_IS_DIR)) v->last_dir = d;
+}
+
+// The shell of Terminal Here ended: the list again, in the folder it was in last.
+void back_to_list(View *v) {
+    if (v->follow) { g_source_remove(v->follow); v->follow = 0; }
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer w) -> gboolean {
+        auto *v = static_cast<View *>(g_object_get_data(G_OBJECT(w), "term-view"));
+        if (v && gtk_widget_get_parent(v->root) && g_hooks.to_list)
+            g_hooks.to_list(v->panel, v->last_dir.empty() ? v->start_dir : v->last_dir, false);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(v->root), g_object_unref);
+}
+
 using Act = void (*)(View *);
 
 GtkWidget *button(View *v, const char *icon, const char *tip, Act act) {
@@ -571,8 +596,8 @@ bool available() { return true; }
 
 void setup(Hooks h) { g_hooks = std::move(h); }
 
-void run_next(const std::vector<std::string> &argv, const std::string &title, bool keep_open) {
-    g_next = {argv, title, keep_open, true};
+void run_next(const std::vector<std::string> &argv, const std::string &title, bool keep_open, bool in_place) {
+    g_next = {argv, title, keep_open, true, in_place};
 }
 
 std::string folder(FilePanel *panel) {
@@ -615,6 +640,10 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     v->panel = panel;
     v->start_dir = pk.size() > strlen(kPrefix) + 1 ? pk.substr(strlen(kPrefix) + 1) : "";
     if (!g_file_test(v->start_dir.c_str(), G_FILE_TEST_IS_DIR)) v->start_dir = g_get_home_dir();
+    v->in_place = job.in_place;
+    v->last_dir = v->start_dir;
+    if (v->in_place)
+        v->follow = g_timeout_add(250, +[](gpointer p) -> gboolean { follow_dir(static_cast<View *>(p)); return G_SOURCE_CONTINUE; }, v);
     if (!job.argv.empty()) {
         v->fixed_title = job.title;
         std::vector<std::string> a = job.argv;
@@ -761,7 +790,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         auto *v = static_cast<View *>(p);
         v->gone = true;
         v->pid = 0;
-        close_later(v);
+        if (v->in_place) back_to_list(v);
+        else close_later(v);
     }), v);
     // shown: the colours of now (the palette may have changed), the folder and the program every second
     g_signal_connect(v->root, "map", G_CALLBACK(+[](GtkWidget *, gpointer p) {
@@ -779,6 +809,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     g_signal_connect(v->root, "destroy", G_CALLBACK(+[](GtkWidget *r, gpointer p) {
         auto *v = static_cast<View *>(p);
         if (v->tick) g_source_remove(v->tick);
+        if (v->follow) g_source_remove(v->follow);
         if (v->menu) gtk_widget_unparent(v->menu);
         g_object_set_data(G_OBJECT(r), "term-view", nullptr);
         g_signal_handlers_disconnect_by_data(v->term, v);

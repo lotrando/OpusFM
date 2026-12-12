@@ -5712,7 +5712,17 @@ void setup_terminals() {
 }
 
 // A terminal in the folder of the active panel: your login shell (e.g. zsh).
-void open_terminal() { termwin::open(active_panel().window(), active_dir_path(), {}, "Terminal", false); }
+// With terminals in a tab (Settings → Services → Terminal): Terminal Here stands in the tab over its list, and
+// when the shell ends (exit, Ctrl+D) the list comes back in the folder the shell was in (like Ctrl+O of mc).
+void open_terminal() {
+    FilePanel &p = active_panel();
+    if (g_state.buttons.term_tab == "1" && termpane::available() && g_state.win && !p.is_chat()) {
+        termpane::run_next({}, "", false, true);
+        p.open_chat(std::string(termpane::kPrefix) + ":" + active_dir_path());
+        return;
+    }
+    termwin::open(p.window(), active_dir_path(), {}, "Terminal", false);
+}
 
 // The same as root: sudo asks for the password in the terminal; the shell stays in the folder of the active lister.
 void open_terminal_root() {

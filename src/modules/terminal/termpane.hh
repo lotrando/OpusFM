@@ -20,7 +20,9 @@ bool is_term(const std::string &pk);
 bool available();                                   // false: built without VTE
 
 // The next created tab runs argv instead of the shell. keep_open: the output stays until Enter is pressed.
-void run_next(const std::vector<std::string> &argv, const std::string &title, bool keep_open);
+// in_place: Terminal Here – the terminal stands in the tab over its list; when the shell ends, the list comes back
+// in the folder the shell was in last (like Ctrl+O of Midnight Commander).
+void run_next(const std::vector<std::string> &argv, const std::string &title, bool keep_open, bool in_place = false);
 GtkWidget *create(FilePanel *panel, const std::string &pk);
 
 std::string folder(FilePanel *panel);               // the current folder of the shell ("" = not a terminal)

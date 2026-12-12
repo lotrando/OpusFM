@@ -477,7 +477,9 @@ s tlačítky *Connect* a *End* (ptá se bez hesla, potřebuje přihlášení kl�
 **Terminály v záložce** (Settings → Services → Terminal, USE `vte`): terminál se otevře v záložce listeru a nahoře má
 lištu: kopírovat, vložit, hledat, menší / větší písmo, vyčistit, nový terminál a složka: záložka
 ukáže zase soubory, a to ve složce, kde je terminál (když v něm něco běží, otevře se v nové záložce). **F5** vloží do
-příkazové řádky celé cesty označených souborů.
+příkazové řádky celé cesty označených souborů. **Terminal Here** (Ctrl+Shift+T) otevře terminál přímo v téže záložce
+místo seznamu, jako Ctrl+O v Midnight Commanderu: když shell skončí (`exit`, Ctrl+D), vrátí se seznam, a to ve složce,
+kde byl shell naposledy.
 Pravé tlačítko otevře nabídku, Ctrl+klik otevře odkaz, přetažené soubory napíšou svá jména. Všechny klávesy patří
 programu v terminálu (Tab, Esc, F-klávesy; F5 jen když v něm něco běží) kromě Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (záložky), Ctrl+Tab (druhý
 lister) a Ctrl + kolečko. Barvy a písmo má z kitty. Zavřením OpusFM skončí i to, co v terminálech běží.
