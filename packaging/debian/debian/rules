@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@ --buildsystem=meson
+
+override_dh_auto_configure:
+	dh_auto_configure -- -Dsourceview=enabled -Dmpv=enabled -Dlibsecret=enabled \
+		-Dtaglib=enabled -Dtox=enabled -Dtorrent=enabled -Dgithub=enabled \
+		-Dclaude=enabled -Dwebkit=enabled -Dvte=enabled

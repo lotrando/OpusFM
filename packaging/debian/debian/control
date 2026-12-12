@@ -1,0 +1,36 @@
+Source: opusfm
+Section: utils
+Priority: optional
+Maintainer: Miroslav Klika (lotrando) <miroslav.klika@seznam.cz>
+Build-Depends: debhelper-compat (= 13),
+ meson,
+ ninja-build,
+ pkgconf,
+ libgtk-4-dev (>= 4.12),
+ libmpv-dev,
+ libtag-dev (>= 2.0),
+ zlib1g-dev,
+ libsecret-1-dev,
+ libgtksourceview-5-dev,
+ libtoxcore-dev,
+ libpipewire-0.3-dev (>= 0.3.50),
+ libsoup-3.0-dev,
+ libqrencode-dev,
+ libjson-glib-dev (>= 1.6),
+ libwebkitgtk-6.0-dev,
+ libvte-2.91-gtk4-dev (>= 0.76)
+Standards-Version: 4.7.0
+Homepage: https://opusfm.works
+Rules-Requires-Root: no
+
+Package: opusfm
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: git, gvfs-backends, ffmpeg, curl, fonts-noto-color-emoji
+Suggests: avfs, yt-dlp, cdparanoia, xorriso, transmission-daemon
+Description: Modern GTK dual-panel file manager inspired by Directory Opus
+ OpusFM is a dual-panel file manager for GTK 4 with a grid of configurable
+ buttons, tabs, a built-in viewer and editor, a music and video player,
+ audio CD ripping, tag editing, HTML preview, a terminal in a tab, Git
+ functions, servers (SFTP, FTP, SMB, WebDAV through gvfs), Tox chat,
+ Transmission torrents, GitHub repositories and Claude as an assistant.
