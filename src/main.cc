@@ -8046,6 +8046,34 @@ void on_app_activate(GtkApplication *app, gpointer) {
             std::string err;
             bcfg::save(g_state.buttons, &err);
         });
+        calc::set_column_probe([](GtkWidget *rel, calc::Columns &out) -> bool {
+            if (!g_state.bar || !g_path_col || !rel) return false;
+            GtkWidget *grid = g_state.bar->widget();
+            auto span = [rel](GtkWidget *w, int &x, int &wd) {
+                graphene_rect_t r;
+                if (!gtk_widget_get_visible(w) || !gtk_widget_compute_bounds(w, rel, &r)) return false;
+                x = static_cast<int>(std::lround(r.origin.x)); wd = static_cast<int>(std::lround(r.size.width));
+                return wd > 0;
+            };
+            int gx, gw, px, pw, mx, mw;
+            if (!span(grid, gx, gw) || !span(g_path_col, px, pw)) return false;
+            out.side_x = px; out.side_w = pw;
+            if (g_media_col && span(g_media_col, mx, mw)) {   // the media column beside it: the side covers both
+                int a = std::min(px, mx), b = std::max(px + pw, mx + mw);
+                out.side_x = a; out.side_w = b - a;
+            }
+            int n = std::max(1, bar_cols()), gap = 3;           // the button grid: equal columns, 3 px apart (buttonbar.cc)
+            double cw = (gw - gap * (n - 1)) / static_cast<double>(n);
+            out.grid.clear();
+            for (int i = 0; i < n; ++i) {
+                int x0 = gx + static_cast<int>(std::lround(i * (cw + gap)));
+                int x1 = gx + static_cast<int>(std::lround(i * (cw + gap) + cw));
+                out.grid.push_back({x0, x1 - x0});
+            }
+            out.height = std::max(24, static_cast<int>(std::lround((gtk_widget_get_height(grid) - gap * (bar_rows() - 1)) /
+                                                                  static_cast<double>(std::max(1, bar_rows())))));
+            return true;
+        });
         calc::set_docked(early.calc_docked == "1", [](bool on) {   // docked or a window: the next one opens so
             g_state.buttons.calc_docked = on ? "1" : "";
             std::string err;

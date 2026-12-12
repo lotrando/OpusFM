@@ -29,7 +29,7 @@ void ensure_css() {
         ".task-chip { padding: 4px 12px; }"   /* the theme's button (as the buttons of the bar); main.cc adds their height and font */
         ".task-chip progressbar trough, .task-chip progressbar progress { min-height: 6px; border-radius: 3px; }"
         ".task-chip .task-pct { font-feature-settings: \"tnum\"; opacity: 0.8; }"
-        ".task-chip.task-face { padding: 0 4px 0 0; }");
+        ".task-chip.task-face { padding: 0; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -127,18 +127,12 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     gtk_widget_add_css_class(pct, "task-pct");
     gtk_label_set_width_chars(GTK_LABEL(pct), 5);
     gtk_label_set_xalign(GTK_LABEL(pct), 1.0f);
-    if (face) {
-        GtkWidget *back = gtk_button_new();
-        gtk_widget_add_css_class(back, "flat");
-        gtk_widget_set_focusable(back, FALSE);
-        gtk_widget_set_tooltip_text(back, "Show the window again");
-        gtk_button_set_child(GTK_BUTTON(back), name);
-        g_signal_connect(back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer w) { restore(GTK_WINDOW(w)); }), win);
-        gtk_box_append(GTK_BOX(chip), back);
+    if (face) {                                          // the face is the whole chip, with its own way back
         GtkWidget *f = face(win);
         gtk_widget_set_hexpand(f, TRUE);
         gtk_box_append(GTK_BOX(chip), f);
         g_object_unref(g_object_ref_sink(box));
+        g_object_unref(g_object_ref_sink(name));
     } else {
         gtk_box_append(GTK_BOX(box), name);
         gtk_box_append(GTK_BOX(box), mini);

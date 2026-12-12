@@ -4,6 +4,7 @@
 #include "calc.hh"
 #include "taskbar.hh"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -433,8 +434,7 @@ void ensure_css() {
         /* the chip of a minimised calculator: a small display with the number */
         ".calc-display.calc-chip { padding: 0 8px; border-radius: 4px; }"
         ".calc-chip-num { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; font-size: 11pt; }"
-        ".calc-chip-key { min-width: 30px; min-height: 0; padding: 0 2px; margin: 2px 0; font-size: 12pt; font-weight: 600;"
-        "  border-radius: 6px; }"
+        ".calc-chip-key { min-width: 0; min-height: 0; padding: 0 2px; margin: 0; font-weight: 600; }"
         ".calc-display.digital .calc-big.calc-ghost { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         ".calc-key { min-height: 46px; min-width: 56px; font-size: 14pt; border-radius: 8px; }"
         ".calc-num { background: alpha(currentColor, 0.10); }"
@@ -565,6 +565,54 @@ bool digital_font_installed() {
     return found;
 }
 
+bool (*g_probe)(GtkWidget *, Columns &) = nullptr;
+void set_column_probe(bool (*probe)(GtkWidget *, Columns &)) { g_probe = probe; }
+
+// The docked face on its GtkFixed: the head over the side column, the keys in pairs over the grid's columns (or,
+// when that is not known, spread evenly). Only when the columns changed.
+void place_face(GtkWidget *fx) {
+    Columns cols;
+    int fw = gtk_widget_get_width(fx);
+    if (fw <= 0) return;
+    if (!g_probe || !g_probe(fx, cols) || cols.grid.empty()) {
+        cols = Columns{};
+        int side = std::max(200, fw / 5);
+        cols.side_x = 0; cols.side_w = side;
+        int n = 10, gap = 3, cw = (fw - side - gap * n) / n;
+        for (int i = 0; i < n; ++i) cols.grid.push_back({side + gap + i * (cw + gap), cw});
+    }
+    std::string key = std::to_string(cols.side_x) + "," + std::to_string(cols.side_w) + "," + std::to_string(cols.height);
+    for (auto &g : cols.grid) key += ";" + std::to_string(g.first) + "," + std::to_string(g.second);
+    auto *last = static_cast<std::string *>(g_object_get_data(G_OBJECT(fx), "placed"));
+    if (last && *last == key) return;
+    g_object_set_data_full(G_OBJECT(fx), "placed", new std::string(key), [](gpointer p) { delete static_cast<std::string *>(p); });
+    int h = cols.height > 0 ? cols.height : 30;
+    GtkWidget *child = gtk_widget_get_first_child(fx);              // the head first, then the keys in order
+    gtk_widget_set_size_request(child, cols.side_w, h);
+    gtk_fixed_move(GTK_FIXED(fx), child, cols.side_x, 0);
+    std::vector<GtkWidget *> keys;
+    for (GtkWidget *k = gtk_widget_get_next_sibling(child); k; k = gtk_widget_get_next_sibling(k)) keys.push_back(k);
+    size_t slots = cols.grid.size() * 2, n = keys.size();
+    for (size_t i = 0; i < n; ++i) {
+        // two keys over a button; fewer columns than needed: the keys share the width of the grid evenly
+        int x, w;
+        if (slots >= n) {
+            size_t slot = i + 1 == n ? slots - 1 : i;                  // the close key at the very right
+            auto [cx, cw] = cols.grid[slot / 2];
+            int half = (cw - 3) / 2;
+            x = slot % 2 ? cx + cw - half : cx;
+            w = half;
+        } else {
+            int gx = cols.grid.front().first, gw = cols.grid.back().first + cols.grid.back().second - gx;
+            int kw = (gw - 3 * (static_cast<int>(n) - 1)) / static_cast<int>(n);
+            x = gx + static_cast<int>(i) * (kw + 3);
+            w = kw;
+        }
+        gtk_widget_set_size_request(keys[i], std::max(10, w), h);
+        gtk_fixed_move(GTK_FIXED(fx), keys[i], x, 0);
+    }
+}
+
 void open(GtkWindow *parent) {
     ensure_css();
     auto *c = new Calc;
@@ -614,41 +662,45 @@ void open(GtkWindow *parent) {
         auto *cc = static_cast<Calc *>(g_object_get_data(G_OBJECT(w), "calc"));
         if (!g_docked && g_dock_saver) g_dock_saver(true);           // docked now: the next one opens docked too
         g_docked = true;
-        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        // the name (a click: the window again) and the display over the side column, the keys two by two over each
+        // button of the grid below (placed on a GtkFixed by place_face, again whenever the columns move)
+        GtkWidget *fx = gtk_fixed_new();
+        gtk_widget_set_hexpand(fx, TRUE);
+        GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        GtkWidget *back = gtk_button_new_with_label("Calculator");
+        gtk_widget_add_css_class(back, "calc-chip-key");
+        gtk_widget_set_focusable(back, FALSE);
+        gtk_widget_set_tooltip_text(back, "The calculator in its own window");
+        g_signal_connect(back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+            taskbar::restore(GTK_WINDOW(static_cast<Calc *>(p)->win));
+        }), cc);
+        gtk_box_append(GTK_BOX(head), back);
         GtkWidget *lcd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         for (const char *k : {"calc-display", "digital", "calc-chip"}) gtk_widget_add_css_class(lcd, k);
         gtk_widget_add_css_class(lcd, ("lcd-" + g_lcd).c_str());
-        gtk_widget_set_hexpand(lcd, FALSE);
+        gtk_widget_set_hexpand(lcd, TRUE);
         GtkWidget *num = gtk_label_new("");
         gtk_widget_add_css_class(num, "calc-chip-num");
         gtk_label_set_xalign(GTK_LABEL(num), 1.0f);
         gtk_label_set_ellipsize(GTK_LABEL(num), PANGO_ELLIPSIZE_START);
-        gtk_label_set_width_chars(GTK_LABEL(num), 14);
+        gtk_label_set_width_chars(GTK_LABEL(num), 1);
         gtk_widget_set_hexpand(num, TRUE);
         gtk_box_append(GTK_BOX(lcd), num);
-        gtk_box_append(GTK_BOX(row), lcd);
+        gtk_box_append(GTK_BOX(head), lcd);
+        gtk_fixed_put(GTK_FIXED(fx), head, 0, 0);
         cc->chip_num = num;
         g_object_add_weak_pointer(G_OBJECT(num), reinterpret_cast<gpointer *>(&cc->chip_num));
         chip_show(cc);
-        // the basic keys beside it: one can go on counting in the strip
-        // in groups, in their order: clear, the digits, the operators, equals ("|" = a gap between the groups)
-        static const char *const ks[][3] = {{"C", "@C", "calc-clear"}, {"⌫", "@back", "calc-fn"}, {"|", "", ""},
+        static const char *const ks[][3] = {{"C", "@C", "calc-clear"}, {"⌫", "@back", "calc-fn"},
             {"1", "1", "calc-num"}, {"2", "2", "calc-num"}, {"3", "3", "calc-num"}, {"4", "4", "calc-num"},
             {"5", "5", "calc-num"}, {"6", "6", "calc-num"}, {"7", "7", "calc-num"}, {"8", "8", "calc-num"},
-            {"9", "9", "calc-num"}, {"0", "0", "calc-num"}, {".", ".", "calc-num"}, {"|", "", ""},
-            {"+", "+", "calc-op"}, {"−", "-", "calc-op"}, {"×", "×", "calc-op"}, {"÷", "÷", "calc-op"}, {"|", "", ""},
-            {"=", "@=", "calc-eq"}, {"|", "", ""}, {"✕", "@close", "calc-fn"}};
+            {"9", "9", "calc-num"}, {"0", "0", "calc-num"}, {".", ".", "calc-num"},
+            {"+", "+", "calc-op"}, {"−", "-", "calc-op"}, {"×", "×", "calc-op"}, {"÷", "÷", "calc-op"},
+            {"=", "@=", "calc-eq"}, {"✕", "@close", "calc-fn"}};
         for (const auto &k : ks) {
-            if (!strcmp(k[0], "|")) {
-                GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-                gtk_widget_set_size_request(gap, 10, -1);
-                gtk_box_append(GTK_BOX(row), gap);
-                continue;
-            }
             GtkWidget *b = gtk_button_new_with_label(k[0]);
             for (const char *cl : {"calc-chip-key", k[2]}) gtk_widget_add_css_class(b, cl);
             gtk_widget_set_focusable(b, FALSE);
-            gtk_widget_set_hexpand(b, TRUE);                       // across the width of the window: big keys
             if (!strcmp(k[1], "@close")) gtk_widget_set_tooltip_text(b, "Close the calculator (it opens docked again)");
             g_object_set_data_full(G_OBJECT(b), "what", g_strdup(k[1]), g_free);
             g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
@@ -658,9 +710,13 @@ void open(GtkWindow *parent) {
                 press(c, what);
                 chip_show(c);
             }), cc);
-            gtk_box_append(GTK_BOX(row), b);
+            gtk_fixed_put(GTK_FIXED(fx), b, 0, 0);
         }
-        return row;
+        gtk_widget_add_tick_callback(fx, [](GtkWidget *f, GdkFrameClock *, gpointer) -> gboolean {
+            place_face(f);
+            return G_SOURCE_CONTINUE;
+        }, nullptr, nullptr);
+        return fx;
     }));
     GtkWidget *ctl = gtk_window_controls_new(GTK_PACK_END);
     gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(ctl), ":close");
