@@ -397,7 +397,12 @@ when empty), the copy button puts the result into the clipboard. The digits of t
 palette's colour, the keys in the font of the buttons (Settings → Fonts → Buttons). The keyboard
 works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
 display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
-font DSEG, `media-fonts/dseg` from GURU; the USE flag `dseg` installs it).
+font DSEG, `media-fonts/dseg` from GURU; the USE flag `dseg` installs it). The digital display lights like an LCD,
+with the segments that are off showing faintly behind the digits, in one of four colors: Settings → Look → *Digital
+display color* (green, yellow, red, blue). **Minimize** in its head docks the calculator like the player: across the
+strip above the buttons, lined up with them (the display over the path column, two keys over each button below), and
+you count on there; the **↑** arrow undocks it, **✕** closes it. The calculator opens the way it was last (docked or a
+window). It is not moved by its head.
 
 ### Notes
 
@@ -573,7 +578,10 @@ keyring. When GitHub refuses your SSH key, the clone is repeated over HTTPS with
 **`claude`** opens a tab with **Claude** (Claude Code) working in the folder of the active lister. You write,
 Claude answers as it writes (formatted Markdown); what it does (reads a file, runs a command) shows as small lines
 with the output to expand. Before it changes anything it asks in the tab: **Allow**, **Always … in this tab** or
-**Do not allow**. **Copy (F5)** of files in the other lister adds them to the next message. Enter sends,
+**Do not allow**. **Copy (F5)** of files in the other lister adds them to the next message. Code in an answer is
+shown in a rounded frame with the colors of the editor (Settings → *Syntax colors*), coloured already while Claude
+writes it; two buttons on each block **copy** it or **save** it as a file in the folder of the tab (the name asked,
+the extension of its language filled in). Enter sends,
 Shift+Enter starts a new line, Esc (or the pause button) stops it. The head of the tab (as high as the path line
 of the lister, like the Tox and Torrents tabs) holds the clock that lists the earlier conversations, the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
 **effort**, how much Claude thinks: default / low / medium / high / extra high / max) and the permissions (ask before changes /
