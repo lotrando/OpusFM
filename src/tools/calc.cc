@@ -597,7 +597,7 @@ void place_face(GtkWidget *fx) {
         // two keys over a button; fewer columns than needed: the keys share the width of the grid evenly
         int x, w;
         if (slots >= n) {
-            size_t slot = i + 1 == n ? slots - 1 : i;                  // the close key at the very right
+            size_t slot = i + 2 == n ? slots - 1 : i + 1 == n ? slots - 2 : i;   // "Calculator", then close at the right
             auto [cx, cw] = cols.grid[slot / 2];
             int half = (cw - 3) / 2;
             x = slot % 2 ? cx + cw - half : cx;
@@ -662,8 +662,9 @@ void open(GtkWindow *parent) {
         auto *cc = static_cast<Calc *>(g_object_get_data(G_OBJECT(w), "calc"));
         if (!g_docked && g_dock_saver) g_dock_saver(true);           // docked now: the next one opens docked too
         g_docked = true;
-        // the name (a click: the window again) and the display over the side column, the keys two by two over each
-        // button of the grid below (placed on a GtkFixed by place_face, again whenever the columns move)
+        // the display over the side column, the keys two by two over each button of the grid below, "Calculator" (the
+        // window again) beside the close key at the right
+        // (placed on a GtkFixed by place_face, again whenever the columns move)
         GtkWidget *fx = gtk_fixed_new();
         gtk_widget_set_hexpand(fx, TRUE);
         GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
@@ -674,7 +675,6 @@ void open(GtkWindow *parent) {
         g_signal_connect(back, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
             taskbar::restore(GTK_WINDOW(static_cast<Calc *>(p)->win));
         }), cc);
-        gtk_box_append(GTK_BOX(head), back);
         GtkWidget *lcd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         for (const char *k : {"calc-display", "digital", "calc-chip"}) gtk_widget_add_css_class(lcd, k);
         gtk_widget_add_css_class(lcd, ("lcd-" + g_lcd).c_str());
@@ -712,6 +712,7 @@ void open(GtkWindow *parent) {
             }), cc);
             gtk_fixed_put(GTK_FIXED(fx), b, 0, 0);
         }
+        gtk_fixed_put(GTK_FIXED(fx), back, 0, 0);               // the window again: last, beside the close key
         gtk_widget_add_tick_callback(fx, [](GtkWidget *f, GdkFrameClock *, gpointer) -> gboolean {
             place_face(f);
             return G_SOURCE_CONTINUE;
