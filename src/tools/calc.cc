@@ -631,13 +631,20 @@ void open(GtkWindow *parent) {
         g_object_add_weak_pointer(G_OBJECT(num), reinterpret_cast<gpointer *>(&cc->chip_num));
         chip_show(cc);
         // the basic keys beside it: one can go on counting in the strip
-        static const char *const ks[][3] = {{"C", "@C", "calc-clear"}, {"⌫", "@back", "calc-fn"},
-            {"7", "7", "calc-num"}, {"8", "8", "calc-num"}, {"9", "9", "calc-num"}, {"÷", "÷", "calc-op"},
-            {"4", "4", "calc-num"}, {"5", "5", "calc-num"}, {"6", "6", "calc-num"}, {"×", "×", "calc-op"},
-            {"1", "1", "calc-num"}, {"2", "2", "calc-num"}, {"3", "3", "calc-num"}, {"−", "-", "calc-op"},
-            {"0", "0", "calc-num"}, {".", ".", "calc-num"}, {"+", "+", "calc-op"}, {"=", "@=", "calc-eq"},
-            {"✕", "@close", "calc-fn"}};
+        // in groups, in their order: clear, the digits, the operators, equals ("|" = a gap between the groups)
+        static const char *const ks[][3] = {{"C", "@C", "calc-clear"}, {"⌫", "@back", "calc-fn"}, {"|", "", ""},
+            {"1", "1", "calc-num"}, {"2", "2", "calc-num"}, {"3", "3", "calc-num"}, {"4", "4", "calc-num"},
+            {"5", "5", "calc-num"}, {"6", "6", "calc-num"}, {"7", "7", "calc-num"}, {"8", "8", "calc-num"},
+            {"9", "9", "calc-num"}, {"0", "0", "calc-num"}, {".", ".", "calc-num"}, {"|", "", ""},
+            {"+", "+", "calc-op"}, {"−", "-", "calc-op"}, {"×", "×", "calc-op"}, {"÷", "÷", "calc-op"}, {"|", "", ""},
+            {"=", "@=", "calc-eq"}, {"|", "", ""}, {"✕", "@close", "calc-fn"}};
         for (const auto &k : ks) {
+            if (!strcmp(k[0], "|")) {
+                GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+                gtk_widget_set_size_request(gap, 10, -1);
+                gtk_box_append(GTK_BOX(row), gap);
+                continue;
+            }
             GtkWidget *b = gtk_button_new_with_label(k[0]);
             for (const char *cl : {"calc-chip-key", k[2]}) gtk_widget_add_css_class(b, cl);
             gtk_widget_set_focusable(b, FALSE);
