@@ -1342,6 +1342,24 @@ void FilePanel::set_directory(GFile *dir) {
     load(dir);
 }
 
+void FilePanel::follow_renamed(GFile *before, GFile *after) {
+    std::vector<std::pair<FilePanel *, GFile *>> moves;
+    for (FilePanel *p : all_panels_) {
+        if (!p->cur_) continue;
+        GFile *to = nullptr;
+        if (g_file_equal(p->cur_, before)) to = G_FILE(g_object_ref(after));
+        else if (char *rel = g_file_get_relative_path(before, p->cur_)) {   // deeper inside it
+            to = g_file_resolve_relative_path(after, rel);
+            g_free(rel);
+        }
+        if (to) moves.push_back({p, to});
+    }
+    for (auto &[p, to] : moves) {
+        if (all_panels_.count(p)) p->set_directory(to);
+        g_object_unref(to);
+    }
+}
+
 void FilePanel::reveal(GFile *file) {
     GFile *parent = g_file_get_parent(file);
     if (!parent) return;

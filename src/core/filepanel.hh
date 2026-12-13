@@ -33,6 +33,8 @@ public:
 
     void set_directory(GFile *dir);   // does not take ownership
     void reload();                    // re-read the current directory
+    // A folder renamed: the panels in it (or deeper) go to its new name (path line, tab name)
+    static void follow_renamed(GFile *before, GFile *after);
     void reveal(GFile *file);         // show the directory of `file` and put the cursor / selection on it
     void show_width_share(int pct);   // while the divider is dragged: "52 %" in the status line (-1 = the status again)
     void follow_name(const std::string &name);   // the cursor onto this entry when it appears (a rename: its new name)

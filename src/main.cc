@@ -8038,6 +8038,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     rebuild_bar();
     if (g_state.restored) g_state.bar->show_bank(sv.bank);
     fileops::set_dialog_closed_hook(refocus);
+    fileops::set_renamed_hook(FilePanel::follow_renamed);
 
     // The bottom bar: the whole width of the window; click / wheel switches the banks.
     GtkWidget *status_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);

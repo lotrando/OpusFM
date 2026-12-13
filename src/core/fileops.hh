@@ -38,6 +38,8 @@ void rename_files(const std::vector<GFile *> &files, GtkWindow *parent, std::fun
 // Called (from an idle callback) after any dialog of this module has closed,
 // so the application can put keyboard focus back where it belongs.
 void set_dialog_closed_hook(std::function<void()> hook);
+// After a rename (F2): the file as it was and as it is (the listers inside a renamed folder go along)
+void set_renamed_hook(std::function<void(GFile *before, GFile *after)> hook);
 
 // The letters buttons (abc, ABC …) switched on for a row of files: mode of the button, part of the name; in their order.
 using NameOps = std::vector<std::pair<int, int>>;

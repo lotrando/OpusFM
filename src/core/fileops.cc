@@ -1591,6 +1591,9 @@ bool underscores() { return g_underscores; }
 
 void set_dialog_closed_hook(std::function<void()> hook) { g_dialog_closed = std::move(hook); }
 
+static std::function<void(GFile *, GFile *)> g_renamed;
+void set_renamed_hook(std::function<void(GFile *, GFile *)> hook) { g_renamed = std::move(hook); }
+
 void show_message(GtkWindow *parent, const std::string &title, const std::string &detail, MsgKind kind, bool mono) {
     if (kind == MsgKind::Auto) {                          // told by the words of the heading
         std::string t = title + " | " + detail.substr(0, 80);   // the heading and the start of the details
@@ -1727,6 +1730,7 @@ bool do_rename(GFile *file, const std::string &name, GtkWindow *parent) {
         gchar *after = g_file_get_uri(res);
         undo::push({undo::Type::Rename, {{before, after}}});
         g_free(after);
+        if (g_renamed) g_renamed(file, res);
     }
     g_free(before);
     g_clear_error(&err);
