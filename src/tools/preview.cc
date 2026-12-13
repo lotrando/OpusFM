@@ -253,8 +253,40 @@ void show(Preview *p, const std::string &path) {
             set_text(p, info_text(path, info));
         }
     } else if (ct && g_str_has_prefix(ct, "image/")) {
-        gtk_picture_set_filename(GTK_PICTURE(p->pic), path.c_str());
-        gtk_stack_set_visible_child_name(GTK_STACK(p->stack), "image");
+        // Read by gdk-pixbuf in a thread, like the image viewer: its loaders know WebP, AVIF, HEIC … (GTK's own only
+        // PNG, JPEG, TIFF), and the turn of a photo (EXIF) is applied. Big pictures are read at most 2560 px.
+        struct PicJob { Preview *p; std::string path; GdkTexture *tex = nullptr; };
+        auto *job = new PicJob{p, path};
+        GTask *task = g_task_new(nullptr, nullptr, [](GObject *, GAsyncResult *res, gpointer) {
+            auto *j = static_cast<PicJob *>(g_task_get_task_data(G_TASK(res)));
+            if (!j || g_preview != j->p || j->p->shown != j->path) return;   // the cursor moved on meanwhile
+            if (j->tex) gtk_picture_set_paintable(GTK_PICTURE(j->p->pic), GDK_PAINTABLE(j->tex));
+            else gtk_picture_set_filename(GTK_PICTURE(j->p->pic), j->path.c_str());   // GTK's own loader, last try
+            gtk_stack_set_visible_child_name(GTK_STACK(j->p->stack), "image");
+        }, nullptr);
+        g_task_set_task_data(task, job, [](gpointer d) {
+            auto *j = static_cast<PicJob *>(d);
+            if (j->tex) g_object_unref(j->tex);
+            delete j;
+        });
+        g_task_run_in_thread(task, [](GTask *t, gpointer, gpointer data, GCancellable *) {
+            auto *j = static_cast<PicJob *>(data);
+            int w = 0, h = 0;
+            bool big = gdk_pixbuf_get_file_info(j->path.c_str(), &w, &h) && (w > 2560 || h > 2560);
+            GdkPixbuf *pb = big ? gdk_pixbuf_new_from_file_at_size(j->path.c_str(), 2560, 2560, nullptr)
+                                : gdk_pixbuf_new_from_file(j->path.c_str(), nullptr);
+            if (pb) {
+                if (GdkPixbuf *o = gdk_pixbuf_apply_embedded_orientation(pb)) { g_object_unref(pb); pb = o; }
+                GBytes *bytes = gdk_pixbuf_read_pixel_bytes(pb);
+                j->tex = gdk_memory_texture_new(gdk_pixbuf_get_width(pb), gdk_pixbuf_get_height(pb),
+                                                gdk_pixbuf_get_has_alpha(pb) ? GDK_MEMORY_R8G8B8A8 : GDK_MEMORY_R8G8B8,
+                                                bytes, static_cast<gsize>(gdk_pixbuf_get_rowstride(pb)));
+                g_bytes_unref(bytes);
+                g_object_unref(pb);
+            }
+            g_task_return_boolean(t, TRUE);
+        });
+        g_object_unref(task);
     } else if (ct && g_str_has_prefix(ct, "audio/") && !std::strstr(ct, "mpegurl") && !std::strstr(ct, "scpls")) {
         std::string head = info_text(path, info);                // music: its format and bit rate, read in a thread
         set_text(p, head);
@@ -298,7 +330,7 @@ void on_destroy(GtkWidget *, gpointer pp) {
 void build_stack(Preview *p) {
     p->pic = gtk_picture_new();
     gtk_picture_set_can_shrink(GTK_PICTURE(p->pic), TRUE);
-    gtk_picture_set_content_fit(GTK_PICTURE(p->pic), GTK_CONTENT_FIT_CONTAIN);
+    gtk_picture_set_content_fit(GTK_PICTURE(p->pic), GTK_CONTENT_FIT_SCALE_DOWN);   // 1:1, only a bigger one shrinks
 #ifdef HAVE_GTKSOURCEVIEW
     {   // the same look as the built-in editor: syntax colours, line numbers, the light / dark scheme of the theme
         GtkSourceBuffer *sb = gtk_source_buffer_new(nullptr);

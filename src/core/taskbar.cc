@@ -11,8 +11,10 @@ namespace taskbar {
 
 namespace {
 
-GtkWidget *g_host = nullptr;
-GtkWidget *g_filler = nullptr;                          // the empty second half beside a single chip
+// the strips: 0 = where the docked player is, 1 = under the buttons (set_low_host)
+GtkWidget *g_hosts[2] = {nullptr, nullptr};
+GtkWidget *g_fillers[2] = {nullptr, nullptr};          // the empty second half beside a single chip
+GtkWidget *&g_host = g_hosts[0];
 int g_chip_w = 250;                                     // set_chip_width: the smallest width of a chip
 
 // The chips share the strip equally (one chip: the left half, two: a half each, split in the middle of the window);
@@ -35,24 +37,32 @@ void ensure_css() {
     g_object_unref(cp);
 }
 
-void update_visible() {
-    if (!g_host) return;
+void update_one(int k) {
+    GtkWidget *host = g_hosts[k];
+    if (!host) return;
+    GtkWidget *&filler = g_fillers[k];
+    if (!filler) {
+        filler = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        g_object_ref_sink(filler);
+    }
     int n = 0;
-    for (GtkWidget *c = gtk_widget_get_first_child(g_host); c; c = gtk_widget_get_next_sibling(c))
-        if (c != g_filler) ++n;
-    if (!g_filler) {
-        g_filler = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-        g_object_ref_sink(g_filler);
-    }
     bool face = false;                                   // a chip with its own face (the docked calculator): whole width
-    for (GtkWidget *c = gtk_widget_get_first_child(g_host); c; c = gtk_widget_get_next_sibling(c))
-        if (c != g_filler && gtk_widget_has_css_class(c, "task-face")) face = true;
-    bool want = n == 1 && !face;
-    if (want != (gtk_widget_get_parent(g_filler) == g_host)) {
-        if (want) gtk_box_append(GTK_BOX(g_host), g_filler);
-        else gtk_box_remove(GTK_BOX(g_host), g_filler);
+    for (GtkWidget *c = gtk_widget_get_first_child(host); c; c = gtk_widget_get_next_sibling(c))
+        if (c != filler) {
+            ++n;
+            if (gtk_widget_has_css_class(c, "task-face")) face = true;
+        }
+    bool want = n == 1 && !face && k == 0;              // under the buttons: one sharing = the whole width
+    if (want != (gtk_widget_get_parent(filler) == host)) {
+        if (want) gtk_box_append(GTK_BOX(host), filler);
+        else gtk_box_remove(GTK_BOX(host), filler);
     }
-    gtk_widget_set_visible(g_host, n > 0);
+    gtk_widget_set_visible(host, n > 0);
+}
+
+void update_visible() {
+    update_one(0);
+    update_one(1);
 }
 
 // The chip of a window (or null).
@@ -62,7 +72,8 @@ void drop_chip(GtkWindow *win) {
     GtkWidget *chip = chip_of(win);
     if (!chip) return;
     g_object_set_data(G_OBJECT(win), "task-chip", nullptr);
-    if (g_host && gtk_widget_get_parent(chip) == g_host) gtk_box_remove(GTK_BOX(g_host), chip);
+    for (GtkWidget *h : g_hosts)
+        if (h && gtk_widget_get_parent(chip) == h) gtk_box_remove(GTK_BOX(h), chip);
     update_visible();
 }
 
@@ -88,6 +99,15 @@ void set_host(GtkWidget *box) {
     update_visible();
 }
 
+void set_low_host(GtkWidget *box) {
+    ensure_css();
+    g_hosts[1] = box;
+    gtk_widget_add_css_class(box, "task-bar");
+    gtk_box_set_spacing(GTK_BOX(box), 6);
+    gtk_box_set_homogeneous(GTK_BOX(box), TRUE);
+    update_visible();
+}
+
 bool available() { return g_host != nullptr; }
 
 void restore(GtkWindow *win) {
@@ -102,6 +122,26 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     if (!g_host || !win || chip_of(win)) return;
     using Face = GtkWidget *(*)(GtkWindow *);
     auto face = reinterpret_cast<Face>(g_object_get_data(G_OBJECT(win), "task-face"));
+    if (face && g_object_get_data(G_OBJECT(win), "task-plain")) {   // a face that is a chip like the others
+        GtkWidget *chip = face(win);
+        gtk_widget_add_css_class(chip, "task-chip");
+        gtk_widget_set_focusable(chip, FALSE);
+        gtk_widget_set_hexpand(chip, TRUE);
+        size_chip(chip);
+        g_object_set_data(G_OBJECT(win), "task-chip", chip);
+        if (!g_object_get_data(G_OBJECT(win), "task-watch")) {
+            g_object_set_data(G_OBJECT(win), "task-watch", GINT_TO_POINTER(1));
+            g_signal_connect(win, "destroy", G_CALLBACK(+[](GtkWidget *w, gpointer) { drop_chip(GTK_WINDOW(w)); }), nullptr);
+        }
+        g_object_set_data(G_OBJECT(win), "task-modal", GINT_TO_POINTER(gtk_window_get_modal(win) ? 1 : 0));
+        gtk_window_set_modal(win, FALSE);
+        int k = g_object_get_data(G_OBJECT(win), "task-low") && g_hosts[1] ? 1 : 0;
+        if (g_fillers[k] && gtk_widget_get_parent(g_fillers[k]) == g_hosts[k]) gtk_box_remove(GTK_BOX(g_hosts[k]), g_fillers[k]);
+        gtk_box_append(GTK_BOX(g_hosts[k]), chip);
+        update_visible();
+        gtk_widget_set_visible(GTK_WIDGET(win), FALSE);
+        return;
+    }
     // a window with its own face (the calculator: a display and keys to go on counting) gets a row, not one button:
     // only its name brings the window back
     GtkWidget *chip = face ? gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6) : gtk_button_new();
@@ -157,8 +197,9 @@ void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar) {
     // a hidden modal window must not keep the main window blocked
     g_object_set_data(G_OBJECT(win), "task-modal", GINT_TO_POINTER(gtk_window_get_modal(win) ? 1 : 0));
     gtk_window_set_modal(win, FALSE);
-    if (g_filler && gtk_widget_get_parent(g_filler) == g_host) gtk_box_remove(GTK_BOX(g_host), g_filler);
-    gtk_box_append(GTK_BOX(g_host), chip);
+    int k = g_object_get_data(G_OBJECT(win), "task-low") && g_hosts[1] ? 1 : 0;
+    if (g_fillers[k] && gtk_widget_get_parent(g_fillers[k]) == g_hosts[k]) gtk_box_remove(GTK_BOX(g_hosts[k]), g_fillers[k]);
+    gtk_box_append(GTK_BOX(g_hosts[k]), chip);
     update_visible();
     gtk_widget_set_visible(GTK_WIDGET(win), FALSE);
 }
@@ -175,9 +216,10 @@ void set_title(GtkWindow *win, const std::string &title) {
 
 void set_chip_width(int px) {
     g_chip_w = px > 0 ? std::clamp(px, 150, 900) : 250;
-    if (!g_host) return;
-    for (GtkWidget *c = gtk_widget_get_first_child(g_host); c; c = gtk_widget_get_next_sibling(c))
-        if (c != g_filler) size_chip(c);
+    for (int k = 0; k < 2; ++k)
+        if (g_hosts[k])
+            for (GtkWidget *c = gtk_widget_get_first_child(g_hosts[k]); c; c = gtk_widget_get_next_sibling(c))
+                if (c != g_fillers[k]) size_chip(c);
 }
 
 GtkWidget *button(GtkWindow *win, const std::string &title, GtkWidget *bar) {

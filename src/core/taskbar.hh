@@ -14,6 +14,9 @@ namespace taskbar {
 
 // The strip of the main window (a horizontal box); without it nothing can be minimised.
 void set_host(GtkWidget *box);
+// A second strip under the buttons (above the bottom bar): the chips of windows that set the data "task-low"
+// (the web sharings) stand there, the others in the first one.
+void set_low_host(GtkWidget *box);
 bool available();
 
 // Hides `win` and puts its chip into the strip. `bar` (may be null) is the window's progress bar: the chip follows
@@ -21,7 +24,8 @@ bool available();
 void minimise(GtkWindow *win, const std::string &title, GtkWidget *bar);
 
 // A window may set the data "task-face" (GtkWidget *(*)(GtkWindow *)) before it is minimised: its chip then shows
-// that widget alone (the calculator: its display and keys; it calls restore() itself).
+// that widget alone (the calculator: its display and keys; it calls restore() itself). With the data "task-plain" too
+// the face is a chip like the others (half the strip, the look of a copy chip; it is a button that calls restore()).
 
 // Shows a minimised window again (e.g. it has a question); nothing when it is not minimised.
 void restore(GtkWindow *win);

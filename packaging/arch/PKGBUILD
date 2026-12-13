@@ -1,6 +1,6 @@
 # Maintainer: Miroslav Klika (lotrando) <https://opusfm.works>
 pkgname=opusfm
-pkgver=0.8.252
+pkgver=0.8.253
 pkgrel=1
 pkgdesc="Modern GTK dual-panel file manager inspired by Directory Opus"
 arch=('x86_64' 'aarch64')

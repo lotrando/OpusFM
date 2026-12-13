@@ -1328,6 +1328,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.claude_effort = get(kf, "claude", "effort");
     out.claude_voice_model = get(kf, "claude", "voice_model");
     out.voice_off = get(kf, "claude", "voice_off");
+    out.voice_mode = get(kf, "claude", "voice_mode");
+    out.voice_pause = get(kf, "claude", "voice_pause");
     out.claude_voice_lang = get(kf, "claude", "voice_language");
     out.sysdir_bg = get(kf, "sysdirs", "bg");
 
@@ -1475,6 +1477,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.claude_effort.empty()) g_key_file_set_string(kf, "claude", "effort", in.claude_effort.c_str());
     if (!in.claude_voice_model.empty()) g_key_file_set_string(kf, "claude", "voice_model", in.claude_voice_model.c_str());
     if (in.voice_off == "1") g_key_file_set_string(kf, "claude", "voice_off", "1");
+    if (in.voice_mode == "end") g_key_file_set_string(kf, "claude", "voice_mode", "end");
+    if (!in.voice_pause.empty()) g_key_file_set_string(kf, "claude", "voice_pause", in.voice_pause.c_str());
     if (!in.claude_voice_lang.empty())  g_key_file_set_string(kf, "claude", "voice_language", in.claude_voice_lang.c_str());
     // the path column goes into paths.conf (pk), the rest stays in buttons.conf
     GKeyFile *pk = g_key_file_new();

@@ -779,6 +779,7 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     g_signal_connect(cv_sorter_, "changed",
         G_CALLBACK(+[](GtkSorter *, GtkSorterChange, gpointer self) {
             auto *p = static_cast<FilePanel *>(self);
+            if (p->sort_by_us_ == 0 && on_user_sort_) on_user_sort_(p);   // a click: the tabs opened later sort so too
             int pos = p->sort_keep_.empty() ? -1 : p->find_position(p->sort_keep_.c_str());
             p->sort_keep_.clear();
             if (pos >= 0) p->cursor_ = static_cast<guint>(pos);
@@ -1080,7 +1081,9 @@ void FilePanel::build_columns() {
     }
     apply_columns();
 
+    ++sort_by_us_;
     gtk_column_view_sort_by_column(cv, name_col, GTK_SORT_ASCENDING);
+    --sort_by_us_;
 }
 
 int FilePanel::text_width(const char *sample) const {
@@ -1799,7 +1802,10 @@ struct ColsByUs {
 
 void FilePanel::on_col_width(GObject *, GParamSpec *, gpointer self) {
     auto *p = static_cast<FilePanel *>(self);
-    if (p->cols_by_us_ == 0) p->keep_columns_here();    // dragged: these widths stay in this folder
+    if (p->cols_by_us_ == 0) {
+        p->keep_columns_here();                          // dragged: these widths stay in this folder
+        if (on_user_widths_) on_user_widths_(p);         // … and in the tabs opened later
+    }
 }
 
 void FilePanel::keep_columns_here() {
@@ -3011,7 +3017,9 @@ void FilePanel::set_sort_spec(const std::string &spec) {
     for (int i = 0; i <= kColumns; ++i)
         if (GtkColumnViewColumn *c = canon(i))
             if (const char *t = gtk_column_view_column_get_title(c); t && title == t) {
+                ++sort_by_us_;
                 gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(list_), c, desc ? GTK_SORT_DESCENDING : GTK_SORT_ASCENDING);
+                --sort_by_us_;
                 return;
             }
 }

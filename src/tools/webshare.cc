@@ -22,9 +22,11 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <ctime>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -97,6 +99,9 @@ const char *const kIcons = R"JS(const P = {
   sun: '<path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" /> <path d="M3 12h1m8 -9v1m8 8h1m-9 8v1m-6.4 -15.4l.7 .7m12.1 -.7l-.7 .7m0 11.4l.7 .7m-12.1 -.7l-.7 .7" />',
   moon: '<path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454l0 .008" />',
   auto: '<path d="M3 5a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-10" /> <path d="M7 20h10" /> <path d="M9 16v4" /> <path d="M15 16v4" />',
+  x: '<path d="M18 6l-12 12" /> <path d="M6 6l12 12" />',
+  prev: '<path d="M15 6l-6 6l6 6" />',
+  next: '<path d="M9 6l6 6l-6 6" />',
   world: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" /> <path d="M3.6 9h16.8" /> <path d="M3.6 15h16.8" /> <path d="M11.5 3a17 17 0 0 0 0 18" /> <path d="M12.5 3a17 17 0 0 1 0 18" />'
 };)JS";
 
@@ -260,6 +265,26 @@ td.dim { color: var(--dim); }
 .dl:hover { color: var(--accent); background: var(--hover); }
 .dl svg { width: 18px; height: 18px; }
 .empty { text-align: center; color: var(--dim); padding: 40px; }
+.zipbtn { display: flex; align-items: center; gap: 6px; color: var(--dim); text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; white-space: nowrap; }
+.zipbtn:hover { color: var(--accent); border-color: var(--accent); }
+.zipbtn svg { width: 18px; height: 18px; }
+#viewer { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .9); display: none; flex-direction: column; color: #eee; }
+#viewer.on { display: flex; }
+.vbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+.vbar .vt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.vbar .vn { color: #aaa; white-space: nowrap; }
+.vbtn { background: rgba(255, 255, 255, .08); color: #eee; border: none; border-radius: 50%; width: 44px; height: 44px; cursor: pointer; display: grid; place-items: center; flex: none; }
+.vbtn:hover { background: var(--accent); color: #fff; }
+.vbtn[hidden] { display: none; }
+.vstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 12px 16px; }
+.vbox { flex: 1; min-width: 0; height: 100%; display: grid; place-items: center; }
+.vbox img, .vbox video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.vaudio { display: flex; flex-direction: column; align-items: center; gap: 18px; width: min(560px, 100%); text-align: center; }
+.vaudio .big svg { width: 120px; height: 120px; color: var(--accent); }
+.vaudio audio { width: 100%; }
+.vmsg { color: #ccc; text-align: center; }
+.vmsg a { color: var(--accent); }
+@media (max-width: 700px) { .vstage .vbtn { display: none; } }
 footer { text-align: center; color: var(--dim); font-size: 13px; margin: 18px 0 30px; }
 @media (max-width: 700px) { .hide-s { display: none; } #filter { width: 100%; } .tools { width: 100%; } }
 </style></head><body>
@@ -268,6 +293,7 @@ footer { text-align: center; color: var(--dim); font-size: 13px; margin: 18px 0 
   <nav class="crumbs" id="crumbs"></nav>
   <div class="tools">
     <input id="filter" type="search" placeholder="Filter…" autocomplete="off">
+    <a class="zipbtn" href="?zip" title="Download this whole folder as one ZIP file" id="zipall"></a>
     <div class="modes" id="modes"></div>
   </div>
 </header>
@@ -284,6 +310,10 @@ footer { text-align: center; color: var(--dim); font-size: 13px; margin: 18px 0 
 </table>
 <footer id="foot"></footer>
 </main>
+<div id="viewer" role="dialog" aria-modal="true">
+  <div class="vbar"><span class="vt" id="vt"></span><span class="vn" id="vn"></span><button class="vbtn" id="vx" title="Close (Esc)"></button></div>
+  <div class="vstage"><button class="vbtn" id="vp" title="Previous (←)"></button><div class="vbox" id="vbox"></div><button class="vbtn" id="vf" title="Next (→)"></button></div>
+</div>
 <script>
 let ITEMS = @ITEMS@;
 const PATH = @PATH@;
@@ -301,6 +331,75 @@ const date = t => { const d = new Date(t * 1000), p = n => String(n).padStart(2,
 const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 let key = localStorage.getItem('opusfm-sort') || 'n', dir = Number(localStorage.getItem('opusfm-dir') || 1);
 document.getElementById('brand').insertAdjacentHTML('afterbegin', svg('world'));
+document.getElementById('zipall').innerHTML = svg('archive') + '<span>ZIP</span>';
+
+// ---- the viewer: pictures, films and music over the page (← → the next of the same kind, music plays on)
+let SHOWN = [], VIEW = null;
+const ext = n => (n.match(/\.([^.]+)$/) || ['', ''])[1].toLowerCase();
+const PLAY = { video: ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'ogv'], audio: ['mp3', 'flac', 'ogg', 'opus', 'm4a', 'wav', 'aac', 'oga'] };
+const view = i => !i.d && ((i.k === 'image' && i.t) || ((i.k === 'video' || i.k === 'audio') && PLAY[i.k].includes(ext(i.n))));
+const $ = id => document.getElementById(id);
+$('vx').innerHTML = svg('x'); $('vp').innerHTML = svg('prev'); $('vf').innerHTML = svg('next');
+function group() { return VIEW ? SHOWN.filter(i => view(i) && i.k === VIEW.k) : []; }
+function show(item, push) {
+  const was = VIEW;
+  VIEW = item;
+  const g = group(), at = g.findIndex(i => i.n === item.n), href = encodeURIComponent(item.n);
+  $('vt').textContent = item.n;
+  $('vn').textContent = g.length > 1 ? (at + 1) + ' / ' + g.length : '';
+  $('vp').hidden = $('vf').hidden = g.length < 2;
+  const box = $('vbox');
+  const bad = () => { box.innerHTML = '<div class="vmsg">This browser cannot play this file.<br><a href="' + href + '?dl">Download it</a></div>'; };
+  if (item.k === 'image') box.innerHTML = '<img alt="" src="' + href + '">';
+  else if (item.k === 'video') box.innerHTML = '<video controls autoplay playsinline src="' + href + '"></video>';
+  else box.innerHTML = '<div class="vaudio"><div class="big">' + svg('audio') + '</div><div>' + esc(item.n) + '</div><audio controls autoplay src="' + href + '"></audio></div>';
+  const media = box.querySelector('video, audio, img');
+  media.addEventListener('error', bad);
+  if (item.k === 'audio') media.addEventListener('ended', () => { const n = group(), k = n.findIndex(i => i.n === VIEW.n); if (k >= 0 && k + 1 < n.length) show(n[k + 1]); });
+  $('viewer').classList.add('on');
+  document.body.style.overflow = 'hidden';
+  if (push && !was) history.pushState({ viewer: 1 }, '');
+}
+function step(d) {
+  const g = group();
+  if (g.length < 2) return;
+  const k = Math.max(0, g.findIndex(i => i.n === VIEW.n));   // the list may be new (OpusFM's colours changed)
+  show(g[(k + d + g.length) % g.length]);
+}
+function hide(fromHistory) {
+  if (!VIEW) return;
+  VIEW = null;
+  $('vbox').innerHTML = '';
+  $('viewer').classList.remove('on');
+  document.body.style.overflow = '';
+  if (!fromHistory && history.state && history.state.viewer) history.back();
+}
+$('list').addEventListener('click', e => {
+  const a = e.target.closest('a[data-v]');
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  const item = SHOWN.find(i => i.n === a.dataset.v);
+  if (!item) return;
+  e.preventDefault();
+  show(item, true);
+});
+$('vx').onclick = () => hide();
+$('vp').onclick = () => step(-1);
+$('vf').onclick = () => step(1);
+$('vbox').addEventListener('click', e => { if (e.target === $('vbox')) hide(); });
+window.addEventListener('popstate', () => hide(true));
+window.addEventListener('keydown', e => {
+  if (!VIEW) return;
+  if (e.key === 'Escape') { e.preventDefault(); hide(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); step(e.key === 'ArrowLeft' ? -1 : 1); }
+}, true);
+let touchX = null;                                     // a swipe on a phone: the next / previous one
+$('vbox').addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
+$('vbox').addEventListener('touchend', e => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) > 60 && VIEW && VIEW.k === 'image') step(dx < 0 ? 1 : -1);
+});
 
 function modes() {                                  // light / dark / like the system
   const now = document.documentElement.dataset.theme;
@@ -332,11 +431,13 @@ function draw() {
   for (const i of rows) {
     const href = encodeURIComponent(i.n) + (i.d ? '/' : '');
     const ic = i.t ? '<img loading="lazy" src="' + href + '" alt="">' : svg(i.k);
-    h += '<tr><td class="name"><a href="' + href + '"><div class="ic" style="--c:' + (i.c || C[i.k]) + '">' + ic + '</div><span>' + esc(i.n) + '</span></a></td>' +
+    h += '<tr><td class="name"><a href="' + href + '"' + (view(i) ? ' data-v="' + esc(i.n) + '"' : '') + '><div class="ic" style="--c:' + (i.c || C[i.k]) + '">' + ic + '</div><span>' + esc(i.n) + '</span></a></td>' +
          '<td class="num dim">' + (i.d ? '' : size(i.s)) + '</td><td class="dim hide-s">' + date(i.m) + '</td>' +
          '<td class="dim hide-s">' + NAMES[i.k] + '</td>' +
-         '<td>' + (i.d ? '' : '<a class="dl" href="' + href + '?dl" title="Download">' + svg('dl') + '</a>') + '</td></tr>';
+         '<td>' + (i.d ? '<a class="dl" href="' + href + '?zip" title="Download the folder as ZIP">' + svg('archive') + '</a>'
+                       : '<a class="dl" href="' + href + '?dl" title="Download">' + svg('dl') + '</a>') + '</td></tr>';
   }
+  SHOWN = rows;
   if (!rows.length) h += '<tr><td class="empty" colspan="5">' + (f ? 'Nothing matches the filter.' : 'This folder is empty.') + '</td></tr>';
   document.getElementById('list').innerHTML = h;
   for (const th of document.querySelectorAll('th[data-k]')) {
@@ -382,6 +483,293 @@ setInterval(follow, 3000);
     return page;
 }
 
+// ---- a folder as a ZIP ------------------------------------------------------------------------------------------
+// Made while it is sent (nothing kept in memory or on the disk): the files are "stored" (pictures, films and music
+// are packed already), the CRC follows each file in a data descriptor, ZIP64 only where a size or a place needs it.
+// The length is counted before the first byte, so the browser shows how much is left; a file that changes meanwhile
+// is cut or filled up with zeros to its counted size, so the archive stays whole.
+
+namespace zip {
+
+guint32 crc_table[256];
+
+void init_crc() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    for (guint32 i = 0; i < 256; ++i) {
+        guint32 c = i;
+        for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        crc_table[i] = c;
+    }
+}
+
+guint32 crc(guint32 c, const guchar *p, size_t n) {
+    c = ~c;
+    while (n--) c = crc_table[(c ^ *p++) & 0xFF] ^ (c >> 8);
+    return ~c;
+}
+
+constexpr guint64 kMax32 = 0xFFFFFFFFull;
+
+struct Entry {
+    std::string name;            // inside the archive ("Folder/sub/file.jpg", a folder ends with "/")
+    std::string path;            // on the disk ("" for a folder)
+    guint64 size = 0;
+    bool dir = false;
+    guint16 time = 0, date = 0;  // DOS
+    guint32 mode = 0;
+    guint32 crc = 0;
+    guint64 offset = 0;          // of its local header
+    bool big() const { return size >= kMax32; }
+};
+
+struct Job {
+    std::vector<Entry> e;
+    guint64 total = 0;           // the whole length
+    size_t i = 0;                // the entry being written
+    int phase = 0;               // 0 local header, 1 data, 2 descriptor, 3 the central directory, 4 done
+    FILE *f = nullptr;
+    guint64 sent = 0;            // of the current file's data
+    guint64 pos = 0;             // bytes written so far
+    ~Job() { if (f) fclose(f); }
+};
+
+void put16(std::string &o, unsigned v) { o += char(v & 0xFF); o += char((v >> 8) & 0xFF); }
+void put32(std::string &o, guint32 v) { put16(o, v & 0xFFFF); put16(o, v >> 16); }
+void put64(std::string &o, guint64 v) { put32(o, guint32(v & kMax32)); put32(o, guint32(v >> 32)); }
+
+guint64 local_len(const Entry &x) { return 30 + x.name.size() + (x.big() ? 20 : 0); }
+guint64 desc_len(const Entry &x) { return x.dir ? 0 : (x.big() ? 24 : 16); }
+guint64 central_extra(const Entry &x) {
+    guint64 n = (x.big() ? 16 : 0) + (x.offset >= kMax32 ? 8 : 0);
+    return n ? 4 + n : 0;
+}
+
+// The files and folders under `dir` (hidden ones and links out of the share left out), in the archive under `prefix`.
+void walk(const std::string &root, const std::string &dir, const std::string &prefix, std::vector<Entry> &out,
+          std::vector<std::string> &seen) {
+    std::vector<std::string> names;
+    if (GDir *d = g_dir_open(dir.c_str(), 0, nullptr)) {
+        while (const char *n = g_dir_read_name(d))
+            if (n[0] != '.') names.push_back(n);
+        g_dir_close(d);
+    }
+    std::sort(names.begin(), names.end());
+    for (const auto &n : names) {
+        std::string full = dir + "/" + n;
+        char real[PATH_MAX];
+        if (!realpath(full.c_str(), real)) continue;
+        std::string r = real;
+        if (r != root && r.rfind(root + "/", 0) != 0) continue;
+        struct stat st;
+        if (stat(r.c_str(), &st) != 0) continue;
+        Entry x;
+        x.name = prefix + n;
+        x.mode = st.st_mode;
+        struct tm tm {};
+        time_t mt = st.st_mtime;
+        localtime_r(&mt, &tm);
+        if (tm.tm_year < 80) { tm.tm_year = 80; tm.tm_mon = 0; tm.tm_mday = 1; tm.tm_hour = tm.tm_min = tm.tm_sec = 0; }
+        x.time = guint16((tm.tm_hour << 11) | (tm.tm_min << 5) | (tm.tm_sec / 2));
+        x.date = guint16(((tm.tm_year - 80) << 9) | ((tm.tm_mon + 1) << 5) | tm.tm_mday);
+        if (S_ISDIR(st.st_mode)) {
+            if (std::find(seen.begin(), seen.end(), r) != seen.end()) continue;   // a link back up: no loop
+            seen.push_back(r);
+            x.dir = true;
+            x.name += "/";
+            out.push_back(x);
+            walk(root, r, x.name, out, seen);
+        } else if (S_ISREG(st.st_mode)) {
+            x.path = r;
+            x.size = static_cast<guint64>(st.st_size);
+            out.push_back(x);
+        }
+    }
+}
+
+// The places of the entries and the whole length.
+void plan(Job &j) {
+    guint64 at = 0;
+    for (auto &x : j.e) {
+        x.offset = at;
+        at += local_len(x) + x.size + desc_len(x);
+    }
+    guint64 cd = 0;
+    for (const auto &x : j.e) cd += 46 + x.name.size() + central_extra(x);
+    bool z64 = j.e.size() >= 0xFFFF || at >= kMax32 || cd >= kMax32;
+    j.total = at + cd + (z64 ? 56 + 20 : 0) + 22;
+}
+
+void local_header(const Entry &x, std::string &o) {
+    put32(o, 0x04034b50);
+    put16(o, x.big() ? 45 : 20);
+    put16(o, (1u << 11) | (x.dir ? 0 : (1u << 3)));   // UTF-8 names; the CRC and sizes follow the data
+    put16(o, 0);                                       // stored
+    put16(o, x.time);
+    put16(o, x.date);
+    put32(o, 0);
+    put32(o, x.big() ? guint32(kMax32) : 0);
+    put32(o, x.big() ? guint32(kMax32) : 0);
+    put16(o, x.name.size());
+    put16(o, x.big() ? 20 : 0);
+    o += x.name;
+    if (x.big()) { put16(o, 1); put16(o, 16); put64(o, 0); put64(o, 0); }
+}
+
+void central(const Job &j, std::string &o) {
+    guint64 start = 0;
+    for (const auto &x : j.e) start += local_len(x) + x.size + desc_len(x);
+    guint64 cd = 0;
+    for (const auto &x : j.e) {
+        size_t before = o.size();
+        bool big = x.big(), far = x.offset >= kMax32;
+        put32(o, 0x02014b50);
+        put16(o, (3u << 8) | 45);                      // made on Unix
+        put16(o, big || far ? 45 : 20);
+        put16(o, (1u << 11) | (x.dir ? 0 : (1u << 3)));
+        put16(o, 0);
+        put16(o, x.time);
+        put16(o, x.date);
+        put32(o, x.crc);
+        put32(o, big ? guint32(kMax32) : guint32(x.size));
+        put32(o, big ? guint32(kMax32) : guint32(x.size));
+        put16(o, x.name.size());
+        put16(o, central_extra(x));
+        put16(o, 0);                                   // comment
+        put16(o, 0);                                   // disk
+        put16(o, 0);                                   // internal attributes
+        put32(o, (x.mode & 0xFFFF) << 16 | (x.dir ? 0x10 : 0));
+        put32(o, far ? guint32(kMax32) : guint32(x.offset));
+        o += x.name;
+        if (central_extra(x)) {
+            put16(o, 1);
+            put16(o, central_extra(x) - 4);
+            if (big) { put64(o, x.size); put64(o, x.size); }
+            if (far) put64(o, x.offset);
+        }
+        cd += o.size() - before;
+    }
+    guint64 n = j.e.size();
+    bool z64 = n >= 0xFFFF || start >= kMax32 || cd >= kMax32;
+    if (z64) {
+        put32(o, 0x06064b50);                          // the ZIP64 end record
+        put64(o, 44);
+        put16(o, (3u << 8) | 45);
+        put16(o, 45);
+        put32(o, 0);
+        put32(o, 0);
+        put64(o, n);
+        put64(o, n);
+        put64(o, cd);
+        put64(o, start);
+        put32(o, 0x07064b50);                          // … and where it is
+        put32(o, 0);
+        put64(o, start + cd);
+        put32(o, 1);
+    }
+    put32(o, 0x06054b50);
+    put16(o, 0);
+    put16(o, 0);
+    put16(o, z64 ? 0xFFFF : n);
+    put16(o, z64 ? 0xFFFF : n);
+    put32(o, z64 ? guint32(kMax32) : guint32(cd));
+    put32(o, z64 ? guint32(kMax32) : guint32(start));
+    put16(o, 0);
+}
+
+// The next piece of the archive (up to about 256 KB); empty when all was written.
+std::string next(Job &j) {
+    constexpr size_t kPiece = 256 * 1024;
+    std::string o;
+    while (o.size() < kPiece && j.phase != 4) {
+        if (j.phase == 3) { central(j, o); j.phase = 4; break; }
+        if (j.i >= j.e.size()) { j.phase = 3; continue; }
+        Entry &x = j.e[j.i];
+        if (j.phase == 0) {
+            local_header(x, o);
+            x.crc = 0;
+            j.sent = 0;
+            if (x.dir) { ++j.i; continue; }
+            j.f = fopen(x.path.c_str(), "rb");
+            j.phase = 1;
+        } else if (j.phase == 1) {
+            guint64 want = std::min<guint64>(x.size - j.sent, kPiece - o.size());
+            if (want) {
+                size_t at = o.size();
+                o.resize(at + want, '\0');
+                size_t got = j.f ? fread(&o[at], 1, want, j.f) : 0;
+                (void)got;                             // a shorter file: the rest stays zeros
+                x.crc = crc(x.crc, reinterpret_cast<const guchar *>(&o[at]), want);
+                j.sent += want;
+            }
+            if (j.sent >= x.size) {
+                if (j.f) { fclose(j.f); j.f = nullptr; }
+                j.phase = 2;
+            }
+        } else if (j.phase == 2) {
+            put32(o, 0x08074b50);
+            put32(o, x.crc);
+            if (x.big()) { put64(o, x.size); put64(o, x.size); }
+            else { put32(o, guint32(x.size)); put32(o, guint32(x.size)); }
+            ++j.i;
+            j.phase = 0;
+        }
+    }
+    j.pos += o.size();
+    return o;
+}
+
+void feed(SoupServerMessage *msg, gpointer p) {
+    auto *j = static_cast<Job *>(p);
+    SoupMessageBody *body = soup_server_message_get_response_body(msg);
+    std::string piece = next(*j);
+    if (piece.empty()) soup_message_body_complete(body);
+    else soup_message_body_append(body, SOUP_MEMORY_COPY, piece.data(), piece.size());
+    soup_server_message_unpause(msg);
+}
+
+// The folder `dir` (real path) as "<name>.zip": the files are listed in a thread, then the archive is sent.
+void send(SoupServerMessage *msg, const std::string &root, const std::string &dir, const std::string &name) {
+    init_crc();
+    soup_server_message_pause(msg);
+    g_object_ref(msg);
+    std::thread([msg, root, dir, name] {
+        auto *j = new Job;
+        std::vector<std::string> seen{dir};
+        walk(root, dir, name + "/", j->e, seen);
+        plan(*j);
+        auto *ctx = new std::pair<SoupServerMessage *, std::pair<Job *, std::string>>(msg, {j, name});
+        g_idle_add([](gpointer p) -> gboolean {
+            auto *c = static_cast<std::pair<SoupServerMessage *, std::pair<Job *, std::string>> *>(p);
+            SoupServerMessage *m = c->first;
+            Job *job = c->second.first;
+            SoupMessageHeaders *hdr = soup_server_message_get_response_headers(m);
+            soup_server_message_set_status(m, SOUP_STATUS_OK, nullptr);
+            soup_message_headers_set_content_type(hdr, "application/zip", nullptr);
+            soup_message_headers_set_content_length(hdr, static_cast<goffset>(job->total));
+            gchar *fn = g_uri_escape_string((c->second.second + ".zip").c_str(), nullptr, FALSE);
+            std::string cd = std::string("attachment; filename*=UTF-8''") + fn;
+            g_free(fn);
+            soup_message_headers_replace(hdr, "Content-Disposition", cd.c_str());
+            soup_message_headers_replace(hdr, "Cache-Control", "no-cache");
+            soup_message_body_set_accumulate(soup_server_message_get_response_body(m), FALSE);
+            g_signal_connect(m, "wrote-chunk", G_CALLBACK(feed), job);
+            g_signal_connect(m, "finished", G_CALLBACK(+[](SoupServerMessage *mm, gpointer jp) {
+                g_signal_handlers_disconnect_by_data(mm, jp);
+                delete static_cast<Job *>(jp);
+            }), job);
+            if (std::strcmp(soup_server_message_get_method(m), "HEAD") == 0) soup_server_message_unpause(m);
+            else feed(m, job);
+            g_object_unref(m);
+            delete c;
+            return G_SOURCE_REMOVE;
+        }, ctx);
+    }).detach();
+}
+
+}  // namespace zip
+
 // ---- the server ------------------------------------------------------------------------------------------------
 
 void answer(SoupServerMessage *msg, guint code, const char *type, const std::string &body) {
@@ -426,7 +814,12 @@ void handle(SoupServer *, SoupServerMessage *msg, const char *path, GHashTable *
             g_free(esc);
             return;
         }
-        if (q == "opusfm-theme") answer(msg, SOUP_STATUS_OK, "application/json", theme_json());
+        if (q == "zip") {                                           // the whole folder as one ZIP
+            gchar *b = g_path_get_basename(r.c_str());
+            std::string zname = r == s->root ? s->name : b;
+            g_free(b);
+            zip::send(msg, s->root, r, zname);
+        } else if (q == "opusfm-theme") answer(msg, SOUP_STATUS_OK, "application/json", theme_json());
         else if (q == "opusfm-list") answer(msg, SOUP_STATUS_OK, "application/json", folder_items(*s, r));
         else answer(msg, SOUP_STATUS_OK, "text/html; charset=utf-8", folder_page(*s, rel, r));
     } else if (S_ISREG(st.st_mode)) {
@@ -447,6 +840,7 @@ void handle(SoupServer *, SoupServerMessage *msg, const char *path, GHashTable *
         if (type.rfind("text/", 0) == 0) type += "; charset=utf-8";
         soup_server_message_set_status(msg, SOUP_STATUS_OK, nullptr);
         soup_message_headers_set_content_type(hdr, type.c_str(), nullptr);
+        soup_message_headers_replace(hdr, "Accept-Ranges", "bytes");   // libsoup answers a part (films can be wound)
         if (q == "dl") {                                            // the download icon
             gchar *fn = g_uri_escape_string(base, nullptr, FALSE);
             std::string cd = std::string("attachment; filename*=UTF-8''") + fn;
@@ -681,9 +1075,8 @@ void ensure_css() {
         ".ws-folder { font-weight: bold; font-size: 1.1em; }"
         ".ws-qr { padding: 8px; border-radius: 6px; background: white; }"
         "button.ws-copied, button.ws-copied:hover { background: #2ec27e; color: #0b2e1b; }"
-        ".ws-chip { padding: 0 8px; min-height: 0; }"
-        ".ws-chip image { -gtk-icon-size: 14px; opacity: 0.8; }"
-        ".ws-chip .ws-chip-addr { font-family: monospace; }");
+        ".ws-chip image { opacity: 0.8; }"
+        ".ws-chip .ws-num { font-feature-settings: \"tnum\"; opacity: 0.8; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -692,13 +1085,12 @@ void ensure_css() {
 // The chip of a minimised sharing: the folder, the address, how long it runs, the time left (a click: the window).
 GtkWidget *face(GtkWindow *w) {
     Share *s = find_id(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "share-id")));
-    GtkWidget *b = gtk_button_new();
-    gtk_widget_add_css_class(b, "flat");
+    GtkWidget *b = gtk_button_new();                    // looks like the chip of a copy (taskbar adds task-chip)
     gtk_widget_add_css_class(b, "ws-chip");
     gtk_widget_set_hexpand(b, TRUE);
     gtk_widget_set_focusable(b, FALSE);
     if (!s) return b;
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     auto icon = [&box](const char *name, const char *tip) {
         GtkWidget *i = gtk_image_new_from_icon_name(name);
         gtk_widget_set_tooltip_text(i, tip);
@@ -706,19 +1098,23 @@ GtkWidget *face(GtkWindow *w) {
         return i;
     };
     icon("opusfm-share-world-symbolic", "Shared over the web");
-    GtkWidget *n = gtk_label_new(s->name.c_str());
-    gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_END);
+    GtkWidget *n = gtk_label_new(s->root.c_str());     // the shared folder, its whole path (… in the middle)
+    gtk_label_set_ellipsize(GTK_LABEL(n), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_width_chars(GTK_LABEL(n), 8);
+    gtk_label_set_max_width_chars(GTK_LABEL(n), 200);
     gtk_widget_set_hexpand(n, TRUE);
     gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
     gtk_box_append(GTK_BOX(box), n);
     s->face_addr = gtk_label_new(short_addr(*s).c_str());
-    gtk_widget_add_css_class(s->face_addr, "ws-chip-addr");
+    gtk_widget_add_css_class(s->face_addr, "ws-num");
     gtk_box_append(GTK_BOX(box), s->face_addr);
     icon("opusfm-share-clock-symbolic", "Running for");
     s->face_time = gtk_label_new("");
+    gtk_widget_add_css_class(s->face_time, "ws-num");
     gtk_box_append(GTK_BOX(box), s->face_time);
     s->face_left_icon = icon("opusfm-share-hourglass-symbolic", "Stops in");
     s->face_left = gtk_label_new("");
+    gtk_widget_add_css_class(s->face_left, "ws-num");
     gtk_box_append(GTK_BOX(box), s->face_left);
     for (GtkWidget **p : {&s->face_addr, &s->face_time, &s->face_left, &s->face_left_icon})
         g_object_add_weak_pointer(G_OBJECT(*p), reinterpret_cast<gpointer *>(p));
@@ -773,6 +1169,8 @@ void open(GtkWindow *parent, const std::string &folder, int port, bool lan) {
     gtk_window_set_default_size(GTK_WINDOW(s->win), 720, -1);
     g_object_set_data(G_OBJECT(s->win), "share-id", GINT_TO_POINTER(s->id));
     g_object_set_data(G_OBJECT(s->win), "task-face", reinterpret_cast<gpointer>(&face));
+    g_object_set_data(G_OBJECT(s->win), "task-plain", GINT_TO_POINTER(1));   // a chip like a copy's …
+    g_object_set_data(G_OBJECT(s->win), "task-low", GINT_TO_POINTER(1));     // … under the buttons
 
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -802,7 +1200,8 @@ void open(GtkWindow *parent, const std::string &folder, int port, bool lan) {
     gtk_grid_set_row_spacing(GTK_GRID(s->addrs), 2);
     gtk_widget_add_css_class(s->addrs, "ws-card");
     gtk_widget_set_hexpand(s->addrs, TRUE);
-    gtk_widget_set_valign(s->addrs, GTK_ALIGN_START);
+    gtk_widget_set_valign(s->addrs, GTK_ALIGN_FILL);            // as high as the QR card beside it
+    gtk_grid_set_row_homogeneous(GTK_GRID(s->addrs), TRUE);      // the lines spread over that height
     gtk_box_append(GTK_BOX(mid), s->addrs);
     s->qr_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_add_css_class(s->qr_card, "ws-card");
@@ -812,13 +1211,10 @@ void open(GtkWindow *parent, const std::string &folder, int port, bool lan) {
     gtk_widget_add_css_class(s->qr, "ws-qr");
     gtk_widget_set_size_request(s->qr, 140, 140);
     gtk_picture_set_can_shrink(GTK_PICTURE(s->qr), TRUE);
+    gtk_widget_set_tooltip_text(s->qr, "Phone: point the camera here");
+    gtk_widget_set_valign(s->qr, GTK_ALIGN_CENTER);
+    gtk_widget_set_vexpand(s->qr, TRUE);
     gtk_box_append(GTK_BOX(s->qr_card), s->qr);
-    GtkWidget *ql = gtk_label_new("Phone: point the camera here");
-    gtk_widget_add_css_class(ql, "dim-label");
-    gtk_label_set_wrap(GTK_LABEL(ql), TRUE);
-    gtk_label_set_max_width_chars(GTK_LABEL(ql), 16);
-    gtk_label_set_justify(GTK_LABEL(ql), GTK_JUSTIFY_CENTER);
-    gtk_box_append(GTK_BOX(s->qr_card), ql);
     gtk_box_append(GTK_BOX(mid), s->qr_card);
 #endif
     gtk_box_append(GTK_BOX(box), mid);

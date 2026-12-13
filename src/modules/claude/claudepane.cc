@@ -7,6 +7,8 @@
 #include "emojibtn.hh"
 #include "fileops.hh"
 #include "mdview.hh"
+#include "listen.hh"
+#include "thumbs.hh"
 
 #include <glib/gstdio.h>
 #include <unistd.h>
@@ -380,6 +382,9 @@ struct View {
     GtkWidget *code = nullptr;                     // the code block being written now (coloured at once)
     bool skip_line = false;                        // the rest of a closing fence line still to come: dropped
     std::map<std::string, GtkWidget *> tools;      // tool_use_id → its expander
+    GtkWidget *turn = nullptr;                     // the answer being written: beside Claude's mark (answer_box)
+    GtkWidget *tool_group = nullptr, *tool_box = nullptr;   // the tools in a row: one line "Read 2 files, …"
+    std::vector<std::pair<std::string, int>> tool_counts;   // of that line, in the order they came
     std::set<std::string> always;                  // tools allowed without asking (in this tab)
     std::vector<Ask *> asks;
 
@@ -387,9 +392,8 @@ struct View {
     GtkWidget *model_btn = nullptr;                // the chip "Opus 5.5 · High": opens the choice of the model
     std::string effort;                            // --effort of this tab ("" = Claude's default)
     GtkWidget *mic = nullptr;                      // dictation: recording → whisper-cli → the text into the input
-    GSubprocess *rec = nullptr;
-    std::string rec_file;
-    bool transcribing = false;
+    listen::Session *listen = nullptr;             // recording and writing it down (src/tools/listen)
+    bool heard = false;                            // something of this dictation reached the input
 
     int pending = 0;                               // reads on the way (the View lives until they come back)
     bool dead = false;
@@ -438,6 +442,148 @@ GtkWidget *note(const std::string &text, const char *css) {
     gtk_label_set_selectable(GTK_LABEL(l), TRUE);
     gtk_widget_add_css_class(l, css);
     return l;
+}
+
+// ---- the look of the conversation (like claude.ai): your messages in a grey bubble on the right, Claude's answers as
+// plain text beside its mark, the tools of a row folded into one line
+
+// The answer being written: a row with Claude's mark on the left and its parts (text, tools, questions) beside it.
+GtkWidget *answer_box(View *v) {
+    if (!v->turn) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_add_css_class(row, "claude-answer");
+        GtkWidget *mark = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(mark, "claude-mark");
+        gtk_widget_set_valign(mark, GTK_ALIGN_START);
+        gtk_widget_set_halign(mark, GTK_ALIGN_START);
+        gtk_box_append(GTK_BOX(row), mark);
+        v->turn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        gtk_widget_set_hexpand(v->turn, TRUE);
+        gtk_box_append(GTK_BOX(row), v->turn);
+        add_row(v, row);
+    }
+    return v->turn;
+}
+
+void add_answer(View *v, GtkWidget *w) {
+    gtk_box_append(GTK_BOX(answer_box(v)), w);
+    scroll_down(v);
+}
+
+void end_turn(View *v) {                           // a message of yours (or a new conversation): a new answer later
+    v->turn = nullptr;
+    v->tool_group = v->tool_box = nullptr;
+    v->tool_counts.clear();
+}
+
+bool picture_file(const std::string &path) {
+    size_t dot = path.rfind('.');
+    if (dot == std::string::npos) return false;
+    std::string e = path.substr(dot + 1);
+    for (char &c : e) c = static_cast<char>(g_ascii_tolower(c));
+    for (const char *x : {"jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "jxl", "tif", "tiff", "heic", "svg", "ico"})
+        if (e == x) return true;
+    return false;
+}
+
+// A small picture of an image file (from OpusFM's thumbnail cache), at most `px` square, rounded.
+GtkWidget *thumb(const std::string &path, int px) {
+    GtkWidget *img = gtk_image_new_from_icon_name("image-x-generic-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(img), px);       // a picture is never bigger than this square
+    gtk_widget_set_overflow(img, GTK_OVERFLOW_HIDDEN);
+    gtk_widget_add_css_class(img, "claude-thumb");
+    gtk_widget_set_tooltip_text(img, path.c_str());
+    g_object_ref(img);                             // kept until the thumbnail comes (the tab may close meanwhile)
+    thumbs::request(path, px > 128 ? 256 : 128, [img](GdkTexture *t) {
+        if (t) gtk_image_set_from_paintable(GTK_IMAGE(img), GDK_PAINTABLE(t));
+        g_object_unref(img);
+    });
+    return img;
+}
+
+// Your message: the pictures sent as thumbnails, the other files by name, then the text; a grey bubble on the right.
+GtkWidget *user_bubble(const std::string &text, const std::vector<std::string> &files) {
+    GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(b, "claude-user");
+    gtk_widget_set_halign(b, GTK_ALIGN_END);
+    GtkWidget *pics = nullptr, *line = nullptr;    // the pictures in lines of four, on the right
+    int in_line = 0;
+    for (const auto &f : files) {
+        if (!picture_file(f)) continue;
+        if (!pics) {
+            pics = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+            gtk_widget_set_halign(pics, GTK_ALIGN_END);
+            gtk_box_append(GTK_BOX(b), pics);
+        }
+        if (!line || in_line == 4) {
+            line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+            gtk_widget_set_halign(line, GTK_ALIGN_END);
+            gtk_box_append(GTK_BOX(pics), line);
+            in_line = 0;
+        }
+        gtk_box_append(GTK_BOX(line), thumb(f, 96));
+        ++in_line;
+    }
+    for (const auto &f : files) {
+        if (picture_file(f)) continue;
+        gchar *base = g_path_get_basename(f.c_str());
+        GtkWidget *l = note(std::string("📎 ") + base, "claude-file");
+        g_free(base);
+        gtk_widget_set_tooltip_text(l, f.c_str());
+        gtk_box_append(GTK_BOX(b), l);
+    }
+    if (!text.empty()) gtk_box_append(GTK_BOX(b), note(text, "claude-user-text"));
+    return b;
+}
+
+// A message as it was sent ("text\n\nFiles from OpusFM:\n- /path …"): the text and the files apart.
+std::string split_files(const std::string &all, std::vector<std::string> &files) {
+    const std::string mark = "Files from OpusFM:";
+    size_t at = all.rfind(mark);
+    if (at == std::string::npos || (at > 0 && all[at - 1] != '\n')) return all;
+    size_t pos = at + mark.size();
+    while (pos < all.size()) {
+        size_t nl = all.find('\n', pos + 1);
+        std::string line = all.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        while (!line.empty() && line.front() == '\n') line.erase(0, 1);
+        if (line.rfind("- ", 0) == 0) files.push_back(line.substr(2));
+        if (nl == std::string::npos) break;
+        pos = nl;
+    }
+    std::string text = all.substr(0, at);
+    while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+    return text;
+}
+
+// The line of a row of tools: "Read 2 files, edited 1 file, ran 3 commands".
+std::string tools_line(const std::vector<std::pair<std::string, int>> &counts) {
+    std::string out;
+    for (const auto &[kind, n] : counts) {
+        auto pl = [n](const char *one, const char *more) { return std::to_string(n) + " " + (n == 1 ? one : more); };
+        std::string part = kind == "read" ? "read " + pl("file", "files")
+                         : kind == "edit" ? "edited " + pl("file", "files")
+                         : kind == "run" ? "ran " + pl("command", "commands")
+                         : kind == "search" ? "searched " + pl("time", "times")
+                         : kind == "web" ? "looked at " + pl("page", "pages")
+                         : kind == "agent" ? "asked " + pl("helper", "helpers")
+                         : kind == "todo" ? "updated the plan" + std::string(n > 1 ? " " + std::to_string(n) + "×" : "")
+                         : "used " + pl("tool", "tools");
+        out += (out.empty() ? "" : ", ") + part;
+    }
+    if (!out.empty()) out[0] = static_cast<char>(g_ascii_toupper(out[0]));
+    return out;
+}
+
+std::string tool_kind(const char *name) {
+    std::string n = name ? name : "";
+    if (n == "Read") return "read";
+    if (n == "Edit" || n == "Write" || n == "MultiEdit" || n == "NotebookEdit") return "edit";
+    if (n == "Bash" || n == "BashOutput") return "run";
+    if (n == "Grep" || n == "Glob" || n == "LS") return "search";
+    if (n == "WebFetch" || n == "WebSearch") return "web";
+    if (n == "Task" || n == "Agent") return "agent";
+    if (n == "TodoWrite") return "todo";
+    return "other";
 }
 
 // The status line (like the lister's and the other modules'): what Claude does, the files to send, the folder.
@@ -720,7 +866,8 @@ void stream_delta(View *v, const char *text) {
         v->stream = note("", "claude-stream");
         gtk_label_set_selectable(GTK_LABEL(v->stream), FALSE);   // while it is written (a selection would jump)
         gtk_box_append(GTK_BOX(v->stream_box), v->stream);
-        add_row(v, v->stream_box);
+        v->tool_group = v->tool_box = nullptr;     // text: the next tools make a new line
+        add_answer(v, v->stream_box);
     }
     v->stream_text += text;
     pump(v, false);
@@ -738,7 +885,8 @@ void text_block(View *v, const char *text) {
     } else {
         GtkWidget *md = mdview::text_widget(text);
         gtk_widget_add_css_class(md, "claude-text");
-        add_row(v, md);
+        v->tool_group = v->tool_box = nullptr;
+        add_answer(v, md);
     }
     end_stream(v);
 }
@@ -758,7 +906,21 @@ void tool_use(View *v, JsonObject *b) {
     gtk_widget_add_css_class(x, "claude-tool");
     gtk_expander_set_child(GTK_EXPANDER(x), note("…", "claude-tool-out"));
     if (id) v->tools[id] = x;
-    add_row(v, x);
+    if (!v->tool_group) {                          // the first of a row: its folded line
+        v->tool_group = gtk_expander_new("");
+        gtk_widget_add_css_class(v->tool_group, "claude-tools");
+        v->tool_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_expander_set_child(GTK_EXPANDER(v->tool_group), v->tool_box);
+        v->tool_counts.clear();
+        add_answer(v, v->tool_group);
+    }
+    gtk_box_append(GTK_BOX(v->tool_box), x);
+    std::string kind = tool_kind(name);
+    auto c = std::find_if(v->tool_counts.begin(), v->tool_counts.end(), [&](const auto &p) { return p.first == kind; });
+    if (c == v->tool_counts.end()) v->tool_counts.push_back({kind, 1});
+    else ++c->second;
+    gtk_expander_set_label(GTK_EXPANDER(v->tool_group), tools_line(v->tool_counts).c_str());
+    scroll_down(v);
 }
 
 void tool_result(View *v, JsonObject *b) {
@@ -770,7 +932,12 @@ void tool_result(View *v, JsonObject *b) {
     while (!text.empty() && text.back() == '\n') text.pop_back();
     GtkWidget *out = note(text.empty() ? "(nothing)" : text, "claude-tool-out");
     gtk_expander_set_child(GTK_EXPANDER(it->second), out);
-    if (jbool(b, "is_error")) gtk_widget_add_css_class(it->second, "failed");
+    if (jbool(b, "is_error")) {
+        gtk_widget_add_css_class(it->second, "failed");
+        GtkWidget *box = gtk_widget_get_parent(it->second);   // its folded line shows it too
+        if (GtkWidget *grp = box ? gtk_widget_get_parent(box) : nullptr; grp && GTK_IS_EXPANDER(grp))
+            gtk_widget_add_css_class(grp, "failed");
+    }
     else gtk_widget_add_css_class(it->second, "done");
 }
 
@@ -900,7 +1067,7 @@ void can_use_tool(View *v, const char *request_id, JsonObject *req) {
     gtk_box_append(GTK_BOX(a->buttons), no);
     gtk_box_append(GTK_BOX(a->card), a->buttons);
     v->asks.push_back(a);
-    add_row(v, a->card);
+    add_answer(v, a->card);
     set_busy(v, true, "Claude waits for your answer above");
     if (gtk_widget_get_root(yes)) gtk_widget_grab_focus(yes);
 }
@@ -943,20 +1110,20 @@ void result(View *v, JsonObject *o) {
     double secs = v->turn_start ? (g_get_monotonic_time() - v->turn_start) / 1e6 : 0;
     set_busy(v, false);
     if (stopping) {
-        add_row(v, note("Stopped.", "claude-done"));
+        add_answer(v, note("Stopped.", "claude-done"));
         return;
     }
     const char *sub = jstr(o, "subtype");
     if (jbool(o, "is_error") || (sub && strcmp(sub, "success"))) {
         const char *r = jstr(o, "result");
         std::string why = r && *r ? r : (sub ? sub : "error");
-        add_row(v, note("Claude: " + why, "claude-error"));
+        add_answer(v, note("Claude: " + why, "claude-error"));
         return;
     }
     char buf[64];
     if (secs >= 60) g_snprintf(buf, sizeof buf, "✓  %d min %d s", static_cast<int>(secs) / 60, static_cast<int>(secs) % 60);
     else g_snprintf(buf, sizeof buf, "✓  %.0f s", secs);
-    add_row(v, note(buf, "claude-done"));
+    add_answer(v, note(buf, "claude-done"));
 }
 
 void handle_line(View *v, const std::string &line) {
@@ -1036,7 +1203,14 @@ void show_chips(View *v) {
     while (GtkWidget *c = gtk_widget_get_first_child(v->chips)) gtk_box_remove(GTK_BOX(v->chips), c);
     for (size_t i = 0; i < v->attach.size(); ++i) {
         gchar *base = g_path_get_basename(v->attach[i].c_str());
-        GtkWidget *chip = gtk_button_new_with_label((std::string(base) + "  ✕").c_str());
+        GtkWidget *chip = gtk_button_new();
+        GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        if (picture_file(v->attach[i])) gtk_box_append(GTK_BOX(cb), thumb(v->attach[i], 32));   // what it is, at a glance
+        GtkWidget *cl = gtk_label_new((std::string(base) + "  ✕").c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(cl), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_max_width_chars(GTK_LABEL(cl), 28);
+        gtk_box_append(GTK_BOX(cb), cl);
+        gtk_button_set_child(GTK_BUTTON(chip), cb);
         g_free(base);
         gtk_widget_add_css_class(chip, "claude-chip");
         gtk_widget_set_tooltip_text(chip, (v->attach[i] + "\nClick: leave it out").c_str());
@@ -1064,21 +1238,14 @@ void send_message(View *v) {
     if (!v->asks.empty()) return;                  // first the question above
 
     std::string content = text;
-    std::string shown = text;
     if (!v->attach.empty()) {
         content += std::string(content.empty() ? "" : "\n\n") + "Files from OpusFM:";
         for (const auto &f : v->attach) content += "\n- " + f;
-        for (const auto &f : v->attach) {
-            gchar *base = g_path_get_basename(f.c_str());
-            shown += std::string(shown.empty() ? "" : "\n") + "📎 " + base;
-            g_free(base);
-        }
     }
     if (!v->proc && !start(v)) return;
 
-    GtkWidget *bubble = note(shown, "claude-user");
-    gtk_widget_set_halign(bubble, GTK_ALIGN_END);
-    add_row(v, bubble);
+    end_turn(v);
+    add_row(v, user_bubble(text, v->attach));
     gtk_text_buffer_set_text(buf, "", 0);
     v->attach.clear();
     show_chips(v);
@@ -1147,6 +1314,7 @@ void new_conversation(View *v) {
     end_stream(v);
     set_busy(v, false);
     while (GtkWidget *c = gtk_widget_get_first_child(v->list)) gtk_box_remove(GTK_BOX(v->list), c);
+    end_turn(v);
     v->welcome = nullptr;                          // an empty conversation shows no text (he asked 2026-11-29)
     update_title(v);
 }
@@ -1256,9 +1424,10 @@ void open_conversation(View *v, const std::string &id) {
                 if (!strcmp(type, "user")) {
                     std::string t = user_text(msg);
                     if (!t.empty()) {
-                        GtkWidget *bubble = note(t, "claude-user");
-                        gtk_widget_set_halign(bubble, GTK_ALIGN_END);
-                        gtk_box_append(GTK_BOX(v->list), bubble);
+                        std::vector<std::string> files;
+                        std::string text = split_files(t, files);
+                        end_turn(v);
+                        gtk_box_append(GTK_BOX(v->list), user_bubble(text, files));
                         ++shown;
                     }
                     JsonArray *c = jarr(msg, "content");
@@ -1277,7 +1446,8 @@ void open_conversation(View *v, const std::string &id) {
                             if (const char *t = jstr(b, "text"); t && *t) {
                                 GtkWidget *md = mdview::text_widget(t);
                                 gtk_widget_add_css_class(md, "claude-text");
-                                gtk_box_append(GTK_BOX(v->list), md);
+                                v->tool_group = v->tool_box = nullptr;
+                                add_answer(v, md);
                                 ++shown;
                             }
                         } else if (!strcmp(bt, "tool_use")) {
@@ -1434,30 +1604,16 @@ std::string voice_language() {
 
 void mic_state(View *v) {
     if (!v->mic) return;
+    bool rec = listen::recording(v->listen), writing = listen::writing(v->listen);
     gtk_widget_remove_css_class(v->mic, "recording");
-    if (v->rec) {
+    if (rec) {
         gtk_widget_add_css_class(v->mic, "recording");
-        gtk_widget_set_tooltip_text(v->mic, "Recording… click again to write it down");
+        gtk_widget_set_tooltip_text(v->mic, listen::sentences() ? "Listening: each sentence is written down after a pause; click to stop"
+                                                                : "Recording… click again to write it down");
     } else {
-        gtk_widget_set_tooltip_text(v->mic, v->transcribing ? "Writing it down…" : "Dictate: click, speak, click again");
+        gtk_widget_set_tooltip_text(v->mic, writing ? "Writing it down…" : "Dictate: click, speak, click again");
     }
-    gtk_widget_set_sensitive(v->mic, !v->transcribing);
-}
-
-// How loud the recording is (the RMS of its 16-bit samples, 0 … 32767): whisper "hears" sentences in silence.
-double loudness(const std::string &wav) {
-    gchar *data = nullptr;
-    gsize len = 0;
-    if (!g_file_get_contents(wav.c_str(), &data, &len, nullptr)) return 0;
-    double sum = 0;
-    size_t n = 0;
-    for (gsize i = 44; i + 1 < len; i += 2) {      // after the header of the WAV file
-        int16_t smp = static_cast<int16_t>(static_cast<guint8>(data[i]) | (static_cast<guint8>(data[i + 1]) << 8));
-        sum += static_cast<double>(smp) * smp;
-        ++n;
-    }
-    g_free(data);
-    return n > 8000 ? std::sqrt(sum / static_cast<double>(n)) : 0;   // under half a second: nothing
+    gtk_widget_set_sensitive(v->mic, rec || !v->listen);   // after the stop: until the last piece is written
 }
 
 // Sentences whisper makes up when it hears no speech (it learnt from subtitles): left out.
@@ -1473,7 +1629,8 @@ bool made_up(const std::string &sentence) {
     return hit;
 }
 
-void insert_dictation(View *v, std::string text) {
+// true when something was written into the input
+bool insert_dictation(View *v, std::string text) {
     {   // sentence by sentence, without the made-up ones
         std::string kept, cur;
         for (char c : text) {
@@ -1497,118 +1654,73 @@ void insert_dictation(View *v, std::string text) {
     gchar *t = g_strstrip(g_strdup(clean.c_str()));
     std::string out = t;
     g_free(t);
-    if (out.empty()) {
-        gtk_label_set_text(GTK_LABEL(v->busy_label), "Nothing was heard.");
-        return;
-    }
+    if (out.empty()) return false;
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
     GtkTextIter end;
     gtk_text_buffer_get_end_iter(buf, &end);
     if (gtk_text_buffer_get_char_count(buf) > 0) out = " " + out;
     gtk_text_buffer_insert(buf, &end, out.c_str(), -1);
     if (gtk_widget_get_root(v->input)) gtk_widget_grab_focus(v->input);
+    return true;
 }
 
-void transcribe(View *v) {
-    if (loudness(v->rec_file) < 250) {             // silence (or a click of the button): nothing to write down
-        g_remove(v->rec_file.c_str());
-        gtk_widget_set_visible(v->busy, TRUE);
-        gtk_label_set_text(GTK_LABEL(v->busy_label), "Nothing was heard (the microphone is quiet?).");
-        ++v->pending;
-        g_timeout_add_seconds_once(3, [](gpointer d) {
-            auto *v = static_cast<View *>(d);
-            --v->pending;
-            if (v->dead) { release(v); return; }
-            if (!v->busy_now && !v->transcribing) gtk_widget_set_visible(v->busy, FALSE);
-        }, v);
+// the line above the input while dictating (hidden again when Claude is not working)
+void dictation_label(View *v) {
+    if (!v->listen) return;
+    bool rec = listen::recording(v->listen), writing = listen::writing(v->listen);
+    gtk_widget_set_visible(v->busy, TRUE);
+    gtk_label_set_text(GTK_LABEL(v->busy_label),
+                       rec && listen::sentences() ? (writing ? "Listening… (writing down the last sentence)"
+                                                             : "Listening… each sentence appears after a pause")
+                       : rec ? "Recording… click the microphone to write it down"
+                             : "Writing down what you said…");
+}
+
+void mic_click(View *v) {
+    if (v->listen) {                               // stop: what was said is still written down
+        if (listen::recording(v->listen)) listen::stop(v->listen);
         return;
     }
     std::string model = voice_model();
     if (model.empty()) {
         add_row(v, note("No Whisper model: put a ggml model of whisper.cpp into ~/.local/share/whisper "
-                        "(e.g. ggml-large-v3-turbo-q5_0.bin) or set it in Settings → Services → Claude.", "claude-error"));
-        g_remove(v->rec_file.c_str());
+                        "(e.g. ggml-large-v3-turbo-q5_0.bin) or set it in Settings → Services → Speech.", "claude-error"));
         return;
     }
-    std::string lang = voice_language();
-    const char *argv[] = {"whisper-cli", "-m", model.c_str(), "-l", lang.c_str(), "-nt", "-np", "-f", v->rec_file.c_str(), nullptr};
-    GError *e = nullptr;
-    GSubprocess *p = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
-                                                                          G_SUBPROCESS_FLAGS_STDERR_SILENCE), &e);
-    if (!p) {
-        add_row(v, note(std::string("Cannot start whisper-cli: ") + (e ? e->message : "?"), "claude-error"));
-        g_clear_error(&e);
-        g_remove(v->rec_file.c_str());
-        return;
-    }
-    v->transcribing = true;
-    mic_state(v);
-    gtk_widget_set_visible(v->busy, TRUE);
-    gtk_label_set_text(GTK_LABEL(v->busy_label), "Writing down what you said…");
-    ++v->pending;
-    g_subprocess_communicate_utf8_async(p, nullptr, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
-        auto *v = static_cast<View *>(d);
-        --v->pending;
-        char *out = nullptr;
-        bool ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, nullptr, nullptr);
-        g_object_unref(src);
-        if (v->dead) {
-            g_free(out);
-            release(v);
-            return;
-        }
-        g_remove(v->rec_file.c_str());
-        v->transcribing = false;
-        mic_state(v);
-        gtk_widget_set_visible(v->busy, v->busy_now);
-        if (ok && out) insert_dictation(v, out);
-        g_free(out);
-    }, v);
-}
-
-void mic_click(View *v) {
-    if (v->transcribing) return;
-    if (v->rec) {                                  // stop: SIGINT lets the recorder finish the file
-        g_subprocess_send_signal(v->rec, SIGINT);
-        return;
-    }
-    gchar *tmpl = g_build_filename(g_get_user_runtime_dir(), "opusfm-dictation-XXXXXX.wav", nullptr);
-    int fd = g_mkstemp(tmpl);
-    if (fd >= 0) close(fd);
-    v->rec_file = tmpl;
-    g_free(tmpl);
-    gchar *pw = g_find_program_in_path("pw-record");
-    std::vector<std::string> args;
-    if (pw) args = {pw, "--rate", "16000", "--channels", "1", "--format", "s16", v->rec_file};
-    else args = {"parecord", "--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav", v->rec_file};
-    g_free(pw);
-    std::vector<const char *> argv;
-    for (const auto &a : args) argv.push_back(a.c_str());
-    argv.push_back(nullptr);
-    GError *e = nullptr;
-    v->rec = g_subprocess_newv(argv.data(), G_SUBPROCESS_FLAGS_STDERR_SILENCE, &e);
-    if (!v->rec) {
-        add_row(v, note(std::string("Cannot record: ") + (e ? e->message : "?"), "claude-error"));
-        g_clear_error(&e);
+    v->heard = false;
+    std::string err;
+    v->listen = listen::start(model, voice_language(),
+        [v](const std::string &text) {
+            if (insert_dictation(v, text)) v->heard = true;
+        },
+        [v](bool done) {
+            if (!done) {
+                mic_state(v);
+                dictation_label(v);
+                return;
+            }
+            v->listen = nullptr;                   // the session is gone after this call
+            mic_state(v);
+            if (v->heard) {
+                gtk_widget_set_visible(v->busy, v->busy_now);
+                return;
+            }
+            gtk_widget_set_visible(v->busy, TRUE);
+            gtk_label_set_text(GTK_LABEL(v->busy_label), "Nothing was heard (the microphone is quiet?).");
+            ++v->pending;
+            g_timeout_add_seconds_once(3, [](gpointer d) {
+                auto *v = static_cast<View *>(d);
+                --v->pending;
+                if (v->dead) { release(v); return; }
+                if (!v->busy_now && !v->listen) gtk_widget_set_visible(v->busy, FALSE);
+            }, v);
+        }, &err);
+    if (!v->listen) {
+        add_row(v, note("Cannot record: " + err, "claude-error"));
         return;
     }
     mic_state(v);
-    ++v->pending;
-    g_subprocess_wait_async(v->rec, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
-        auto *v = static_cast<View *>(d);
-        --v->pending;
-        g_subprocess_wait_finish(G_SUBPROCESS(src), res, nullptr);
-        if (v->rec == G_SUBPROCESS(src)) {
-            g_object_unref(v->rec);
-            v->rec = nullptr;
-        }
-        if (v->dead) {
-            release(v);
-            return;
-        }
-        mic_state(v);
-        transcribe(v);
-    }, v);
+    dictation_label(v);
 }
 
 GtkWidget *head_button(const char *icon, const char *tip, GCallback cb, View *v) {
@@ -1724,7 +1836,8 @@ void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
     v->dead = true;
     kill_program(v);
-    if (v->rec) g_subprocess_send_signal(v->rec, SIGINT);
+    if (v->listen) listen::abandon(v->listen);
+    v->listen = nullptr;
     for (Ask *a : v->asks) delete a;
     v->asks.clear();
     release(v);
@@ -1779,9 +1892,18 @@ void ensure_css() {
         ".claude-usage.warn { opacity: 1; color: @warning_color; }"
 
         ".claude-list { padding: 12px 14px; }"
-        ".claude-user { background: alpha(#c15f3c, 0.25); border-radius: 12px 12px 2px 12px;"
-        "  padding: 8px 12px; margin: 10px 0 4px 60px; }"
-        ".claude-text { border-left: 3px solid alpha(#c15f3c, 0.8); padding: 2px 0 2px 10px; margin: 4px 0; }"
+        /* like claude.ai: your message in a grey bubble on the right, the answer as plain text beside Claude's mark */
+        ".claude-user { background: alpha(currentColor, 0.09); border-radius: 14px; padding: 8px 14px;"
+        "  margin: 14px 0 8px 60px; }"
+        ".claude-thumb { border-radius: 8px; }"
+        ".claude-file { opacity: 0.8; }"
+        ".claude-answer { margin: 4px 0 6px 0; }"
+        ".claude-mark { min-width: 14px; min-height: 14px; border-radius: 4px; background: #c15f3c; margin-top: 5px; }"
+        ".claude-text { margin: 3px 0; }"
+        ".claude-tools { margin: 2px 0; }"
+        ".claude-tools > title { opacity: 0.6; }"
+        ".claude-tools.failed > title { color: @error_color; opacity: 0.9; }"
+        ".claude-tools > box { margin-left: 4px; }"
         "textview.md-inline, textview.md-inline text { background: transparent; }"
         ".claude-tool { margin: 1px 0 1px 13px; opacity: 0.85; }"
         ".claude-tool.failed > title { color: @error_color; }"
@@ -1792,11 +1914,12 @@ void ensure_css() {
         ".claude-ask.denied { border-color: alpha(@error_color, 0.6); background: none; }"
         ".claude-ask-head { font-weight: 700; }"
         ".claude-ask-body { font-family: monospace; font-size: 0.9em; }"
-        ".claude-done { opacity: 0.45; font-size: 0.9em; margin: 2px 0 6px 13px; }"
+        ".claude-done { opacity: 0.45; font-size: 0.9em; margin: 4px 0 2px 0; }"
         ".claude-error { color: @error_color; margin: 6px 0; }"
         ".claude-busy { padding: 4px 14px; opacity: 0.7; }"
         ".claude-chips { padding: 4px 10px 0 10px; }"
         ".claude-chip { padding: 2px 8px; min-height: 0; font-size: 0.9em; }"
+        ".claude-chip .claude-thumb { border-radius: 5px; }"
         /* the input like the Tox chat's: one line high (it grows with the text), the font of the lists */
         ".claude-inputbox { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         /* the frame: an entry, as high as the Tox chat's; focused: Claude's colour */
@@ -1850,6 +1973,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     v->dir = pk.size() > std::strlen(kPrefix) + 1 ? pk.substr(std::strlen(kPrefix) + 1) : g_get_home_dir();
     if (!g_file_test(v->dir.c_str(), G_FILE_TEST_IS_DIR)) v->dir = g_get_home_dir();
     v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(v->root, "claude-root");   // main.cc gives it the font of the lists
 
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(head, "claude-head");

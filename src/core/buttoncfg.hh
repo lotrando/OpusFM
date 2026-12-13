@@ -146,6 +146,8 @@ struct Config {
     std::string claude_path, claude_email, claude_model, claude_perm;
     std::string claude_effort;                          // Claude tab: --effort ("" = Claude's default; low … max)
     std::string voice_off;                          // "1": dictation (the microphones) off (Settings → Services → Speech)
+    std::string voice_mode;                         // "end": written down when the recording stops; "" = after each sentence
+    std::string voice_pause;                        // the seconds of silence that end a sentence ("" = 0.8)
     std::string claude_voice_model, claude_voice_lang;    // dictation: whisper.cpp model ("" = found), language ("" = system)
     std::string web_adblock;                           // "0" = no blocking of ads in the web views (default: on)
     std::string term_tab, term_zoom;                   // [terminal]: tab = "1": terminals in a lister tab; the size of the text

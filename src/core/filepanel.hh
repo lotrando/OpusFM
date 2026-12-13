@@ -94,7 +94,10 @@ public:
     static inline std::function<void(int px)> on_grid_size_;   // the size was changed in the lister: saved by main
     // A key of the lister was used (accel like "<Alt>Left", what it does): main shows it when "Show the keys pressed" is on.
     static inline std::function<void(const char *accel, const char *what)> on_key_used_;
-    void resize_tiles();                          // the tiles shown now, to grid_px_ (no new tiles)
+    // The user dragged a column / clicked a column title: main makes these the default of the tabs opened later.
+    static inline std::function<void(FilePanel *)> on_user_widths_;
+    static inline std::function<void(FilePanel *)> on_user_sort_;
+    void resize_tiles();                         // the tiles shown now, to grid_px_ (no new tiles)
     void make_grid_factory();                     // the factory of the grid (new tiles when the size changes)
     bool grid_mode() const { return grid_mode_; }
     int side() const { return side_; }
@@ -179,6 +182,7 @@ public:
 
 private:
     int  cols_by_us_ = 0;                         // >0: the program sets the widths (not a drag of the user)
+    int  sort_by_us_ = 0;                         // >0: the program sets the sorting (not a click of the user)
     std::string keep_cols_dir_;                   // the folder whose widths the user set ("" = none)
     bool keep_cols_next_ = false;                 // not loaded yet: the first folder that loads keeps them
     bool keep_cols() const;

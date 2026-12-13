@@ -155,7 +155,7 @@ module stays. Both can be changed in Settings → General → Modules.
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | right click on a column header | the columns of **this tab**: every column with a tick; *As in Settings* goes back to Settings → Listers → Columns. A tab keeps its own columns until it is closed, also after a restart; a later change in Settings leaves it as it is |
-| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab. Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
+| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab, and they become the widths of every tab opened later; so does the sorting chosen by a click on a column title (both kept after a restart). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
@@ -303,13 +303,18 @@ machine – in one click, without installing anything.
 The function **share_web** (Network and services) shares the folder of the lister over HTTP from OpusFM itself, no
 web server needed: a page with icons by type, thumbnails of pictures, sizes and dates, **sorting by a click on a column
 title** (name, size, modified, type; again = the other way), a filter field, a download icon at every file and a
-light / dark / like-the-system switch; the icons (Tabler) take the colours of your file types, the highlights the
+light / dark / like-the-system switch. **Pictures, films and music open in a window over the page** (no new
+page): ← → or a swipe go to the next one of the same kind, Esc / ✕ / a click beside it closes it, the phone's Back
+too; music plays on as a playlist of the folder; films can be wound (the server sends parts of a file). **A whole
+folder as one ZIP**: *ZIP* in the head (the folder shown) or the icon at every folder; packed while it is sent
+(nothing stored, ZIP64 for big files), the browser shows how much is left. The icons (Tabler) take the colours of your file types, the highlights the
 accent of OpusFM, and an open page follows them when you switch the palette. A window shows the folder and how much is
 shared, the addresses one per line with a copy key (this computer, a virtual machine as `http://10.0.2.2:port`, the
 local network), a **QR code** for a phone, *Stop automatically* (never, 15 minutes, 1 hour, 4 hours) and how long it
 runs; *Stop sharing* on the left, *Minimize* and *Open in the browser* on the right. **Several folders at once**, each
 on its own port (a taken port: the next free one); the button again in a shared folder brings its window back.
-Minimised, every sharing is a chip in the strip like a copy: the folder, the address, how long it runs, the time left.
+Minimised, every sharing is a chip like a copy's, under the buttons (above the bottom bar): the path of the folder,
+the address, how long it runs, the time left.
 Read only, only that folder and what is under it; hidden files and links out of it are left out. By default only this
 computer (and its virtual machines) can open it; *Also for the local network* lets other computers and phones in.
 Closing the window stops that sharing. Parameter of the button: the first port and `lan`, e.g. `8000 lan` (empty =
@@ -402,7 +407,7 @@ page dark (colors inverted, pictures kept).
 ### Preview window
 
 *Preview window* (Alt+P, or Ctrl+P while no music plays) follows the cursor of the active lister: a picture, the beginning of a text, the
-contents of a folder or information about the file. It opens as a **tab of the other lister** (or in a window:
+contents of a folder or information about the file. Pictures (WebP too) are shown 1:1, only bigger ones are shrunk to fit, never stretched. It opens as a **tab of the other lister** (or in a window:
 Settings → Preview); the key again, or closing the tab, ends it.
 
 ### Others
@@ -603,8 +608,9 @@ keyring. When GitHub refuses your SSH key, the clone is repeated over HTTPS with
 ## Claude (Claude tab)
 
 **`claude`** opens a tab with **Claude** (Claude Code) working in the folder of the active lister. You write,
-Claude answers as it writes (formatted Markdown); what it does (reads a file, runs a command) shows as small lines
-with the output to expand. Before it changes anything it asks in the tab: **Allow**, **Always … in this tab** or
+Claude answers as it writes (formatted Markdown), like on claude.ai: your message in a grey bubble on the right (files
+from OpusFM as small pictures or 📎 names), the answer as plain text beside Claude's orange mark; what it does (reads
+a file, runs a command) is folded into one line, e.g. *Read 2 files, ran 1 command*, with the output to expand. Before it changes anything it asks in the tab: **Allow**, **Always … in this tab** or
 **Do not allow**. **Copy (F5)** of files in the other lister adds them to the next message. Code in an answer is
 shown in a rounded frame with the colors of the editor (Settings → *Syntax colors*), coloured already while Claude
 writes it; two buttons on each block **copy** it or **save** it as a file in the folder of the tab (the name asked,
@@ -627,7 +633,7 @@ used and when they start again; it asks Haiku one word), the default model and t
 without asking / only plan). The program `claude` is found in PATH, `~/.local/bin`, `~/.claude/local` or in the
 Claude Code extension of VS Code; another one can be set there. Your Claude account is used, as in a terminal.
 
-**Dictation**: the microphone next to Send (or Ctrl+M) records you; a second click writes it down into the input
+**Dictation**: the microphone next to Send (or Ctrl+M) records you; each sentence is written into the input after a pause (Settings → Services → Speech: *Writes it down* after each sentence / all at once at the end, and how long the pause is), a second click ends it; it is written down
 with **whisper.cpp** (`whisper-cli`, on this computer, also on the GPU with Vulkan), in the language of the system
 or the one set in the settings. It needs `app-accessibility/whisper-cpp` (Gentoo: USE flag `whisper`) and a ggml
 model in `~/.local/share/whisper`: **Settings → Services → Speech** downloads it (Large v3 turbo is the best for Czech),

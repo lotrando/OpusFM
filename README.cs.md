@@ -301,12 +301,17 @@ kliknutím, bez instalování čehokoli.
 Funkce **share_web** (Network and services) nasdílí složku listeru přes HTTP přímo z OpusFM, bez webového serveru:
 stránka s ikonami podle typu, náhledy obrázků, velikostmi a daty, **řazením kliknutím na záhlaví sloupce** (jméno,
 velikost, změněno, typ; znovu = obráceně), polem na filtrování, ikonou stažení u každého souboru a přepínačem světlá
-/ tmavá / podle systému; ikony (Tabler) mají barvy tvých typů souborů, zvýraznění barvu OpusFM a otevřená stránka se
+/ tmavá / podle systému. **Obrázky, filmy a hudba se otevřou v okně nad stránkou** (žádná nová stránka): ← → nebo
+přejetí prstem přepne na další stejného druhu, Esc / ✕ / klik vedle ho zavře, tlačítko Zpět v mobilu taky; hudba hraje
+dál jako playlist složky; ve filmech jde přetáčet (server posílá i části souboru). **Celá složka jako jeden ZIP**:
+*ZIP* nahoře (zobrazená složka) nebo ikona u každé složky; balí se za běhu (nic se neukládá, ZIP64 pro velké soubory),
+prohlížeč ukazuje, kolik zbývá. Ikony (Tabler) mají barvy tvých typů souborů, zvýraznění barvu OpusFM a otevřená stránka se
 přebarví sama, když přepneš paletu. Okno ukáže složku a kolik se sdílí, adresy po řádcích s ikonou kopírování (tento
 počítač, virtuální počítač jako `http://10.0.2.2:port`, místní síť), **QR kód** pro mobil, *Stop automatically*
 (nikdy, 15 minut, 1 hodina, 4 hodiny) a jak dlouho běží; *Stop sharing* vlevo, *Minimize* a *Open in the browser*
 vpravo. **Víc složek najednou**, každá na svém portu (obsazený port: další volný); tlačítko znovu ve sdílené složce
-vrátí její okno. Minimalizované sdílení je čip v liště jako kopírování: složka, adresa, jak dlouho běží, kolik zbývá.
+vrátí její okno. Minimalizované sdílení je čip jako u kopírování, pod tlačítky (nad spodní lištou): cesta ke složce, adresa, jak
+dlouho běží, kolik zbývá.
 Jen čtení, jen ta složka a co je pod ní; skryté soubory a odkazy ven z ní vynechá. Výchozí je jen tento počítač (a jeho
 virtuální počítače); *Also for the local network* pustí i jiné počítače a mobily. Zavření okna to sdílení ukončí.
 Parametr tlačítka: první port a `lan`, např. `8000 lan` (prázdný = 8000, jen tento počítač). Volba mesonu / USE flag
@@ -405,7 +410,7 @@ stránku (barvy se převrátí, obrázky zůstanou).
 ### Náhledové okno
 
 *Preview window* (Alt+P, nebo Ctrl+P, když nehraje hudba) otevře okno, které **sleduje kurzor** v aktivním panelu: ukáže obrázek, začátek
-textu, obsah složky nebo informace o souboru. Otevře se jako **záložka druhého listeru** (nebo v okně, podle
+textu, obsah složky nebo informace o souboru. Obrázky (i WebP) ukazuje 1:1, jen větší zmenší, nikdy neroztáhne. Otevře se jako **záložka druhého listeru** (nebo v okně, podle
 nastavení); znovu stejná klávesa nebo zavření záložky ho ukončí. Klávesnice zůstává v hlavním okně.
 
 ### Kalkulačka
@@ -610,8 +615,9 @@ hledání za minutu, s tokenem víc.
 ## Claude (záložka Claude)
 
 Funkce **`claude`** otevře v aktivním listeru záložku s **Claudem** (Claude Code), který pracuje ve složce, kde jsi
-byl. Píšeš mu a on odpovídá průběžně (formátovaný Markdown); co dělá (čte soubor, spouští příkaz), se ukazuje jako
-malé řádky s výstupem k rozkliknutí. Než cokoli změní, zeptá se v záložce: **Allow** (povolit), **Always … in this
+byl. Píšeš mu a on odpovídá průběžně (formátovaný Markdown), jako na claude.ai: tvoje zpráva v šedé bublině vpravo
+(soubory z OpusFM jako malé obrázky nebo 📎 jména), odpověď jako prostý text vedle Claudovy oranžové značky; co dělá
+(čte soubor, spouští příkaz), se sbalí do jednoho řádku, např. *Read 2 files, ran 1 command*, s výstupem k rozkliknutí. Než cokoli změní, zeptá se v záložce: **Allow** (povolit), **Always … in this
 tab** (vždy v této záložce) nebo **Do not allow** (nepovolit). **Copy (F5)** souborů v druhém listeru je přidá
 k příští zprávě. Kód v odpovědi je v zaobleném rámečku s barvami editoru (Settings → *Syntax colors*), obarvený už
 při psaní; dvě tlačítka na každém bloku ho **zkopírují** nebo **uloží** jako soubor do složky záložky (zeptá se na
@@ -630,7 +636,7 @@ a kdy se obnoví; zeptá se Haiku jedním slovem), výchozí model a povolení (
 ptaní / jen plánovat). Program `claude` se najde sám v PATH, `~/.local/bin`, `~/.claude/local` nebo v rozšíření
 Claude Code pro VS Code; jiný se dá nastavit. Používá se tvůj Claude účet, stejně jako v terminálu.
 
-**Diktování**: mikrofon vedle tlačítka Odeslat (nebo Ctrl+M) tě nahrává; druhé kliknutí to přepíše do pole pomocí
+**Diktování**: mikrofon vedle tlačítka Odeslat (nebo Ctrl+M) tě nahrává; každá věta se po pauze zapíše do pole (Nastavení → Services → Speech: *Writes it down* po každé větě / vše najednou na konci a jak dlouhá je pauza), druhé kliknutí skončí; přepisuje
 **whisper.cpp** (`whisper-cli`, přímo na tomto počítači, s Vulkanem i na grafice), v jazyce systému nebo v jazyce
 z nastavení. Potřebuje `app-accessibility/whisper-cpp` (Gentoo: USE flag `whisper`) a ggml model
 v `~/.local/share/whisper`: **Nastavení → Services → Speech** ho stáhne (pro češtinu nejlepší Large v3 turbo), ukáže,
@@ -1001,7 +1007,7 @@ YouTube Viewer s přehrávačem nad seznamem nebo vedle něj, potvrzovací dialo
 (rychlost, zbývající čas), tlačítko **Close** ve vieweru, editoru a přehrávači, výchozí `buttons.conf` a typy souborů při prvním startu.
 Terminál je vždy externí (vestavěný VTE byl odstraněn).
 Dále **Dirsize** (`dirsize`: velikosti složek přímo ve sloupci Size, rostou během výpočtu; vybrané složky, jinak všechny; virtuální souborové systémy a jiné disky se přeskakují), **Copy as** / **Move as** (`copy_as`, `move_as`: kopie nebo přesun pod novým jménem
-do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; co se sloupci stane při otevření složky nebo nové záložky, se volí v Settings → Listers → Columns → *When another folder opens in a tab*: přizpůsobí se textům (výchozí), vrátí se na výchozí šířky (`fit_auto=reset`), nebo zůstanou, jak jsou (`fit_auto=0`); šířky upravené myší zůstanou ve své složce (i po restartu), dokud se v záložce neotevře jiná; Fit nikdy nevytlačí sloupce z okna: dlouhé jméno se zkrátí „…“, ať Type, Git … zůstanou vidět), **sloupce pro jednu záložku** (pravý klik na záhlaví sloupců: seznam všech sloupců se zaškrtávátky, změna platí jen pro tuhle záložku; *As in Settings* ji vrátí na Settings → Listers → Columns; záložka si své sloupce drží, dokud ji nezavřeš, i po restartu, a pozdější změna v Settings ji nepřepíše), pamatované
+do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; co se sloupci stane při otevření složky nebo nové záložky, se volí v Settings → Listers → Columns → *When another folder opens in a tab*: přizpůsobí se textům (výchozí), vrátí se na výchozí šířky (`fit_auto=reset`), nebo zůstanou, jak jsou (`fit_auto=0`); šířky upravené myší zůstanou ve své složce (i po restartu), dokud se v záložce neotevře jiná, a platí pro každou později otevřenou záložku; stejně tak řazení zvolené kliknutím na nadpis sloupce (obojí i po restartu); Fit nikdy nevytlačí sloupce z okna: dlouhé jméno se zkrátí „…“, ať Type, Git … zůstanou vidět), **sloupce pro jednu záložku** (pravý klik na záhlaví sloupců: seznam všech sloupců se zaškrtávátky, změna platí jen pro tuhle záložku; *As in Settings* ji vrátí na Settings → Listers → Columns; záložka si své sloupce drží, dokud ji nezavřeš, i po restartu, a pozdější změna v Settings ji nepřepíše), pamatované
 zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
 tlačítky; přepíná se v Settings → Listers (*Address line*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → Listers (*Status line*) nebo `status_pos=top`. **Výška tlačítek** lišty (Settings → Tabs & Window → Button bar: −6 … +10 px, 0 = podle tématu; `button_height=`
 v `[ui]`): nižší tlačítka nechají víc místa listerům. **Rozestup řádků** listeru (Settings → Listers → *Row spacing*: Normal, Compact, Very

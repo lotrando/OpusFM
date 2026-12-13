@@ -175,6 +175,7 @@ FilePanel *Lister::add_panel(const std::string &path) {
     raw->set_dir_changed_callback([this](FilePanel *p) { update_tab_label(p); });
     raw->set_active(active_);
     if (!col_widths_.empty()) raw->set_column_widths(col_widths_);
+    if (!default_sort_.empty()) raw->set_sort_spec(default_sort_);
 
     if (plus_page_) gtk_notebook_insert_page(GTK_NOTEBOOK(notebook_), raw->widget(), box, static_cast<int>(tabs_.size()));
     else gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), raw->widget(), box);
@@ -208,7 +209,7 @@ FilePanel &Lister::current() {
 
 void Lister::new_tab(GFile *dir) {
     std::string path;
-    if (!dir) col_widths_ = current().column_widths();   // a new tab inherits the column sizes
+    if (!dir && col_widths_.empty()) col_widths_ = current().column_widths();   // nothing set yet: the current tab's
     GFile *src = dir ? dir : current().current_dir();
     if (char *p = g_file_get_path(src)) { path = p; g_free(p); }
     add_panel(path);
@@ -323,7 +324,7 @@ void Lister::restore_tabs(const std::vector<TabInfo> &tabs, int current) {
         FilePanel *p = add_panel(tabs[i].path);
         p->set_show_hidden(tabs[i].hidden);
         p->set_own_columns(tabs[i].cols);
-        p->set_sort_spec(tabs[i].sort);
+        p->set_sort_spec(tabs[i].sort.empty() ? "Name:a" : tabs[i].sort);   // its own, not the default of new tabs
     }
     if (current < 0 || current >= static_cast<int>(tabs_.size())) current = 0;
     gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), current);

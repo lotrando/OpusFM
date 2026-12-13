@@ -47,7 +47,11 @@ public:
     void reload_all();                       // reloads every tab (e.g. after the file type rules changed)
     // Replaces the start tab by the saved ones; `current` = tab to select.
     void restore_tabs(const std::vector<TabInfo> &tabs, int current);
-    std::vector<int> column_widths() { return current().column_widths(); }
+    // The widths for the session: the last ones the user set (dragged, fit, reset, restored), else the current tab's.
+    std::vector<int> column_widths() { return col_widths_.empty() ? current().column_widths() : col_widths_; }
+    void set_default_widths(const std::vector<int> &w) { col_widths_ = w; }   // for the tabs opened later
+    // The sorting of the tabs opened later (the last one clicked in any tab; "" = by name). Shared by both listers.
+    static inline std::string default_sort_;
     void apply_column_widths(const std::vector<int> &w);
     void restore_column_widths(const std::vector<int> &w);   // from the session: kept in the folders reopened
     void fit_columns() { apply_column_widths(current().fit_columns()); }      // all tabs get the widths of this one

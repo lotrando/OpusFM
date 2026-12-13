@@ -59,7 +59,8 @@ void on_crash(int sig) {
     if (g_file) {
         int fd = fileno(g_file);
         const char *name = sig == SIGSEGV ? "SIGSEGV (invalid memory access)" : sig == SIGABRT ? "SIGABRT (aborted)"
-                         : sig == SIGBUS ? "SIGBUS" : sig == SIGFPE ? "SIGFPE (arithmetic)" : sig == SIGILL ? "SIGILL" : "signal";
+                         : sig == SIGBUS ? "SIGBUS" : sig == SIGFPE ? "SIGFPE (arithmetic)" : sig == SIGILL ? "SIGILL"
+                         : sig == SIGPIPE ? "SIGPIPE (wrote to a closed pipe / socket)" : "signal";
         const char head[] = "\n*** CRASH: ";
         ssize_t r = write(fd, head, sizeof head - 1);
         r = write(fd, name, strlen(name));
@@ -157,6 +158,9 @@ void start(const std::string &version, const std::string &parts) {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_RESETHAND;
     for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) sigaction(s, &sa, nullptr);
+    // SIGPIPE ends the program silently: written down too, but only while nobody ignores it (a library may)
+    struct sigaction pipe_was {};
+    if (sigaction(SIGPIPE, nullptr, &pipe_was) == 0 && pipe_was.sa_handler == SIG_DFL) sigaction(SIGPIPE, &sa, nullptr);
 }
 
 void finish() {

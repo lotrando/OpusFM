@@ -6,7 +6,8 @@
 //
 //     [general] remember (false = only the [general] keys are written, nothing else is restored)
 //               show_clock, show_disk, show_ram (parts of the status bar)
-//     [window]  width, height, maximized, ratio (left share of the paned), active (0/1), bank
+//     [window]  width, height, maximized, ratio (left share of the paned), active (0/1), bank,
+//               sort (the sorting of new tabs: the last one clicked, "Size:d")
 //     [left] / [right]
 //               tabs     = path;path;...      (display paths, archives as /x.tar.gz#/dir)
 //               hidden   = 0;1;...            (show hidden files, one value per tab)
@@ -37,6 +38,7 @@ struct Data {
     double ratio = 0.5;           // left lister width / (left + right), 0.1 .. 0.9
     int active = 0;
     int bank = 0;
+    std::string sort;             // the sorting of new tabs ("Size:d"; "" = by name)
     Side side[2];
 };
 

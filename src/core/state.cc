@@ -83,6 +83,7 @@ bool load(Data &out) {
     if (err) g_error_free(err); else out.ratio = std::clamp(r, 0.1, 0.9);
     out.active = get_int(kf, "window", "active", 0) == 1 ? 1 : 0;
     out.bank   = std::max(0, get_int(kf, "window", "bank", 0));
+    if (gchar *v = g_key_file_get_string(kf, "window", "sort", nullptr)) { out.sort = v; g_free(v); }
 
     for (int i = 0; i < 2; ++i) {
         Side &s = out.side[i];
@@ -120,6 +121,7 @@ bool save(const Data &in, std::string *error) {
         g_key_file_set_double(kf, "window", "ratio", in.ratio);
         g_key_file_set_integer(kf, "window", "active", in.active);
         g_key_file_set_integer(kf, "window", "bank", in.bank);
+        if (!in.sort.empty()) g_key_file_set_string(kf, "window", "sort", in.sort.c_str());
     }
 
     for (int i = 0; i < 2 && in.remember; ++i) {

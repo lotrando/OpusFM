@@ -4,6 +4,7 @@
 #include "voice.hh"
 
 #include "claudepane.hh"
+#include "listen.hh"
 
 #include <glib/gstdio.h>
 #include <unistd.h>
@@ -22,16 +23,9 @@ namespace {
 struct Mic {
     GtkWidget *button = nullptr;
     GtkWidget *target = nullptr;                   // a GtkTextView or a GtkEditable (entry)
-    GSubprocess *rec = nullptr;
-    std::string file;
-    bool busy = false;                             // writing it down
+    listen::Session *listen = nullptr;             // recording and writing it down (src/tools/listen)
     bool dead = false;                             // the button is gone
-    int pending = 0;
 };
-
-void release(Mic *m) {
-    if (m->dead && m->pending == 0) delete m;
-}
 
 std::string language() {
     const char *const *langs = g_get_language_names();
@@ -43,21 +37,6 @@ std::string language() {
 }
 
 // the RMS of the 16-bit samples: silence (or a click) is not written down (whisper "hears" sentences in silence)
-double loudness(const std::string &wav) {
-    gchar *data = nullptr;
-    gsize len = 0;
-    if (!g_file_get_contents(wav.c_str(), &data, &len, nullptr)) return 0;
-    double sum = 0;
-    size_t n = 0;
-    for (gsize i = 44; i + 1 < len; i += 2) {
-        int16_t s = static_cast<int16_t>(static_cast<guint8>(data[i]) | (static_cast<guint8>(data[i + 1]) << 8));
-        sum += static_cast<double>(s) * s;
-        ++n;
-    }
-    g_free(data);
-    return n > 8000 ? std::sqrt(sum / static_cast<double>(n)) : 0;
-}
-
 bool made_up(const std::string &sentence) {
     static const char *const phrases[] = {"titulky vytvořil", "titulky:", "děkuji za pozornost", "děkuji za sledování",
                                           "subtitles by", "thanks for watching", "thank you for watching",
@@ -94,105 +73,49 @@ std::string clean(const std::string &text) {
 }
 
 void state(Mic *m) {
+    bool rec = listen::recording(m->listen), writing = listen::writing(m->listen);
     gtk_widget_remove_css_class(m->button, "recording");
-    if (m->rec) gtk_widget_add_css_class(m->button, "recording");
-    gtk_widget_set_tooltip_text(m->button, m->rec ? "Recording… click again to write it down"
-                                         : m->busy ? "Writing it down…" : "Dictate: click, speak, click again");
-    gtk_widget_set_sensitive(m->button, !m->busy);
+    if (rec) gtk_widget_add_css_class(m->button, "recording");
+    gtk_widget_set_tooltip_text(m->button, rec ? (listen::sentences() ? "Listening: each sentence is written down after a pause; click to stop"
+                                                                      : "Recording… click again to write it down")
+                                         : writing ? "Writing it down…" : "Dictate: click, speak, click again");
+    gtk_widget_set_sensitive(m->button, rec || !m->listen);
 }
 
-void transcribe(Mic *m) {
-    std::string model = claudepane::voice_model();
-    if (loudness(m->file) < 250 || model.empty()) {
-        g_remove(m->file.c_str());
-        return;
+void insert(Mic *m, const std::string &raw) {
+    std::string text = clean(raw);
+    if (text.empty()) return;
+    if (GTK_IS_TEXT_VIEW(m->target)) {
+        GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(m->target));
+        GtkTextIter end;
+        gtk_text_buffer_get_end_iter(buf, &end);
+        if (gtk_text_buffer_get_char_count(buf) > 0) text = " " + text;
+        gtk_text_buffer_insert(buf, &end, text.c_str(), -1);
+        gtk_widget_grab_focus(m->target);
+    } else if (GTK_IS_EDITABLE(m->target)) {
+        GtkEditable *ed = GTK_EDITABLE(m->target);
+        const char *have = gtk_editable_get_text(ed);
+        if (have && *have) text = " " + text;
+        int pos = -1;                              // the end
+        gtk_editable_insert_text(ed, text.c_str(), -1, &pos);
+        gtk_widget_grab_focus(m->target);
+        gtk_editable_set_position(ed, -1);
     }
-    std::string lang = language();
-    const char *argv[] = {"whisper-cli", "-m", model.c_str(), "-l", lang.c_str(), "-nt", "-np", "-f", m->file.c_str(), nullptr};
-    GSubprocess *p = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
-                                                                          G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr);
-    if (!p) {
-        g_remove(m->file.c_str());
-        return;
-    }
-    m->busy = true;
-    state(m);
-    ++m->pending;
-    g_subprocess_communicate_utf8_async(p, nullptr, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
-        auto *m = static_cast<Mic *>(d);
-        --m->pending;
-        char *out = nullptr;
-        bool ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(src), res, &out, nullptr, nullptr);
-        g_object_unref(src);
-        g_remove(m->file.c_str());
-        if (m->dead) {
-            g_free(out);
-            release(m);
-            return;
-        }
-        m->busy = false;
-        state(m);
-        std::string text = ok && out ? clean(out) : "";
-        g_free(out);
-        if (text.empty()) return;
-        if (GTK_IS_TEXT_VIEW(m->target)) {
-            GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(m->target));
-            GtkTextIter end;
-            gtk_text_buffer_get_end_iter(buf, &end);
-            if (gtk_text_buffer_get_char_count(buf) > 0) text = " " + text;
-            gtk_text_buffer_insert(buf, &end, text.c_str(), -1);
-            gtk_widget_grab_focus(m->target);
-        } else if (GTK_IS_EDITABLE(m->target)) {
-            GtkEditable *ed = GTK_EDITABLE(m->target);
-            const char *have = gtk_editable_get_text(ed);
-            if (have && *have) text = " " + text;
-            int pos = -1;                          // the end
-            gtk_editable_insert_text(ed, text.c_str(), -1, &pos);
-            gtk_widget_grab_focus(m->target);
-            gtk_editable_set_position(ed, -1);
-        }
-    }, m);
 }
 
 void click(Mic *m) {
-    if (m->busy) return;
-    if (m->rec) {
-        g_subprocess_send_signal(m->rec, SIGINT);   // the recorder finishes the file
+    if (m->listen) {                               // stop: what was said is still written down
+        if (listen::recording(m->listen)) listen::stop(m->listen);
         return;
     }
-    gchar *tmpl = g_build_filename(g_get_user_runtime_dir(), "opusfm-dictation-XXXXXX.wav", nullptr);
-    int fd = g_mkstemp(tmpl);
-    if (fd >= 0) close(fd);
-    m->file = tmpl;
-    g_free(tmpl);
-    gchar *pw = g_find_program_in_path("pw-record");
-    std::vector<std::string> args;
-    if (pw) args = {pw, "--rate", "16000", "--channels", "1", "--format", "s16", m->file};
-    else args = {"parecord", "--rate=16000", "--channels=1", "--format=s16le", "--file-format=wav", m->file};
-    g_free(pw);
-    std::vector<const char *> argv;
-    for (const auto &a : args) argv.push_back(a.c_str());
-    argv.push_back(nullptr);
-    m->rec = g_subprocess_newv(argv.data(), G_SUBPROCESS_FLAGS_STDERR_SILENCE, nullptr);
-    if (!m->rec) return;
+    std::string model = claudepane::voice_model();
+    if (model.empty()) return;
+    m->listen = listen::start(model, language(), [m](const std::string &text) { insert(m, text); },
+                              [m](bool done) {
+                                  if (done) m->listen = nullptr;   // the session is gone after this call
+                                  state(m);
+                              }, nullptr);
     state(m);
-    ++m->pending;
-    g_subprocess_wait_async(m->rec, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
-        auto *m = static_cast<Mic *>(d);
-        --m->pending;
-        g_subprocess_wait_finish(G_SUBPROCESS(src), res, nullptr);
-        if (m->rec == G_SUBPROCESS(src)) {
-            g_object_unref(m->rec);
-            m->rec = nullptr;
-        }
-        if (m->dead) {
-            g_remove(m->file.c_str());
-            release(m);
-            return;
-        }
-        state(m);
-        transcribe(m);
-    }, m);
 }
 
 }  // namespace
@@ -230,8 +153,8 @@ GtkWidget *make_mic(GtkWidget *target) {
     g_signal_connect(m->button, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer d) {
         auto *m = static_cast<Mic *>(d);
         m->dead = true;
-        if (m->rec) g_subprocess_send_signal(m->rec, SIGINT);
-        release(m);
+        if (m->listen) listen::abandon(m->listen);
+        delete m;
     }), m);
     return m->button;
 }

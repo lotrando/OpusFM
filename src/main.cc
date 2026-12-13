@@ -46,6 +46,7 @@
 #include "state.hh"
 #include "imageview.hh"
 #include "speech.hh"
+#include "listen.hh"
 #include "mpvview.hh"
 #include "playercolors.hh"
 #include "batchrename.hh"
@@ -760,6 +761,7 @@ ostate::Data collect_state() {
 
     d.active = g_state.active;
     d.bank = g_state.bar ? g_state.bar->current_bank() : 0;
+    d.sort = Lister::default_sort_;
     for (int i = 0; i < 2; ++i) {
         ostate::Side &s = d.side[i];
         s = ostate::Side{};
@@ -2263,11 +2265,18 @@ struct ClaudeUi { GtkWidget *path = nullptr, *email = nullptr, *status = nullptr
                   *usage = nullptr; };
 ClaudeUi g_clui;
 
+// Settings → Services → Speech: after each sentence (with its pause) or at the end
+void voice_mode_apply(const bcfg::Config &c) {
+    double pause = c.voice_pause.empty() ? 0.8 : g_ascii_strtod(c.voice_pause.c_str(), nullptr);
+    listen::set_mode(c.voice_mode != "end", pause > 0 ? pause : 0.8);
+}
+
 void claude_apply() {
     claudepane::set_config(g_state.buttons.claude_path, g_state.buttons.claude_model, g_state.buttons.claude_perm,
                            g_state.buttons.claude_effort);
     claudepane::set_voice(g_state.buttons.claude_voice_model, g_state.buttons.claude_voice_lang);
     claudepane::set_voice_enabled(g_state.buttons.voice_off != "1");
+    voice_mode_apply(g_state.buttons);
 }
 
 // Who is logged in (claude auth status), shown in the settings.
@@ -2482,6 +2491,36 @@ void build_speech_card(GenCard sp) {
         claude_apply();
     }), const_cast<char **>(lang_ids));
     gen_add(sp, entry_row("Language", ld));
+
+    static const char *const modes[] = {"After each sentence (a pause)", "All at once at the end", nullptr};
+    GtkWidget *md = gtk_drop_down_new_from_strings(modes);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(md), g_state.buttons.voice_mode == "end" ? 1 : 0);
+    GtkWidget *pause = gtk_spin_button_new_with_range(0.3, 3.0, 0.1);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(pause), 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(pause), g_state.buttons.voice_pause.empty() ? 0.8
+                              : g_ascii_strtod(g_state.buttons.voice_pause.c_str(), nullptr));
+    gtk_widget_set_sensitive(pause, g_state.buttons.voice_mode != "end");
+    g_signal_connect(md, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
+        bool end = gtk_drop_down_get_selected(GTK_DROP_DOWN(o)) == 1;
+        g_state.buttons.voice_mode = end ? "end" : "";
+        gtk_widget_set_sensitive(GTK_WIDGET(p), !end);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        voice_mode_apply(g_state.buttons);
+    }), pause);
+    gen_add(sp, tip(entry_row("Writes it down", md),
+                    "After each sentence: what you said appears as soon as you pause, while you go on speaking. "
+                    "At the end: all of it after the second click of the microphone"));
+    g_signal_connect(pause, "value-changed", G_CALLBACK(+[](GtkSpinButton *b, gpointer) {
+        char num[G_ASCII_DTOSTR_BUF_SIZE];
+        g_ascii_formatd(num, sizeof num, "%.1f", gtk_spin_button_get_value(b));
+        g_state.buttons.voice_pause = num;
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        voice_mode_apply(g_state.buttons);
+    }), nullptr);
+    gen_add(sp, tip(entry_row("Pause that ends a sentence (s)", pause),
+                    "How long a silence ends a sentence: shorter = sooner, longer = fewer cut sentences"));
 
     // the download of a model: pick one, Download (Stop while it runs), the progress under it
     std::vector<const char *> names;
@@ -4803,6 +4842,9 @@ void apply_ui_css() {
                ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
                ".tox-head label, .tox-row label:not(.tox-initial), .tox-lrow label:not(.tox-initial), .tox-bubble label, .tox-input, "
                ".tox-input text, .claude-input textview, .claude-input textview text, .claude-placeholder { " + f + " }\n"
+               // the Claude tab all through (its answers, the head, the tools, the status), not the code and the commands
+               ".claude-root label:not(.md-code):not(.claude-tool-out):not(.claude-ask-body), "
+               ".claude-root textview.md-inline, .claude-root textview.md-inline text { " + f + " }\n"
                ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
     // the spacing of the rows in the listers (Settings → General → Lists); "" = the theme's (normal)
     {
@@ -7732,6 +7774,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         });
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
         claudepane::set_voice_enabled(early.voice_off != "1");
+        voice_mode_apply(early);
         torrentpane::set_progress(early.torrent_compact);
         torrentpane::set_columns(early.torrent_cols, [](const std::string &w) {   // the widths of its columns
             g_state.buttons.torrent_cols = w;
@@ -7852,6 +7895,13 @@ void on_app_activate(GtkApplication *app, gpointer) {
             g_object_unref(f);
         }, [] { show_main_window(); });
     }
+    // What the user sets in one tab (dragged widths, a click on a column title) is what the tabs opened later get.
+    if (g_state.restored) Lister::default_sort_ = sv.sort;
+    FilePanel::on_user_widths_ = [](FilePanel *p) {
+        std::vector<int> w = p->column_widths();
+        for (auto &l : g_state.lister) if (l) l->set_default_widths(w);
+    };
+    FilePanel::on_user_sort_ = [](FilePanel *p) { Lister::default_sort_ = p->sort_spec(); };
     for (int i = 0; i < 2; ++i) {
         // A directory given on the command line wins over the remembered tabs of that side.
         const ostate::Side &side = sv.side[i];
@@ -8046,6 +8096,9 @@ void on_app_activate(GtkApplication *app, gpointer) {
         return true;
     });
     gtk_box_append(GTK_BOX(vbox), bottom);               // the button bar is below the listers
+    GtkWidget *low_tasks = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);   // under the buttons: the web sharings
+    taskbar::set_low_host(low_tasks);
+    gtk_box_append(GTK_BOX(vbox), low_tasks);
     // the bottom bar and the docked player in one block, without the 4 px gap of the window's rows: in the same
     // colour (Settings → Colours → Bottom bar) they make one strip
     GtkWidget *bottom_strip = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -8336,8 +8389,12 @@ GLogWriterOutput quiet_log_writer(GLogLevelFlags level, const GLogField *fields,
         else if (g_strcmp0(fields[i].key, "MESSAGE") == 0) msg = static_cast<const char *>(fields[i].value);
     }
     if (g_strcmp0(domain, "Gdk") == 0 && msg && g_str_has_prefix(msg, "Cannot get portal ")) return G_LOG_WRITER_HANDLED;
-    if (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING))   // into debug.log too (reports)
-        dlog("%s %s: %s", (level & G_LOG_LEVEL_ERROR) ? "ERROR" : (level & G_LOG_LEVEL_CRITICAL) ? "CRITICAL" : "WARNING",
+    // GDK says "Error 71 (Protocol error) dispatching to Wayland display" only as a message and then ends the
+    // program (_exit, no crash handler): the messages of GDK / GTK go into debug.log too, so a report shows it.
+    bool gtk_msg = (level & G_LOG_LEVEL_MESSAGE) && (g_strcmp0(domain, "Gdk") == 0 || g_strcmp0(domain, "Gtk") == 0);
+    if (gtk_msg || (level & (G_LOG_LEVEL_ERROR | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING)))   // into debug.log too (reports)
+        dlog("%s %s: %s", (level & G_LOG_LEVEL_ERROR) ? "ERROR" : (level & G_LOG_LEVEL_CRITICAL) ? "CRITICAL"
+                          : (level & G_LOG_LEVEL_WARNING) ? "WARNING" : "MESSAGE",
              domain ? domain : "?", msg ? msg : "");
     return g_log_writer_default(level, fields, n, data);
 }
