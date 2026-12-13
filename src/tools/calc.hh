@@ -20,9 +20,6 @@ void open(GtkWindow *parent);
 void set_digital(bool on);
 // The colour of the digital display: "" / "green", "yellow", "red", "blue" (the next calculator window).
 void set_lcd(const std::string &color);
-// The display: simple (like a pocket calculator: the number typed or the result big, the expression small above it)
-// or detailed (the whole expression, the result while typing). The switch in the calculator's head calls `saver`.
-void set_detailed(bool on, void (*saver)(bool));
 // Docked (in the strip of the main window, across its width, like the docked player) or a window of its own: the
 // last way is kept (`saver`) and the next calculator opens so.
 void set_docked(bool on, void (*saver)(bool));

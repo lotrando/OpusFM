@@ -72,7 +72,8 @@ struct Config {
     std::string chip_width;                         // px, the smallest width of the chips of minimised windows ("" = 250; 150 … 900)
     std::string button_height;                      // px added to the height of the bar's buttons ("" = 0; -6 … +10)
     std::string row_spacing;                        // the rows of the listers: "" normal, "compact", "tight"
-    std::string fit_auto;                           // a folder that opens: "" / "1" fit the columns, "reset", "0" keep
+    std::string fit_auto;                           // a folder that opens: "" / "1" fit the columns, "reset", "saved", "0" keep
+    std::string col_saved;                          // the user's saved column widths ("saved"): Name,Size,… px, comma separated
     std::string nav_left, nav_right;                // ◀ ▶ by the path of the left / right lister: "left" (default), "right", "around", "hidden"
     std::string tab_height, tab_gap, tab_radius, tab_expand;   // tabs: "compact"/"normal"/"large", px, px, "0" = fixed width
     std::string tags_button;                        // "1": the button Edit Tags was offered once (a deleted one stays deleted)
@@ -88,7 +89,6 @@ struct Config {
     std::string tox_received, tox_per_contact;      // the folder of received files ("" = the profile's), "1" = per contact                       // "0" = no call bar by the player during a Tox call (default shown)
     std::string module_single;                      // "0" = a module may be open in more tabs (default: one tab each)
     std::string module_path;                        // "replace" = a folder opened over a module replaces it (default: a new tab)
-    std::string calc_detail;                        // "1" = the calculator shows the whole expression and the result while typing
     std::string calc_font;                          // "digital" = the calculator's display in DSEG ("" = the system's)
     std::string calc_docked;                        // "1" = the calculator opens docked in the strip of the main window
     std::string calc_lcd;                           // the colour of the digital display: "" green, yellow, red, blue

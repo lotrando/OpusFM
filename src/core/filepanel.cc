@@ -1452,6 +1452,21 @@ void FilePanel::columns_menu(double x, double y) {
         gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(b), "pop")));
     }), this);
     gtk_box_append(GTK_BOX(box), reset);
+    gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    GtkWidget *save = gtk_button_new_with_label(auto_fit_ == 3 ? "Save these widths (saved: every folder opens so)"
+                                                               : "Save these widths for every folder");
+    gtk_widget_add_css_class(save, "flat");
+    gtk_widget_set_tooltip_text(save, "Every folder, tab and window opens with these column widths "
+                                      "(Settings → Listers → Columns: Saved widths); widths you drag later are saved too");
+    g_object_set_data(G_OBJECT(save), "pop", pop);
+    g_signal_connect(save, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer self) {
+        auto *p = static_cast<FilePanel *>(self);
+        auto_fit_ = 3;
+        use_saved_widths(p->column_widths());
+        if (on_saved_widths_) on_saved_widths_();
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(b), "pop")));
+    }), this);
+    gtk_box_append(GTK_BOX(box), save);
     gtk_popover_set_child(GTK_POPOVER(pop), box);
     g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
         g_idle_add_once([](gpointer w) {
@@ -1805,7 +1820,25 @@ void FilePanel::on_col_width(GObject *, GParamSpec *, gpointer self) {
     if (p->cols_by_us_ == 0) {
         p->keep_columns_here();                          // dragged: these widths stay in this folder
         if (on_user_widths_) on_user_widths_(p);         // … and in the tabs opened later
+        if (auto_fit_ == 3) {                            // saved widths: the drag is saved (once it settles)
+            static guint timer = 0;
+            static FilePanel *from = nullptr;
+            from = p;
+            if (timer) g_source_remove(timer);
+            timer = g_timeout_add_once(400, [](gpointer) {
+                timer = 0;
+                if (!all_panels_.count(from) || auto_fit_ != 3) return;
+                use_saved_widths(from->column_widths());
+                if (on_saved_widths_) on_saved_widths_();
+            }, nullptr);
+        }
     }
+}
+
+void FilePanel::use_saved_widths(const std::vector<int> &w) {
+    saved_widths_ = w;
+    for (FilePanel *q : all_panels_)
+        if (!q->grid_mode_ && !q->chat_ && q->column_widths() != w) q->set_column_widths(w);
 }
 
 void FilePanel::keep_columns_here() {
@@ -1837,9 +1870,13 @@ std::vector<int> FilePanel::column_widths() const {
 void FilePanel::set_column_widths(const std::vector<int> &w) {
     ColsByUs guard(cols_by_us_);
     for (size_t i = 0; i < w.size() && i <= static_cast<size_t>(kColumns); ++i)
-        // never narrower than the measured minimum: old or odd saved values must not clip a column
-        if (w[i] > 0 && canon(static_cast<int>(i)))
-            gtk_column_view_column_set_fixed_width(canon(static_cast<int>(i)), std::max(w[i], i < 4 ? col_min_[i] : 0));
+        // never narrower than the measured minimum: old or odd saved values must not clip a column -
+        // except the user's saved widths (Settings → Columns: My saved widths): those are set exactly as dragged
+        if (!canon(static_cast<int>(i))) continue;
+        else if (auto_fit_ == 3)                       // 0 = GTK's own width by the contents (its double click)
+            gtk_column_view_column_set_fixed_width(canon(static_cast<int>(i)), w[i] > 0 ? std::max(w[i], 16) : -1);
+        else                                           // 0 = GTK's own width by the contents
+            gtk_column_view_column_set_fixed_width(canon(static_cast<int>(i)), w[i] > 0 ? std::max(w[i], i < 4 ? col_min_[i] : 0) : -1);
 }
 
 void FilePanel::stop_measure() {
@@ -1942,9 +1979,17 @@ bool FilePanel::measure_tick() {
 }
 
 // "Fit": each column gets the width of its longest text in the folder (+ padding); Modified and Mode have a fixed format.
+// "Fit": every column exactly as wide as its contents, no air (GTK's own width by the contents, like its double click
+// on a column's edge); Name takes what is left.
 std::vector<int> FilePanel::fit_columns() {
     ColsByUs guard(cols_by_us_);
-    constexpr int kPad = 40;
+    for (int i = 0; i < 10; ++i)
+        if (canon(i)) gtk_column_view_column_set_fixed_width(canon(i), -1);
+    return column_widths();                          // all 0 = by the contents
+}
+
+void FilePanel::fit_widths(int *out, bool limit_name, int kPad) {
+    const int kMin = kPad - 40;                      // col_min_ holds 40 px of padding
     PangoLayout *l = gtk_widget_create_pango_layout(list_, "");
     PangoFontDescription *mono = pango_font_description_copy(pango_context_get_font_description(pango_layout_get_context(l)));
     pango_font_description_set_family(mono, "monospace");
@@ -1981,14 +2026,14 @@ std::vector<int> FilePanel::fit_columns() {
     g_object_unref(l);
 
     int icon = (show_dir_icons_ || show_file_icons_) ? 26 : 0;
-    int w[10] = {name_w + icon + kPad, std::max(col_min_[1], size_w + kPad), col_min_[2], col_min_[3],
+    int w[10] = {name_w + icon + kPad, std::max(col_min_[1] + kMin, size_w + kPad), col_min_[2] + kMin, col_min_[3] + kMin,
                 std::max(text_width("wwww") + kPad, owner_w + kPad), std::max(text_width("wwww") + kPad, group_w + kPad),
                 std::min(std::max(text_width("wwwwww") + kPad, comment_w + kPad), 600),
                 std::max(text_width("www") + kPad, ext_w + kPad), std::max(text_width("wwww") + kPad, type_w + kPad),
                 text_width("www") + kPad};
     // All the shown columns stay in the lister: a long name gets only what the others leave (it ends in "…"),
     // never pushing Type, Git … out of sight. (Not yet laid out: no width known, nothing to limit.)
-    if (int avail = gtk_widget_get_width(list_); avail > 0) {
+    if (int avail = gtk_widget_get_width(list_sw_); limit_name && avail > 0) {
         int others = 0;
         for (int i = 1; i < 10; ++i)
             if (canon(i) && gtk_column_view_column_get_visible(canon(i))) others += w[i];
@@ -1996,20 +2041,55 @@ std::vector<int> FilePanel::fit_columns() {
         int room = avail - others - 24;                  // the scrollbar and the edges
         w[0] = std::min(w[0], std::max(room, text_width("wwwwwwwwwwww") + kPad));
     }
-    for (int i = 0; i < 10; ++i)
-        if (canon(i)) gtk_column_view_column_set_fixed_width(canon(i), w[i]);
-    return column_widths();
+    for (int i = 0; i < 10; ++i) out[i] = w[i];
 }
 
+// "Reset": the columns spread over the whole width of the lister: first each exactly as wide as its contents (as Fit),
+// then - once GTK has laid them out - the room left over shared among them by their widths.
 std::vector<int> FilePanel::reset_columns() {
-    ColsByUs guard(cols_by_us_);
-    int pad = 40;
-    int w[10] = {-1, col_min_[1], col_min_[2], col_min_[3], text_width("wwwwwwwwww") + pad, text_width("wwwwwwwwww") + pad,
-                text_width("wwwwwwwwwwwwwwwwwwww") + pad, text_width("wwwww") + pad, text_width("wwwwwwwwww") + pad,
-                text_width("www") + pad};
-    for (int i = 0; i < 10; ++i)
-        if (canon(i)) gtk_column_view_column_set_fixed_width(canon(i), w[i]);
-    return column_widths();
+    std::vector<int> w = fit_columns();
+    g_timeout_add_once(80, [](gpointer d) {
+        auto *p = static_cast<FilePanel *>(d);
+        if (all_panels_.count(p)) p->spread_columns();
+    }, this);
+    return w;
+}
+
+void FilePanel::spread_columns() {
+    // the header holds a title per column (GTK 4.22: hidden ones too), in the columns' order: their widths now
+    std::vector<GtkWidget *> titles;
+    if (GtkWidget *header = gtk_widget_get_first_child(list_))
+        for (GtkWidget *t = gtk_widget_get_first_child(header); t; t = gtk_widget_get_next_sibling(t)) titles.push_back(t);
+    GListModel *cols = gtk_column_view_get_columns(GTK_COLUMN_VIEW(list_));
+    guint n = g_list_model_get_n_items(cols);
+    if (titles.size() != n) return;
+    int w[10] = {}, sum = 0;
+    for (guint k = 0; k < n; ++k) {
+        auto *col = GTK_COLUMN_VIEW_COLUMN(g_list_model_get_item(cols, k));
+        if (gtk_column_view_column_get_visible(col))
+            for (int i = 0; i < 10; ++i)
+                if (canon(i) == col) { w[i] = gtk_widget_get_width(titles[k]); sum += w[i]; }
+        g_object_unref(col);
+    }
+    if (canon(0)) { sum -= w[0]; w[0] = 0; }          // Name (it expands) as wide as its longest name
+    int name_w[10];
+    fit_widths(name_w, true, 18);                    // a long name is cut so that the others stay in sight
+    w[0] = name_w[0];
+    sum += w[0];
+    int avail = gtk_widget_get_width(list_sw_) - 24;
+    if (up_col_ && gtk_column_view_column_get_visible(up_col_)) avail -= std::max(0, gtk_column_view_column_get_fixed_width(up_col_));
+    if (sum <= 0 || avail <= sum) return;            // no room left over: they stay as Fit made them
+    int extra = avail - sum;
+    {
+        ColsByUs guard(cols_by_us_);
+        for (int i = 0; i < 10; ++i)
+            if (canon(i) && w[i] > 0)
+                gtk_column_view_column_set_fixed_width(canon(i), w[i] + static_cast<int>(static_cast<long>(extra) * w[i] / sum));
+    }
+    if (auto_fit_ == 3) {                            // "My saved widths": what Reset made is saved
+        use_saved_widths(column_widths());
+        if (on_saved_widths_) on_saved_widths_();
+    }
 }
 
 gboolean FilePanel::filter_visible(gpointer item, gpointer self) {
@@ -2281,6 +2361,12 @@ void FilePanel::after_loaded() {
     if (!grid_mode_ && !chat_ && !keep_cols()) {         // Settings → Listers → Columns (not over the user's widths)
         if (auto_fit_ == 1) fit_columns();               // everything of the new folder readable
         else if (auto_fit_ == 2) reset_columns();        // the default widths
+    }
+    if (!grid_mode_ && !chat_ && auto_fit_ == 3 && !saved_widths_.empty()) {
+        set_column_widths(saved_widths_);
+        std::string s;
+        for (int x : column_widths()) s += std::to_string(x) + " ";
+        dlog("columns: saved widths applied -> %s", s.c_str());
     }
     update_status();
 }

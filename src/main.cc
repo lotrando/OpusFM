@@ -1875,6 +1875,58 @@ GtkWidget *general_checks(std::initializer_list<GtkWidget *> items) {
 
 // The columns of one lister from buttons.conf: "columns_left/right" or, in an older file, Size/Modified/Mode
 // plus the old Owner / Group / Comment switches (they were the same for both listers).
+// Settings → Listers → Columns "When another folder opens": buttons.conf [ui] fit_auto= + col_saved=.
+// The columns' mode + the saved widths live in their own file (~/.config/opusfm/columns.conf): buttons.conf is
+// written whole from memory, so an older OpusFM still running (it does not know col_saved) dropped them there.
+static std::string columns_conf() {
+    char *p = g_build_filename(g_get_user_config_dir(), "opusfm", "columns.conf", nullptr);
+    std::string s = p;
+    g_free(p);
+    return s;
+}
+
+static std::vector<int> parse_widths(const char *s) {
+    std::vector<int> w;
+    gchar **parts = g_strsplit(s ? s : "", ",", -1);
+    for (gchar **q = parts; q && *q; ++q) if (**q) w.push_back(atoi(*q));
+    g_strfreev(parts);
+    return w;
+}
+
+void apply_fit_auto(const bcfg::Config &c) {
+    std::string mode = c.fit_auto;
+    std::vector<int> w = parse_widths(c.col_saved.c_str());
+    GKeyFile *kf = g_key_file_new();
+    if (g_key_file_load_from_file(kf, columns_conf().c_str(), G_KEY_FILE_NONE, nullptr)) {   // wins over buttons.conf
+        if (gchar *m = g_key_file_get_string(kf, "columns", "mode", nullptr)) { mode = m; g_free(m); }
+        if (gchar *ws = g_key_file_get_string(kf, "columns", "widths", nullptr)) {
+            if (auto v = parse_widths(ws); !v.empty()) w = v;
+            g_free(ws);
+        }
+    }
+    g_key_file_free(kf);
+    FilePanel::auto_fit_ = mode == "0" ? 0 : mode == "reset" ? 2 : mode == "saved" ? 3 : 1;
+    if (!w.empty()) FilePanel::saved_widths_ = w;
+}
+
+void save_fit_auto() {
+    int m = FilePanel::auto_fit_;
+    g_state.buttons.fit_auto = m == 1 ? "1" : m == 2 ? "reset" : m == 3 ? "saved" : "0";
+    std::string w;
+    for (int x : FilePanel::saved_widths_) w += (w.empty() ? "" : ",") + std::to_string(x);
+    if (!w.empty()) g_state.buttons.col_saved = w;
+    std::string err;
+    bcfg::save(g_state.buttons, &err);
+    GKeyFile *kf = g_key_file_new();
+    g_key_file_set_comment(kf, nullptr, nullptr, " OpusFM: Settings → Listers → Columns \"When another folder opens\" "
+                                                 "(1 fit, reset, saved, 0 keep) and the saved widths (Name, Size, … px; "
+                                                 "0 = GTK's own width by the contents)", nullptr);
+    g_key_file_set_string(kf, "columns", "mode", g_state.buttons.fit_auto.c_str());
+    if (!w.empty()) g_key_file_set_string(kf, "columns", "widths", w.c_str());
+    if (!g_key_file_save_to_file(kf, columns_conf().c_str(), nullptr)) dlog("columns: cannot write %s", columns_conf().c_str());
+    g_key_file_free(kf);
+}
+
 void columns_of(int side, bool on[FilePanel::kColumns]) {
     const std::string &s = side == 0 ? g_state.buttons.columns_left : g_state.buttons.columns_right;
     if (s.empty()) {
@@ -3335,18 +3387,27 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_append(GTK_BOX(row), gtk_label_new("When another folder opens in a tab"));
         const char *items[] = {"Fit the columns to its texts (Fit Columns)", "Default widths (Reset Columns)",
-                               "Keep the columns as they are", nullptr};
+                               "My saved widths", "Keep the columns as they are", nullptr};
         GtkWidget *dd = gtk_drop_down_new_from_strings(items);
-        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), FilePanel::auto_fit_ == 1 ? 0 : FilePanel::auto_fit_ == 2 ? 1 : 2);
+        static const int kModeOf[] = {1, 2, 3, 0};      // drop-down row → FilePanel::auto_fit_
+        int shown = 0;
+        for (int k = 0; k < 4; ++k) if (kModeOf[k] == FilePanel::auto_fit_) shown = k;
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), static_cast<guint>(shown));
         gtk_widget_set_tooltip_text(dd, "Fit: every column as wide as its longest text; a long name is cut so that "
-                                        "all the columns stay in sight. Widths you drag with the mouse stay in their "
-                                        "folder (also after a restart) until another folder opens in that tab");
+                                        "all the columns stay in sight. My saved widths: every folder, tab and window "
+                                        "opens with the widths you set; a drag saves them (or right-click the column "
+                                        "titles → Save these widths). Otherwise widths you drag stay in their folder "
+                                        "until another folder opens in that tab");
         g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
             guint s = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
-            g_state.buttons.fit_auto = s == 0 ? "1" : s == 1 ? "reset" : "0";
-            FilePanel::auto_fit_ = s == 0 ? 1 : s == 1 ? 2 : 0;
-            std::string err;
-            bcfg::save(g_state.buttons, &err);
+            if (s > 3) return;
+            FilePanel::auto_fit_ = kModeOf[s];
+            if (FilePanel::auto_fit_ == 3) {             // nothing saved yet: the widths of the active tab now
+                if (FilePanel::saved_widths_.empty() && g_state.lister[g_state.active])
+                    FilePanel::saved_widths_ = g_state.lister[g_state.active]->current().column_widths();
+                FilePanel::use_saved_widths(FilePanel::saved_widths_);
+            }
+            save_fit_auto();
         }), nullptr);
         gtk_box_append(GTK_BOX(row), dd);
         gen_add(columns, tip(row, "What the column widths do when another folder opens in a tab (a new tab too); "
@@ -5028,7 +5089,7 @@ void apply_ui_css() {
         bcfg::save(g_state.buttons, &err);
     };
     FilePanel::set_icons(c.icons_dirs != "0", c.icons_files != "0");
-    FilePanel::auto_fit_ = c.fit_auto == "0" ? 0 : c.fit_auto == "reset" ? 2 : 1;
+    apply_fit_auto(c);
 }
 
 void load_css() {
@@ -5116,11 +5177,17 @@ shellcmd::Env make_env() {
     e.dirsize = [] { open_dirsize(); };
     e.fit_columns = [] {                             // a Torrents tab fits its own columns
         FilePanel *p = &g_state.lister[g_state.active]->current();
-        if (!torrentpane::fit_columns(p)) g_state.lister[g_state.active]->fit_columns();
+        if (!torrentpane::fit_columns(p)) {
+            g_state.lister[g_state.active]->fit_columns();
+            if (FilePanel::auto_fit_ == 3) { FilePanel::use_saved_widths(p->column_widths()); save_fit_auto(); }   // saved
+        }
     };
     e.reset_columns = [] {
         FilePanel *p = &g_state.lister[g_state.active]->current();
-        if (!torrentpane::reset_columns(p)) g_state.lister[g_state.active]->reset_columns();
+        if (!torrentpane::reset_columns(p)) {
+            g_state.lister[g_state.active]->reset_columns();
+            if (FilePanel::auto_fit_ == 3) { FilePanel::use_saved_widths(p->column_widths()); save_fit_auto(); }   // saved
+        }
     };
     e.find  = [] { open_find(); };
     // "tab: cmd" (Run Script, Run as root): your terminal, started exactly like Terminal Here (kitty with the
@@ -7703,11 +7770,6 @@ void on_app_activate(GtkApplication *app, gpointer) {
         if (early.force_dark != "0") apply_dark_mode(true);   // before the window shows: no light flash
         calc::set_digital(early.calc_font == "digital");
         calc::set_lcd(early.calc_lcd);
-        calc::set_detailed(early.calc_detail == "1", [](bool on) {   // the switch in the calculator's head: kept
-            g_state.buttons.calc_detail = on ? "1" : "";
-            std::string err;
-            bcfg::save(g_state.buttons, &err);
-        });
         calc::set_column_probe([](GtkWidget *rel, calc::Columns &out) -> bool {
             if (!g_state.bar || !g_path_col || !rel) return false;
             GtkWidget *grid = g_state.bar->widget();
@@ -7754,7 +7816,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         start_dir[1] = expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
         FilePanel::status_at_bottom_ = early.status_pos != "top";
-        FilePanel::auto_fit_ = early.fit_auto == "0" ? 0 : early.fit_auto == "reset" ? 2 : 1;
+        apply_fit_auto(early);
         claudepane::set_config(early.claude_path, early.claude_model, early.claude_perm, early.claude_effort);
         claudepane::on_file_saved([](const std::string &dir) {
             GFile *d = g_file_new_for_path(dir.c_str());
@@ -7902,6 +7964,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         for (auto &l : g_state.lister) if (l) l->set_default_widths(w);
     };
     FilePanel::on_user_sort_ = [](FilePanel *p) { Lister::default_sort_ = p->sort_spec(); };
+    FilePanel::on_saved_widths_ = [] { save_fit_auto(); };
     for (int i = 0; i < 2; ++i) {
         // A directory given on the command line wins over the remembered tabs of that side.
         const ostate::Side &side = sv.side[i];
@@ -7921,7 +7984,9 @@ void on_app_activate(GtkApplication *app, gpointer) {
                                 k < side.tab_sort.size() ? side.tab_sort[k] : ""});
             if (own_start) tabs[0].path = start_dir[i];
             g_state.lister[i]->restore_tabs(tabs, side.current);
-            if (!side.columns.empty()) g_state.lister[i]->restore_column_widths(side.columns);
+            if (FilePanel::auto_fit_ == 3 && !FilePanel::saved_widths_.empty())   // saved widths win over the session's
+                g_state.lister[i]->restore_column_widths(FilePanel::saved_widths_);
+            else if (!side.columns.empty()) g_state.lister[i]->restore_column_widths(side.columns);
         }
     }
 

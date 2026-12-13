@@ -65,7 +65,7 @@ public:
     // 2 = ◀ left and ▶ right of it, 3 = hidden (Alt+Left / Alt+Right still work).
     static inline int nav_pos_[2] = {0, 0};
     // the columns of a folder that opens (Settings → Listers → Columns): 1 fit to the texts (default),
-    // 2 the default widths (like Columns: reset), 0 as they are
+    // 2 the default widths (like Columns: reset), 3 the user's saved widths (saved_widths_), 0 as they are
     static inline int auto_fit_ = 1;
     static inline int row_px_ = 33;                // about the height of a row (PgUp / PgDn), by Settings → Row spacing           // each folder that opens fits its columns (like Fit Columns)
     static void set_nav_pos(int side, int pos);
@@ -97,6 +97,11 @@ public:
     // The user dragged a column / clicked a column title: main makes these the default of the tabs opened later.
     static inline std::function<void(FilePanel *)> on_user_widths_;
     static inline std::function<void(FilePanel *)> on_user_sort_;
+    // "Saved widths" (auto_fit_ 3): every folder / tab / window opens with these; a drag in that mode saves them again.
+    static inline std::vector<int> saved_widths_;
+    static inline std::function<void()> on_saved_widths_;   // main writes saved_widths_ + auto_fit_ to buttons.conf
+    static void use_saved_widths(const std::vector<int> &w);
+    void fit_widths(int *out, bool limit_name, int pad);   // the widths Fit would give (10 columns), pad px of air        // like column_widths, but a column GTK sizes itself gives its width on screen   // remember + apply to every list tab now
     void resize_tiles();                         // the tiles shown now, to grid_px_ (no new tiles)
     void make_grid_factory();                     // the factory of the grid (new tiles when the size changes)
     bool grid_mode() const { return grid_mode_; }
@@ -124,6 +129,7 @@ public:
     void set_column_widths(const std::vector<int> &w);
     void measure_dirs(const std::string &only = "");   // sizes of the folders (`only` / the selected ones / all) into Size
     std::vector<int> fit_columns();               // every column as wide as its longest text (returns the widths)
+    void spread_columns();                        // the room left over shared among the columns (Reset)
     std::vector<int> reset_columns();             // the default widths (returns them)
     // The widths are the user's for the folder shown now (dragged, or restored from the session): Settings →
     // Columns (fit / reset on a folder that opens) leaves them alone until another folder opens in this tab.

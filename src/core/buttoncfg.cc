@@ -1245,7 +1245,6 @@ void parse(GKeyFile *kf, Config &out) {
     out.calc_font = get(kf, "ui", "calc_font");
     out.calc_lcd = get(kf, "ui", "calc_lcd");
     out.calc_docked = get(kf, "ui", "calc_docked");
-    out.calc_detail = get(kf, "ui", "calc_detail");
     out.module_single = get(kf, "ui", "module_single");
     out.module_path = get(kf, "ui", "module_path");
     out.tox_call_bar = get(kf, "tox", "call_bar");
@@ -1264,6 +1263,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.path_pos = get(kf, "ui", "path_pos");
     out.nav_left = get(kf, "ui", "nav_left");
     out.fit_auto = get(kf, "ui", "fit_auto");
+    out.col_saved = get(kf, "ui", "col_saved");
     out.row_spacing = get(kf, "ui", "row_spacing");
     out.button_height = get(kf, "ui", "button_height");
     out.chip_width = get(kf, "ui", "chip_width");
@@ -1395,7 +1395,6 @@ bool save(const Config &in, std::string *error) {
     if (!in.calc_font.empty()) g_key_file_set_string(kf, "ui", "calc_font", in.calc_font.c_str());
     if (!in.calc_lcd.empty()) g_key_file_set_string(kf, "ui", "calc_lcd", in.calc_lcd.c_str());
     if (!in.calc_docked.empty()) g_key_file_set_string(kf, "ui", "calc_docked", in.calc_docked.c_str());
-    if (!in.calc_detail.empty()) g_key_file_set_string(kf, "ui", "calc_detail", in.calc_detail.c_str());
     if (!in.module_single.empty()) g_key_file_set_string(kf, "ui", "module_single", in.module_single.c_str());
     if (!in.module_path.empty()) g_key_file_set_string(kf, "ui", "module_path", in.module_path.c_str());
     if (!in.tox_call_bar.empty()) g_key_file_set_string(kf, "tox", "call_bar", in.tox_call_bar.c_str());
@@ -1415,6 +1414,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
     if (!in.fit_auto.empty())     g_key_file_set_string(kf, "ui", "fit_auto", in.fit_auto.c_str());
+    if (!in.col_saved.empty())    g_key_file_set_string(kf, "ui", "col_saved", in.col_saved.c_str());
     if (!in.row_spacing.empty())  g_key_file_set_string(kf, "ui", "row_spacing", in.row_spacing.c_str());
     if (!in.button_height.empty()) g_key_file_set_string(kf, "ui", "button_height", in.button_height.c_str());
     if (!in.chip_width.empty())   g_key_file_set_string(kf, "ui", "chip_width", in.chip_width.c_str());

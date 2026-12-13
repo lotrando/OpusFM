@@ -3,6 +3,7 @@
 
 #include "calc.hh"
 #include "taskbar.hh"
+#include "dlgframe.hh"
 
 #include <algorithm>
 #include <cctype>
@@ -163,7 +164,7 @@ std::string format(double v) {
 // ---- the window ---------------------------------------------------------------------------------------------------
 
 struct Calc {
-    GtkWidget *win = nullptr, *entry = nullptr, *preview = nullptr, *history = nullptr, *sci = nullptr, *degbtn = nullptr;
+    GtkWidget *win = nullptr, *entry = nullptr, *history = nullptr, *sci = nullptr, *degbtn = nullptr;
     GtkWidget *disp = nullptr, *big = nullptr;     // the display; its big line (the simple display)
     GtkWidget *chip_num = nullptr;                 // the number on the chip of the minimised window (or null)
     bool deg = true;
@@ -175,8 +176,6 @@ struct Calc {
     int cx = 0, cy = 0, old_w = 0, wait_frames = 0;
 };
 
-bool g_detailed = false;                           // the display: detailed or simple (the switch in the head, set_detailed)
-void (*g_detail_saver)(bool) = nullptr;
 
 // the operators between two numbers (UTF-8 too); the simple display splits the expression at the last one
 const char *const k_ops[] = {"+", "-", "−", "×", "÷", "*", "/", "^"};
@@ -203,6 +202,22 @@ bool binary_at(const std::string &s, size_t i) {
     return true;
 }
 
+extern bool g_digital;
+
+// The digital font (DSEG14) has no ×, ÷, −: drawn by another font they are wider than a cell and the digits leave
+// their 8s. On the digital display they are *, /, - (one cell each; the calculator reads them the same).
+std::string lcd_text(const std::string &t) {
+    if (!g_digital) return t;
+    std::string out;
+    for (size_t i = 0; i < t.size();) {
+        if (t.compare(i, 2, "×") == 0) { out += '*'; i += 2; }
+        else if (t.compare(i, 2, "÷") == 0) { out += '/'; i += 2; }
+        else if (t.compare(i, 3, "−") == 0) { out += '-'; i += 3; }
+        else out += t[i++];
+    }
+    return out;
+}
+
 // "36*666666-2" → "36 × 666666 − 2": the operators as on the keys, with spaces
 std::string pretty(const std::string &e) {
     std::string out;
@@ -222,7 +237,7 @@ std::string pretty(const std::string &e) {
         }
     }
     while (!out.empty() && out.back() == ' ') out.pop_back();
-    return out;
+    return lcd_text(out);
 }
 
 // where the last operator between two numbers is (npos = none); after = the index behind it
@@ -239,7 +254,7 @@ size_t last_op(const std::string &e, size_t *after) {
 // The simple display: small = the expression up to its last operator ("36 ×"), big = the number being typed;
 // right after an operator the value so far (2 + 3 + → 5); after "=" the expression above and the result big.
 void update_simple(Calc *c) {
-    if (g_detailed || !c->big) return;
+    if (!c->big) return;
     std::string e = gtk_editable_get_text(GTK_EDITABLE(c->entry));
     if (c->result) {                               // the history line was set by equals()
         gtk_label_set_text(GTK_LABEL(c->big), e.empty() ? "0" : e.c_str());
@@ -259,31 +274,11 @@ void update_simple(Calc *c) {
     gtk_label_set_text(GTK_LABEL(c->big), big.empty() ? "0" : big.c_str());
 }
 
-// the simple or the detailed display shown
+// the display: the expression small on top, the number typed or the result big (the field is hidden: the keys go to it)
 void show_mode(Calc *c) {
-    gtk_widget_set_visible(c->big, !g_detailed);
-    gtk_widget_set_visible(c->entry, g_detailed);
-    gtk_widget_set_visible(c->preview, g_detailed);
-    if (g_detailed) gtk_widget_remove_css_class(c->disp, "simple");
-    else gtk_widget_add_css_class(c->disp, "simple");
-    if (g_detailed) {
-        gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
-    } else {
-        update_simple(c);
-    }
-}
-
-void update_preview(Calc *c) {
-    std::string e = gtk_editable_get_text(GTK_EDITABLE(c->entry));
-    bool ok = false;
-    double v = e.empty() ? 0 : evaluate(e, c->deg, &ok);
-    // a plain number (nothing to compute): no "= the same number" under it
-    std::string t = e;
-    while (!t.empty() && t.back() == ' ') t.pop_back();
-    char *end = nullptr;
-    if (!t.empty()) g_ascii_strtod(t.c_str(), &end);
-    bool plain = !t.empty() && end && *end == '\0' && std::strchr("0123456789.", t[0]);
-    gtk_label_set_text(GTK_LABEL(c->preview), e.empty() || (ok && (plain || format(v) == t)) ? "" : ok ? ("= " + format(v)).c_str() : "…");
+    gtk_widget_set_visible(c->entry, FALSE);
+    gtk_widget_add_css_class(c->disp, "simple");
+    update_simple(c);
 }
 
 void equals(Calc *c) {
@@ -292,26 +287,25 @@ void equals(Calc *c) {
     bool ok = false;
     double v = evaluate(e, c->deg, &ok);
     if (!ok) {
-        gtk_label_set_text(GTK_LABEL(c->preview), "Cannot compute this");
-        if (!g_detailed) gtk_label_set_text(GTK_LABEL(c->big), "Error");
+        gtk_label_set_text(GTK_LABEL(c->big), "Error");
         return;
     }
     c->ans = format(v);
-    gtk_label_set_text(GTK_LABEL(c->history), ((g_detailed ? e : pretty(e)) + " =").c_str());
+    gtk_label_set_text(GTK_LABEL(c->history), (pretty(e) + " =").c_str());
     c->in_equals = true;
     c->result = true;                              // before the text: its "changed" keeps the line above
     gtk_editable_set_text(GTK_EDITABLE(c->entry), c->ans.c_str());
     c->in_equals = false;
     gtk_editable_set_position(GTK_EDITABLE(c->entry), -1);
-    gtk_label_set_text(GTK_LABEL(c->preview), "");
     update_simple(c);
 }
 
-void insert(Calc *c, const std::string &t) {
+void insert(Calc *c, const std::string &t_in) {
+    std::string t = lcd_text(t_in);
     // after a result a number starts anew, an operator goes on with the result
     if (c->result && !t.empty() && !op_at(t, 0) && t[0] != '%' && t[0] != '!')
         gtk_editable_set_text(GTK_EDITABLE(c->entry), "");
-    if (!g_detailed) gtk_editable_set_position(GTK_EDITABLE(c->entry), -1);   // the field is hidden: always at the end
+    gtk_editable_set_position(GTK_EDITABLE(c->entry), -1);   // the field is hidden: always at the end
     int pos = gtk_editable_get_position(GTK_EDITABLE(c->entry));
     gtk_editable_insert_text(GTK_EDITABLE(c->entry), t.c_str(), -1, &pos);
     gtk_editable_set_position(GTK_EDITABLE(c->entry), pos);
@@ -328,7 +322,7 @@ void press(Calc *c, const std::string &what) {
     } else if (what == "@back") {
         int pos = gtk_editable_get_position(ed);
         if (pos > 0) gtk_editable_delete_text(ed, pos - 1, pos);
-    } else if (what == "@neg" && !g_detailed) {    // ± the number being typed (or the result)
+    } else if (what == "@neg") {    // ± the number being typed (or the result)
         std::string e = gtk_editable_get_text(ed);
         size_t after = 0;
         size_t at = last_op(e, &after) == std::string::npos ? 0 : after;
@@ -364,19 +358,16 @@ void press(Calc *c, const std::string &what) {
 void chip_show(Calc *c) {
     if (!c->chip_num) return;
     std::string v;
-    if (!g_detailed) {
-        update_simple(c);
-        v = gtk_label_get_text(GTK_LABEL(c->big));
-        std::string h = gtk_label_get_text(GTK_LABEL(c->history));
-        if (!c->result && !h.empty()) v = h + " " + v;              // "36 × 2": the expression so far too
-    } else {
-        v = gtk_editable_get_text(GTK_EDITABLE(c->entry));
-    }
+    update_simple(c);
+    v = gtk_label_get_text(GTK_LABEL(c->big));
+    std::string h = gtk_label_get_text(GTK_LABEL(c->history));
+    if (!c->result && !h.empty()) v = h + " " + v;                  // "36 × 2": the expression so far too
     gtk_label_set_text(GTK_LABEL(c->chip_num), v.empty() ? "0" : v.c_str());
 }
 
 GtkWidget *key(Calc *c, const char *label, const char *what, const char *css, const char *tip = nullptr) {
     GtkWidget *b = gtk_button_new_with_label(label);
+    if (!strcmp(label, "⌫")) gtk_button_set_icon_name(GTK_BUTTON(b), "edit-clear-symbolic");   // the backspace key
     gtk_widget_add_css_class(b, "calc-key");
     if (css) gtk_widget_add_css_class(b, css);
     gtk_widget_set_focusable(b, FALSE);
@@ -405,24 +396,20 @@ void ensure_css() {
         "  color: mix(@theme_selected_bg_color, white, 0.45); }"
         ".calc-display label, .calc-entry, .calc-entry text { color: mix(@theme_selected_bg_color, white, 0.45); }"
         ".calc-entry text { caret-color: transparent; }"
-        ".calc-entry text placeholder { color: mix(@theme_selected_bg_color, white, 0.45); opacity: 0.55; }"
+        ".calc-entry text placeholder { color: mix(@theme_selected_bg_color, white, 0.45); opacity: 0.55; font-style: normal; }"
         ".calc-history { opacity: 0.55; font-family: \"JetBrains Mono\", monospace; font-size: 14pt; min-height: 26px; }"
         ".calc-entry, .calc-entry text { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; background: none;"
         "  border: none; box-shadow: none; }"
         /* no blue frame around the number (the focus ring of the field / of the selectable result) */
-        ".calc-entry, .calc-entry:focus, .calc-entry:focus-within, .calc-preview, .calc-preview:focus,"
-        " .calc-preview:focus-within { outline: none; box-shadow: none; }"
+        ".calc-entry, .calc-entry:focus, .calc-entry:focus-within { outline: none; box-shadow: none; }"
         /* the digital font (Settings: DSEG, media-fonts/dseg): 14 segments also have letters (sin, cos …) */
-        ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text, .calc-display.digital .calc-preview,"
+        ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text,"
         " .calc-display.digital .calc-history { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; }"
         /* the result line as big as the number typed, only lighter: the display reads as even lines */
-        ".calc-preview { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; min-height: 48px; }"
-        ".calc-display .calc-preview { color: mix(@theme_selected_bg_color, white, 0.80); }"
         /* the display keeps one height (empty lines and the digital font made it jump) */
-        ".calc-entry { min-height: 48px; }"
+        ".calc-entry { min-height: 48px; padding-left: 0; padding-right: 0; }"   /* its text on its 8s (no side padding) */
         ".calc-display.digital .calc-entry, .calc-display.digital .calc-entry text { font-size: 30pt; }"
         ".calc-display.digital .calc-entry { min-height: 64px; }"
-        ".calc-display.digital .calc-preview { font-size: 30pt; min-height: 64px; }"
         /* the simple display: one big line (the number typed or the result), lighter */
         ".calc-big { font-family: \"JetBrains Mono\", monospace; font-size: 22pt; min-height: 48px; }"
         ".calc-display .calc-big { color: mix(@theme_selected_bg_color, white, 0.80); }"
@@ -430,7 +417,6 @@ void ensure_css() {
         "  min-height: 64px; }"
         ".calc-display.digital .calc-history { font-size: 14pt; }"
         ".calc-ghost { opacity: 0; }"
-        ".calc-head { padding: 6px 8px; min-height: 34px; }"
         /* the chip of a minimised calculator: a small display with the number */
         ".calc-display.calc-chip { padding: 0 8px; border-radius: 4px; }"
         ".calc-chip-num { font-family: \"DSEG14 Classic\", \"DSEG7 Classic\", monospace; font-size: 11pt; }"
@@ -443,13 +429,21 @@ void ensure_css() {
         ".calc-op { background: alpha(@theme_selected_bg_color, 0.45); font-weight: 700; }"
         ".calc-fn { background: alpha(currentColor, 0.05); font-size: 12pt; }"
         ".calc-clear { background: alpha(@error_color, 0.35); }"
-        /* Scientific / Details switched on: lit in the palette's accent (the theme showed no difference) */
+        /* Scientific / DEG / RAD switched on: lit in the palette's accent (the theme showed no difference) */
         ".calc-switch:checked { background: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
         ".calc-eq { background: @theme_selected_bg_color; color: @theme_selected_fg_color; font-weight: 700; }"
         /* Copy beside the display: lit green for a moment when the number went to the clipboard */
-        ".calc-copy { min-width: 0; min-height: 0; padding: 4px; margin: 6px; border-radius: 6px; opacity: 0.7; }"
-        ".calc-copy:hover { opacity: 1; }"
-        "button.calc-copied, button.calc-copied:hover { background: #2ec27e; color: #0b2e1b; opacity: 1; }");
+        /* Copy inside the display, in the colour of its digits (an LCD: its colour, set with the lcd-… rules) */
+        /* Copy inside the display: grey; lit in the colour of the digits for a moment when the number was copied */
+        ".calc-copy { min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 2px;"
+        "  background: transparent; box-shadow: none; color: alpha(@theme_fg_color, 0.30); }"
+        ".calc-copy:hover { background: alpha(@theme_fg_color, 0.08); color: alpha(@theme_fg_color, 0.50); }"
+        "button.calc-copy.calc-copied, button.calc-copy.calc-copied:hover { background: transparent;"
+        "  color: mix(@theme_selected_bg_color, white, 0.45); -gtk-icon-shadow: 0 0 6px alpha(@theme_selected_bg_color, 0.5); }"
+        ".calc-chip .calc-copy { padding: 0; margin: 0; border-radius: 2px; }"
+        "button.calc-mini-copy { min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 4px; }"
+        "button.calc-copied, button.calc-copied:hover { background: @theme_selected_bg_color;"
+        "  color: @theme_selected_fg_color; opacity: 1; }"   /* the palette's accent, like Scientific */);
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(cp);
@@ -465,6 +459,11 @@ void ensure_css() {
         css += d + " label, " + d + " .calc-entry, " + d + " .calc-entry text { color: " + l.on +
                "; text-shadow: 0 0 6px alpha(" + l.on + ", 0.75); }\n";
         css += d + " .calc-entry text placeholder { color: " + l.on + "; }\n";
+        // Copy: dark like the segments that are off; lit like the digits when the number was copied
+        css += d + " .calc-copy { color: alpha(" + l.on + ", 0.06); }\n";   // exactly the segments that are off
+        css += d + " .calc-copy:hover { color: alpha(" + l.on + ", 0.25); background: transparent; }\n";
+        css += d + " button.calc-copy.calc-copied, " + d + " button.calc-copy.calc-copied:hover { color: " + l.on +
+               "; -gtk-icon-shadow: 0 0 6px alpha(" + l.on + ", 0.75); background: transparent; }\n";
         css += d + " .calc-ghost { opacity: 1; color: alpha(" + l.on + ", 0.06); text-shadow: none; }\n";
     }
     GtkCssProvider *lp = gtk_css_provider_new();
@@ -552,11 +551,6 @@ void set_docked(bool on, void (*saver)(bool)) {
     g_dock_saver = saver;
 }
 
-void set_detailed(bool on, void (*saver)(bool)) {
-    g_detailed = on;
-    g_detail_saver = saver;
-}
-
 bool digital_font_installed() {
     PangoFontMap *fm = pango_cairo_font_map_get_default();
     PangoFontFamily **fams = nullptr;
@@ -593,6 +587,8 @@ void place_face(GtkWidget *fx) {
     int h = cols.height > 0 ? cols.height : 30;
     GtkWidget *child = gtk_widget_get_first_child(fx);              // the head first, then the keys in order
     gtk_widget_set_size_request(child, cols.side_w, h);
+    if (GtkWidget *sq = gtk_widget_get_first_child(child); sq && g_object_get_data(G_OBJECT(sq), "square"))
+        gtk_widget_set_size_request(sq, h, h);                      // the Copy key: a square as high as the keys
     gtk_fixed_move(GTK_FIXED(fx), child, cols.side_x, 0);
     std::vector<GtkWidget *> keys;
     for (GtkWidget *k = gtk_widget_get_next_sibling(child); k; k = gtk_widget_get_next_sibling(k)) keys.push_back(k);
@@ -633,6 +629,133 @@ static void copy_result(Calc *c, GtkWidget *key) {
     }, key);
 }
 
+// The segments that are off, behind a line of the digital display: as many whole 8s as the line is wide (no half 8 at
+// the left). They follow the lit text sign by sign: a sign of the font has an 8 under it (one cell), so the lit digits
+// always stand on their 8s and the lines share one grid. Measured again when the line changes its width (a tick:
+// Scientific makes the window wider). The main line has Copy in its first cell from the left, in place of that 8.
+struct Ghost {
+    static int px(GtkWidget *g, const std::string &t) {
+        PangoLayout *l = gtk_widget_create_pango_layout(g, t.c_str());
+        int w = 0, h = 0;
+        pango_layout_get_pixel_size(l, &w, &h);
+        g_object_unref(l);
+        return w;
+    }
+    static void set(GtkWidget *g, const char *lit) {
+        g_object_set_data_full(G_OBJECT(g), "lit", g_strdup(lit ? lit : ""), g_free);
+        fit(g);
+    }
+    static void fit(GtkWidget *g) {
+        GtkWidget *ov = gtk_widget_get_parent(g);
+        GtkWidget *line = ov ? gtk_overlay_get_child(GTK_OVERLAY(ov)) : nullptr;
+        int avail = ov ? gtk_widget_get_width(ov) : 0;
+        bool vis = line && gtk_widget_get_visible(line);
+        g_object_set_data(G_OBJECT(g), "avail", GINT_TO_POINTER(avail));
+        g_object_set_data(G_OBJECT(g), "vis", GINT_TO_POINTER(vis ? 1 : 2));
+        std::string m;
+        for (const char *q = static_cast<const char *>(g_object_get_data(G_OBJECT(g), "lit")); q && *q; ++q)
+            // a sign of the font = one cell ('.' and ':' sit between the cells; π, √ … from another font: their own)
+            m += (*q > ' ' - 1 && *q < 0x7f && *q != '.' && *q != ':') ? '8' : *q;
+        auto *copy = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(g), "copy"));
+        int w8 = px(g, "8");
+        int n = avail > 0 && w8 > 0 ? std::max(0, (avail - px(g, m)) / w8) : 0;
+        std::string t = std::string(static_cast<size_t>(n), '8') + m;
+        while (n > 0 && px(g, t) > avail) { t.erase(0, 1); --n; }   // never a part of an 8
+        while (avail > 0 && px(g, "8" + t) <= avail) { t.insert(0, 1, '8'); ++n; }   // … and every whole 8 that fits
+        int fixed = copy ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(copy), "icon-px")) : 0;
+        if (copy && fixed > 0 && n > 0) {                           // the small display: Copy as big as set, in
+            int cells = std::min(n, (fixed + 3 + w8 - 1) / w8);     // as many cells as it needs (no 8 under it, a gap)
+            int cell = avail - px(g, t);
+            t.erase(0, static_cast<size_t>(cells));
+            if (vis) {
+                PangoLayout *l = gtk_widget_create_pango_layout(g, "8");
+                PangoRectangle ink, logical;
+                pango_layout_get_pixel_extents(l, &ink, &logical);
+                g_object_unref(l);
+                int top = (gtk_widget_get_height(ov) - logical.height) / 2;
+                int mid = top + ink.y + ink.height / 2;             // centred on the digits
+                if (GtkWidget *img = gtk_button_get_child(GTK_BUTTON(copy)); img && GTK_IS_IMAGE(img))
+                    gtk_image_set_pixel_size(GTK_IMAGE(img), fixed);
+                gtk_widget_set_size_request(copy, fixed, fixed);
+                gtk_widget_set_margin_start(copy, std::max(0, cell + (cells * w8 - fixed) / 2));
+                gtk_widget_set_margin_top(copy, std::max(0, mid - fixed / 2));
+            }
+        } else if (copy && n > 0) {                                 // the first cell is Copy's
+            int cell = avail - px(g, t);                            // where the first 8 starts
+            t.erase(0, 1);
+            if (vis) {
+                // Copy = the lower half of that 8: half a digit high, its bottom on the digits' bottom edge
+                PangoLayout *l = gtk_widget_create_pango_layout(g, "8");
+                PangoRectangle ink, logical;
+                pango_layout_get_pixel_extents(l, &ink, &logical);
+                g_object_unref(l);
+                int h = gtk_widget_get_height(ov);
+                int top = (h - logical.height) / 2;                 // the label is centred in its line
+                int bottom = top + ink.y + ink.height;              // the bottom edge of the segments
+                int half = std::max(6, ink.height / 2);
+                if (GtkWidget *img = gtk_button_get_child(GTK_BUTTON(copy)); img && GTK_IS_IMAGE(img))
+                    gtk_image_set_pixel_size(GTK_IMAGE(img), half);
+                gtk_widget_set_size_request(copy, half, half);
+                gtk_widget_set_margin_start(copy, std::max(0, cell + ink.x + (ink.width - half) / 2));
+                gtk_widget_set_margin_top(copy, std::max(0, bottom - half));
+            }
+        }
+        gtk_label_set_text(GTK_LABEL(g), t.c_str());
+    }
+};
+
+// A line of the display over its 8s; copy_for: the main line, with Copy in its first cell (icon_px 0 = normal size)
+static GtkWidget *ghosted(GtkWidget *line, const char *klass, Calc *copy_for = nullptr, int icon_px = 0,
+                          bool reserve = false) {
+    GtkWidget *ov = gtk_overlay_new();
+    gtk_widget_set_overflow(ov, GTK_OVERFLOW_HIDDEN);
+    GtkWidget *g = gtk_label_new("");
+    if (reserve) g_object_set_data(G_OBJECT(g), "reserve", GINT_TO_POINTER(1));   // the first column left for Copy
+    g_object_set_data(G_OBJECT(line), "ghost", g);
+    if (GTK_IS_LABEL(line)) {
+        g_object_set_data_full(G_OBJECT(g), "lit", g_strdup(gtk_label_get_text(GTK_LABEL(line))), g_free);
+        g_signal_connect(line, "notify::label", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer gg) {
+            Ghost::set(GTK_WIDGET(gg), gtk_label_get_text(GTK_LABEL(o)));
+        }), g);
+    }
+    gtk_widget_add_tick_callback(g, [](GtkWidget *w, GdkFrameClock *, gpointer) -> gboolean {
+        GtkWidget *ov = gtk_widget_get_parent(w);
+        GtkWidget *line = ov ? gtk_overlay_get_child(GTK_OVERLAY(ov)) : nullptr;
+        int avail = ov ? gtk_widget_get_width(ov) : 0;
+        int vis = line && gtk_widget_get_visible(line) ? 1 : 2;
+        int h = ov ? gtk_widget_get_height(ov) : 0;
+        bool hchg = h != GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "h"));
+        g_object_set_data(G_OBJECT(w), "h", GINT_TO_POINTER(h));
+        if (hchg || avail != GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "avail")) ||
+            vis != GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "vis")))
+            Ghost::fit(w);
+        return G_SOURCE_CONTINUE;
+    }, nullptr, nullptr);
+    gtk_widget_add_css_class(g, klass);
+    gtk_widget_add_css_class(g, "calc-ghost");
+    gtk_widget_set_halign(g, GTK_ALIGN_END);
+    gtk_widget_set_valign(g, GTK_ALIGN_FILL);
+    gtk_label_set_xalign(GTK_LABEL(g), 1.0f);
+    if (GTK_IS_LABEL(line)) gtk_label_set_yalign(GTK_LABEL(g), gtk_label_get_yalign(GTK_LABEL(line)));
+    gtk_widget_set_can_target(g, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(ov), g);
+    gtk_overlay_set_child(GTK_OVERLAY(ov), line);
+    gtk_widget_insert_before(g, ov, line);          // the lit line is drawn over its 8s
+    if (copy_for) {
+        GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
+        for (const char *k : {"flat", "calc-copy"}) gtk_widget_add_css_class(copy, k);
+        if (icon_px > 0) g_object_set_data(G_OBJECT(copy), "icon-px", GINT_TO_POINTER(icon_px));   // fixed size
+        gtk_widget_set_focusable(copy, FALSE);
+        gtk_widget_set_tooltip_text(copy, "Copy the result");
+        gtk_widget_set_halign(copy, GTK_ALIGN_START);
+        gtk_widget_set_valign(copy, GTK_ALIGN_START);   // placed by Ghost::fit (margins)
+        g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) { copy_result(static_cast<Calc *>(p), GTK_WIDGET(b)); }), copy_for);
+        gtk_overlay_add_overlay(GTK_OVERLAY(ov), copy);
+        g_object_set_data(G_OBJECT(g), "copy", copy);
+    }
+    return ov;
+}
+
 static Calc *g_open_calc = nullptr;              // only one calculator: the button again shows the open one
 
 void open(GtkWindow *parent) {
@@ -648,38 +771,69 @@ void open(GtkWindow *parent) {
     if (parent) gtk_window_set_transient_for(GTK_WINDOW(c->win), parent);
     gtk_window_set_resizable(GTK_WINDOW(c->win), FALSE);   // as big as its keys: grows with Scientific, shrinks back
 
-    // the head: Scientific, DEG / RAD, Copy
-    // not a GtkHeaderBar: it drags the window, and a dragged calculator was cut on Hyprland (the keys on the right gone,
-    // the wallpaper through its edges). A plain row in the look of a title bar: the window stays where it opened and
-    // goes into the strip of the main window with Minimize, like the copy and download windows.
-    GtkWidget *hb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_add_css_class(hb, "titlebar");
-    gtk_widget_add_css_class(hb, "calc-head");
-    // the title on the left, the buttons right after it (not centred); the close stays on the right
-    GtkWidget *title = gtk_label_new("Calculator");
-    gtk_widget_add_css_class(title, "title");
-    gtk_widget_set_margin_start(title, 4);
-    gtk_widget_set_margin_end(title, 6);
-    gtk_box_append(GTK_BOX(hb), title);
+    // the head: the title bar of all the dialogs (dlgframe::header: title, ✕) with Scientific, DEG / RAD, Copy
+    // after the title and Minimize beside the ✕
+    // Everything in ONE row as the headerbar's title widget: a headerbar keeps its title centred, so buttons packed at
+    // the start made it ask twice their width (the classic calculator grew wider with every button).
+    dlgframe::ensure_css();
+    GtkWidget *hbw = gtk_header_bar_new();
+    gtk_widget_add_css_class(hbw, "dlg-header");
+    gtk_header_bar_set_show_title_buttons(GTK_HEADER_BAR(hbw), FALSE);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_hexpand(row, TRUE);
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hbw), row);
+    gtk_window_set_titlebar(GTK_WINDOW(c->win), hbw);
+    GtkWidget *tl = gtk_label_new("Calculator");
+    gtk_widget_add_css_class(tl, "dlg-title");
+    gtk_widget_set_margin_end(tl, 8);                // not glued to Scientific
+    gtk_box_append(GTK_BOX(row), tl);
+    struct Row {
+        GtkWidget *box;
+        void pack_start(GtkWidget *w) { gtk_box_append(GTK_BOX(box), w); }
+    } hbr{row};
+    auto *hb = &hbr;
     GtkWidget *sci = gtk_toggle_button_new_with_label("Scientific");
     gtk_widget_set_tooltip_text(sci, "sin, cos, tan, ln, log, √, powers, n!, π, e, brackets");
     gtk_widget_add_css_class(sci, "calc-switch");
-    gtk_box_append(GTK_BOX(hb), sci);
-    c->degbtn = gtk_toggle_button_new_with_label("DEG");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->degbtn), TRUE);
-    gtk_widget_set_tooltip_text(c->degbtn, "Angles in degrees (DEG) or radians (RAD)");
+    gtk_widget_set_valign(sci, GTK_ALIGN_CENTER);
+    hb->pack_start(sci);
+    // [DEG | RAD]: two joined keys, the one in use lit (one key that only lit for DEG was not understood)
+    c->degbtn = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(c->degbtn, "linked");
+    GtkWidget *degk = gtk_toggle_button_new_with_label("DEG");
+    GtkWidget *radk = gtk_toggle_button_new_with_label("RAD");
+    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(radk), GTK_TOGGLE_BUTTON(degk));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(degk), TRUE);
+    for (GtkWidget *k : {degk, radk}) {
+        gtk_widget_add_css_class(k, "calc-switch");          // lit like Scientific
+        gtk_widget_set_focusable(k, FALSE);
+        gtk_widget_set_tooltip_text(k, "Angles for sin, cos, tan: degrees (DEG, a circle = 360°) or radians "
+                                       "(RAD, a circle = 2π)");
+        gtk_box_append(GTK_BOX(c->degbtn), k);
+    }
     gtk_widget_set_visible(c->degbtn, FALSE);
-    gtk_box_append(GTK_BOX(hb), c->degbtn);
-    GtkWidget *det = gtk_toggle_button_new_with_label("Details");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(det), g_detailed);
-    gtk_widget_set_tooltip_text(det, "Off: a simple display like a pocket calculator (the number typed or the result)\n"
-                                     "On: the whole expression, and its result while typing");
-    gtk_widget_add_css_class(det, "calc-switch");
-    gtk_box_append(GTK_BOX(hb), det);
+    gtk_widget_set_valign(c->degbtn, GTK_ALIGN_CENTER);
+    hb->pack_start(c->degbtn);
+    GtkWidget *hcopy = gtk_button_new_with_label("Copy");   // the result (or the number typed) to the clipboard
+    gtk_widget_set_tooltip_text(hcopy, "Copy the result");
+    gtk_widget_set_focusable(hcopy, FALSE);
+    gtk_widget_set_valign(hcopy, GTK_ALIGN_CENTER);
+    g_signal_connect(hcopy, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) { copy_result(static_cast<Calc *>(p), GTK_WIDGET(b)); }), c);
+    hb->pack_start(hcopy);
     GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(gap, TRUE);
-    gtk_box_append(GTK_BOX(hb), gap);
-    if (GtkWidget *mini = taskbar::button(GTK_WINDOW(c->win), "Calculator", nullptr)) gtk_box_append(GTK_BOX(hb), mini);
+    gtk_box_append(GTK_BOX(row), gap);
+    if (GtkWidget *mini = taskbar::button(GTK_WINDOW(c->win), "Calculator", nullptr)) {
+        gtk_widget_set_valign(mini, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(row), mini);
+    }
+    GtkWidget *x = gtk_button_new_from_icon_name("window-close-symbolic");   // ✕ as in dlgframe::header
+    for (const char *k : {"flat", "circular"}) gtk_widget_add_css_class(x, k);
+    gtk_widget_set_focusable(x, FALSE);
+    gtk_widget_set_tooltip_text(x, "Close (Esc)");
+    gtk_widget_set_valign(x, GTK_ALIGN_CENTER);
+    g_signal_connect_swapped(x, "clicked", G_CALLBACK(gtk_window_close), c->win);
+    gtk_box_append(GTK_BOX(row), x);
     // minimised: the chip in the strip is a small calculator display with the number shown now
     g_object_set_data(G_OBJECT(c->win), "calc", c);
     g_object_set_data(G_OBJECT(c->win), "task-face", reinterpret_cast<gpointer>(+[](GtkWindow *w) -> GtkWidget * {
@@ -691,7 +845,7 @@ void open(GtkWindow *parent) {
         // (placed on a GtkFixed by place_face, again whenever the columns move)
         GtkWidget *fx = gtk_fixed_new();
         gtk_widget_set_hexpand(fx, TRUE);
-        GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
         GtkWidget *back = gtk_button_new_from_icon_name("go-up-symbolic");   // Undock: the arrow of the docked player
         gtk_widget_add_css_class(back, "calc-chip-key");
         gtk_widget_set_focusable(back, FALSE);
@@ -709,14 +863,21 @@ void open(GtkWindow *parent) {
         gtk_label_set_ellipsize(GTK_LABEL(num), PANGO_ELLIPSIZE_START);
         gtk_label_set_width_chars(GTK_LABEL(num), 1);
         gtk_widget_set_hexpand(num, TRUE);
-        gtk_box_append(GTK_BOX(lcd), num);
-        gtk_box_append(GTK_BOX(head), lcd);
+        GtkWidget *nov = ghosted(num, "calc-chip-num");   // its 8s
+        gtk_widget_set_hexpand(nov, TRUE);
+        gtk_box_append(GTK_BOX(lcd), nov);
+        // Copy: a small square key right before the display, as high as the digits
         GtkWidget *ccopy = gtk_button_new_from_icon_name("edit-copy-symbolic");
-        for (const char *k : {"calc-chip-key", "calc-fn"}) gtk_widget_add_css_class(ccopy, k);
+        for (const char *k : {"calc-chip-key", "calc-fn", "calc-mini-copy"}) gtk_widget_add_css_class(ccopy, k);
+        if (GtkWidget *img = gtk_button_get_child(GTK_BUTTON(ccopy)); img && GTK_IS_IMAGE(img))
+            gtk_image_set_pixel_size(GTK_IMAGE(img), 12);
+        gtk_widget_set_valign(ccopy, GTK_ALIGN_FILL);   // as high as the keys, square (place_face sets its width)
+        g_object_set_data(G_OBJECT(ccopy), "square", GINT_TO_POINTER(1));
         gtk_widget_set_focusable(ccopy, FALSE);
         gtk_widget_set_tooltip_text(ccopy, "Copy the number");
         g_signal_connect(ccopy, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) { copy_result(static_cast<Calc *>(p), GTK_WIDGET(b)); }), cc);
         gtk_box_append(GTK_BOX(head), ccopy);
+        gtk_box_append(GTK_BOX(head), lcd);
         gtk_fixed_put(GTK_FIXED(fx), head, 0, 0);
         cc->chip_num = num;
         g_object_add_weak_pointer(G_OBJECT(num), reinterpret_cast<gpointer *>(&cc->chip_num));
@@ -729,6 +890,7 @@ void open(GtkWindow *parent) {
             {"=", "@=", "calc-eq"}, {"✕", "@close", "calc-fn"}};
         for (const auto &k : ks) {
             GtkWidget *b = gtk_button_new_with_label(k[0]);
+            if (!strcmp(k[0], "⌫")) gtk_button_set_icon_name(GTK_BUTTON(b), "edit-clear-symbolic");
             for (const char *cl : {"calc-chip-key", k[2]}) gtk_widget_add_css_class(b, cl);
             gtk_widget_set_focusable(b, FALSE);
             if (!strcmp(k[1], "@close")) gtk_widget_set_tooltip_text(b, "Close the calculator (it opens docked again)");
@@ -757,10 +919,6 @@ void open(GtkWindow *parent) {
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), fx);
         return sw;
     }));
-    GtkWidget *ctl = gtk_window_controls_new(GTK_PACK_END);
-    gtk_window_controls_set_decoration_layout(GTK_WINDOW_CONTROLS(ctl), ":close");
-    gtk_box_append(GTK_BOX(hb), ctl);
-    gtk_window_set_titlebar(GTK_WINDOW(c->win), hb);
     // shown again from the strip: a window of its own from now on (the next one opens so too)
     g_signal_connect(c->win, "notify::visible", G_CALLBACK(+[](GObject *w, GParamSpec *, gpointer) {
         if (!gtk_widget_get_visible(GTK_WIDGET(w)) || !g_docked) return;
@@ -772,10 +930,12 @@ void open(GtkWindow *parent) {
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         set(box, 12);
 
-    GtkWidget *disp = c->disp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_add_css_class(disp, "calc-display");
-    if (g_digital) gtk_widget_add_css_class(disp, "digital");
-    gtk_widget_add_css_class(disp, ("lcd-" + g_lcd).c_str());
+    GtkWidget *disp = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    GtkWidget *dov = c->disp = gtk_overlay_new();      // the display: its lines, Copy in its top left corner
+    gtk_overlay_set_child(GTK_OVERLAY(dov), disp);
+    gtk_widget_add_css_class(dov, "calc-display");
+    if (g_digital) gtk_widget_add_css_class(dov, "digital");
+    gtk_widget_add_css_class(dov, ("lcd-" + g_lcd).c_str());
     c->history = gtk_label_new("");
     gtk_widget_add_css_class(c->history, "calc-history");
     gtk_label_set_xalign(GTK_LABEL(c->history), 1.0f);
@@ -787,15 +947,6 @@ void open(GtkWindow *parent) {
     gtk_widget_add_css_class(c->entry, "calc-entry");
     gtk_entry_set_alignment(GTK_ENTRY(c->entry), 1.0f);
     gtk_entry_set_placeholder_text(GTK_ENTRY(c->entry), "0");
-    c->preview = gtk_label_new("");
-    gtk_widget_add_css_class(c->preview, "calc-preview");
-    gtk_label_set_xalign(GTK_LABEL(c->preview), 1.0f);
-    // never wider than the display (a long result would widen the window): its start goes out of sight
-    gtk_label_set_ellipsize(GTK_LABEL(c->preview), PANGO_ELLIPSIZE_START);
-    gtk_label_set_width_chars(GTK_LABEL(c->preview), 1);
-    gtk_label_set_max_width_chars(GTK_LABEL(c->preview), 1);
-    gtk_label_set_single_line_mode(GTK_LABEL(c->preview), TRUE);
-    gtk_label_set_selectable(GTK_LABEL(c->preview), TRUE);
     c->big = gtk_label_new("0");
     gtk_widget_add_css_class(c->big, "calc-big");
     gtk_label_set_xalign(GTK_LABEL(c->big), 1.0f);
@@ -805,37 +956,9 @@ void open(GtkWindow *parent) {
     gtk_label_set_single_line_mode(GTK_LABEL(c->big), TRUE);
     gtk_label_set_selectable(GTK_LABEL(c->big), TRUE);
     gtk_widget_set_focusable(c->big, FALSE);        // the keys stay with the window (no cursor in it)
-    // the segments that are off, behind a line of the digital display: a row of 8s from the right (cut at the left)
-    auto ghosted = [](GtkWidget *line, const char *klass) {
-        GtkWidget *ov = gtk_overlay_new();
-        gtk_widget_set_overflow(ov, GTK_OVERFLOW_HIDDEN);
-        GtkWidget *g = gtk_label_new(std::string(40, '8').c_str());
-        gtk_widget_add_css_class(g, klass);
-        gtk_widget_add_css_class(g, "calc-ghost");
-        gtk_widget_set_halign(g, GTK_ALIGN_END);
-        gtk_widget_set_valign(g, GTK_ALIGN_FILL);
-        gtk_label_set_xalign(GTK_LABEL(g), 1.0f);       // too long for the display: its right end stays in sight
-        gtk_label_set_yalign(GTK_LABEL(g), gtk_label_get_yalign(GTK_LABEL(line)));
-        gtk_widget_set_can_target(g, FALSE);
-        gtk_overlay_add_overlay(GTK_OVERLAY(ov), g);
-        gtk_overlay_set_child(GTK_OVERLAY(ov), line);
-        // the lit line above the 8s: the overlay child is drawn first, so the 8s go under it by order
-        gtk_widget_insert_before(g, ov, line);
-        return ov;
-    };
     gtk_box_append(GTK_BOX(disp), c->history);
     gtk_box_append(GTK_BOX(disp), ghosted(c->big, "calc-big"));
-    gtk_box_append(GTK_BOX(disp), c->entry);
-    gtk_box_append(GTK_BOX(disp), ghosted(c->preview, "calc-preview"));
-    GtkWidget *dov = gtk_overlay_new();                // Copy in the top left corner of the display
-    gtk_overlay_set_child(GTK_OVERLAY(dov), disp);
-    GtkWidget *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
-    for (const char *k : {"flat", "calc-copy"}) gtk_widget_add_css_class(copy, k);
-    gtk_widget_set_focusable(copy, FALSE);
-    gtk_widget_set_tooltip_text(copy, "Copy the result");
-    gtk_widget_set_halign(copy, GTK_ALIGN_START);
-    gtk_widget_set_valign(copy, GTK_ALIGN_START);
-    gtk_overlay_add_overlay(GTK_OVERLAY(dov), copy);
+    gtk_box_append(GTK_BOX(disp), c->entry);        // hidden: what is typed (the keys go to it)
     gtk_box_append(GTK_BOX(box), dov);
 
     GtkWidget *keys = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -893,24 +1016,15 @@ void open(GtkWindow *parent) {
         gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
         if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) keep_centre(c);
     }), c);
-    g_signal_connect(c->degbtn, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
+    g_signal_connect(gtk_widget_get_first_child(c->degbtn), "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
         auto *c = static_cast<Calc *>(p);
-        c->deg = gtk_toggle_button_get_active(t);
-        gtk_button_set_label(GTK_BUTTON(t), c->deg ? "DEG" : "RAD");
-        update_preview(c);
+        c->deg = gtk_toggle_button_get_active(t);          // the DEG key (RAD is the other of the group)
         update_simple(c);
         gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
-    }), c);
-    g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) { copy_result(static_cast<Calc *>(p), GTK_WIDGET(b)); }), c);
-    g_signal_connect(det, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
-        g_detailed = gtk_toggle_button_get_active(t);
-        if (g_detail_saver) g_detail_saver(g_detailed);
-        show_mode(static_cast<Calc *>(p));
     }), c);
     g_signal_connect(c->entry, "changed", G_CALLBACK(+[](GtkEditable *, gpointer p) {
         auto *c = static_cast<Calc *>(p);
         if (!c->in_equals) c->result = false;
-        update_preview(c);
         update_simple(c);
     }), c);
     g_signal_connect(c->entry, "activate", G_CALLBACK(+[](GtkEntry *, gpointer p) { equals(static_cast<Calc *>(p)); }), c);
@@ -926,13 +1040,6 @@ void open(GtkWindow *parent) {
         if (kv == GDK_KEY_KP_Enter || kv == GDK_KEY_equal) {
             equals(c);
             return TRUE;
-        }
-        if (g_detailed) {                          // the field takes the keys; after a result a number starts anew
-            gunichar d = gdk_keyval_to_unicode(kv);
-            if (c->result && !(st & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && d && d < 128 &&
-                (std::isdigit(static_cast<int>(d)) || std::strchr(".,(", static_cast<int>(d))))
-                gtk_editable_set_text(GTK_EDITABLE(c->entry), "");
-            return FALSE;
         }
         // simple display: the field is hidden, the keys go to it from here
         if (st & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK)) return FALSE;

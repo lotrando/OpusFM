@@ -155,7 +155,7 @@ module stays. Both can be changed in Settings → General → Modules.
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | right click on a column header | the columns of **this tab**: every column with a tick; *As in Settings* goes back to Settings → Listers → Columns. A tab keeps its own columns until it is closed, also after a restart; a later change in Settings leaves it as it is |
-| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`) or stay as they are (`fit_auto=0`). Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab, and they become the widths of every tab opened later; so does the sorting chosen by a click on a column title (both kept after a restart). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
+| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`), **my saved widths** (`fit_auto=3`: the widths you set, saved by a right click on the column titles → *Save these widths for every folder*, or by dragging while this is chosen; every window opens with them; kept in `columns.conf`) or stay as they are (`fit_auto=0`). **Fit Columns** makes every column exactly as wide as its content (like a double click on a column edge), **Columns: reset** spreads the columns over the whole width. Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab, and they become the widths of every tab opened later; so does the sorting chosen by a click on a column title (both kept after a restart). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
@@ -419,11 +419,11 @@ player is there from the start; beside the list, the search column is as wide as
 is exactly as high as its width needs (16:9, no black bars) and the search and the list get the rest.
 
 **Calculator** (the function `calculator`): the normal keys and, with *Scientific*, sin / cos / tan and their
-inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians. Two displays (the switch *Details* in its head,
-remembered; lit while on): **simple** (the default, like a pocket calculator: the number you type or the result big, the
-expression small above it, `2 + 3 +` shows 5) or **detailed** (the whole expression, and its result while you type).
+inverses, ln, log, √, powers, n!, π, e, brackets, degrees or radians (*DEG | RAD* in its head, lit like *Scientific*).
+The display is like a pocket calculator: the number you type or the result big, the expression small above it
+(`2 + 3 +` shows 5).
 Enter or `=` takes the result; a number typed after it starts anew, an operator goes on with it. Esc clears (and closes
-when empty), the copy button (in the corner of the display, and beside the docked one) puts the result into the clipboard and lights green. The digits of the display are in a light shade of the
+when empty), *Copy* (in the head, and a small square key in front of the docked display) puts the result into the clipboard and lights in the palette's accent. The digits of the display are in a light shade of the
 palette's colour, the keys in the font of the buttons (Settings → Fonts → Buttons). The keyboard
 works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
 display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
