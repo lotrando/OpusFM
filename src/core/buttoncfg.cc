@@ -271,7 +271,7 @@ right=move_as
 
 [b0.5]
 key=F7
-label=F7 - New Directory
+label=F7 - New Dir
 fg=rgb(0,0,0)
 bg=rgb(88,130,119)
 left=mkdir
@@ -303,7 +303,7 @@ right=image
 
 [b0.8]
 key=F10
-label=F10 - Fit Columns
+label=F10 - Fit
 fg=rgb(0,0,0)
 bg=rgb(202,209,198)
 left=columns_fit
@@ -555,43 +555,43 @@ bg=rgb(47,62,70)
 left=torrents
 
 [b0.40]
-label=Create ZIP Recursive
+label=ZIP Recursive
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
 
 [b0.41]
-label=Create RAR Recursive
+label=RAR Recursive
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell rar a -r {op}/{Rs{Name of the archive}{archive}}.rar {a}
 
 [b0.42]
-label=Create 7Z Recursive
+label=7Z Recursive
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell 7z a {op}/{Rs{Name of the archive}{archive}}.7z {a}
 
 [b0.43]
-label=Create TAR.GZ
+label=TAR.GZ
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell tar czf {op}/{Rs{Name of the archive}{archive}}.tar.gz {a}
 
 [b0.44]
-label=Create TAR.XZ
+label=TAR.XZ
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell tar cJf {op}/{Rs{Name of the archive}{archive}}.tar.xz {a}
 
 [b0.45]
-label=Create TAR.ZST
+label=TAR.ZST
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell tar --zstd -cf {op}/{Rs{Name of the archive}{archive}}.tar.zst {a}
 
 [b0.46]
-label=Create LHA
+label=LHA
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell lha a {op}/{Rs{Name of the archive}{archive}}.lha {a}
@@ -620,25 +620,25 @@ bg=rgb(63,94,86)
 left=notes
 
 [b0.50]
-label=Create ZIP Separate
+label=ZIP Separate
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell for f in {a}; do zip -r {op}/"${f%.*}.zip" "$f"; done
 
 [b0.51]
-label=Create RAR Separate
+label=RAR Separate
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell for f in {a}; do rar a -r {op}/"${f%.*}.rar" "$f"; done
 
 [b0.52]
-label=Create 7Z Separate
+label=7Z Separate
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell for f in {a}; do 7z a {op}/"${f%.*}.7z" "$f"; done
 
 [b0.53]
-label=Create TAR.GZ Separate
+label=TAR.GZ Separate
 fg=rgb(0,0,0)
 bg=rgb(150,182,157)
 left=shell for f in {a}; do tar czf {op}/"${f%.*}.tar.gz" "$f"; done

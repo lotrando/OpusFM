@@ -115,7 +115,7 @@ struct Config {
     std::string col_owner, col_group;              // "1" = show the Owner / Group column of the lists
     std::string mpv_hwdec;                         // "auto-safe" (default) or "no"
     std::string up_width;                          // px, width of the ".." button (rows and strip), default 36
-    std::string path_width;                        // px, width of the path / disks column, default 210
+    std::string path_width;                        // px, width of the path / disks column, default 210; "buttons" = like one button
     std::string path_icon_dev;                     // "1" = icons of the devices on the path column (USB, CD, disk, FTP …)
     std::string path_icon_dir;                     // "1" = folder icons on the directory buttons of the path column
     std::string place_tab;                         // "0" = the path column buttons open in the current tab (default: a new tab)

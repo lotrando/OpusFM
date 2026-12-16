@@ -581,7 +581,7 @@ Funkce na tlačítka pracují s repozitářem složky v aktivním listeru:
 |---|---|
 | `git_pull` | `git pull --ff-only` |
 | `git_push` | `git push` |
-| `git_commit` | zeptá se na zprávu a commitne **vybrané soubory** (nic nevybráno = všechny změny včetně nových a smazaných souborů) |
+| `git_commit` | zeptá se na zprávu a commitne **vybrané soubory**, nebo **soubor pod kurzorem**; s kurzorem na `..` (nic nevybráno) commitne **celou složku**: všechny změny včetně nových a smazaných souborů |
 | `git_log` | historie (graf, větve, autoři) v okně |
 | `git_status` | stav repozitáře (větev, změněné, připravené a nesledované soubory celého repozitáře, ať je označené cokoli) v okně, sloupec Git se načte znovu |
 | `git_diff` | změny vybraných souborů (nebo celé složky) proti poslednímu commitu, barevně |
@@ -765,8 +765,8 @@ jen se na ni přepne (*Open places in a new tab* vypnuto: v aktuální záložce
 - **Duplicates**: červeně orámuje tlačítka se stejnou funkcí jako jiné tlačítko (popisky a barvy se můžou
   lišit) a vypíše, kde jsou.
 - *Restore original* vrátí tlačítko do výchozího stavu.
-- Přetažení, banky a velikost mřížky se ukládají hned; oba formuláře vybraného tlačítka (levý i pravý klik) uloží
-  najednou **Apply both**. **Undo** (Ctrl+Z) vrací změny krok po kroku (až 50), **Redo** (Ctrl+Shift+Z) je udělá znovu.
+- Všechno se ukládá samo: přetažení, banky a velikost mřížky hned, oba formuláře vybraného tlačítka (levý i pravý
+  klik), jakmile ho opustíš (jiné tlačítko, jiná banka, zavření okna; Ctrl+S je uloží hned). **Undo** (Ctrl+Z) vrací změny krok po kroku (až 50), **Redo** (Ctrl+Shift+Z) je udělá znovu.
 
 ### Typy funkcí
 

@@ -17,8 +17,10 @@ inline void ensure_css() {
     done = true;
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
-        ".gen-card { border: 1px solid alpha(currentColor, 0.18); border-radius: 8px; padding: 10px 14px 12px 14px; }"
-        ".gen-card-title { font-weight: bold; margin-bottom: 4px; }"
+        /* the title stands above the frame's line (not inside it): the frame is lower, the page starts higher */
+        ".gen-card { border: 1px solid alpha(currentColor, 0.18); border-radius: 8px; padding: 2px 14px 6px 14px;"
+        "  margin-top: calc(1.3em + 4px); }"
+        ".gen-card-title { font-weight: bold; margin-top: calc(-8px - 1.3em); margin-bottom: 10px; margin-left: -10px; }"
         ".gen-note { opacity: 0.6; font-size: 90%; }"
         /* the short description under an option (tip() in main.cc) */
         /* muted by the colour, not by opacity (an opacity layer cut off the top pixel of the letters) */
@@ -91,8 +93,8 @@ inline void note(GtkWidget *label) {
 
 // The same margin around every page.
 inline void page_margin(GtkWidget *w) {
-    gtk_widget_set_margin_top(w, 16);
-    gtk_widget_set_margin_bottom(w, 16);
+    gtk_widget_set_margin_top(w, 8);
+    gtk_widget_set_margin_bottom(w, 8);
     gtk_widget_set_margin_start(w, 16);
     gtk_widget_set_margin_end(w, 16);
 }

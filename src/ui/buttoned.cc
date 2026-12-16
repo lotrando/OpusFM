@@ -33,10 +33,11 @@ struct Editor {
     int bank = 0, slot = -1;
     bool updating = false;
     GtkWidget *preset_dd = nullptr;                // Button set: Simple / By category / By Author / Mine
+    GtkWidget *preset_row = nullptr, *preset_hint = nullptr;   // its row (the settings window moves it up)
     // search and duplicates: the buttons found (bank key, slot, side) are marked in the grids; results lists them
     GtkWidget *search = nullptr, *results = nullptr;
     std::set<std::tuple<int, int, int>> found, dups;
-    // Undo: the whole configuration as it was before each change (a drop, Apply, Restore, banks, size)
+    // Undo: the whole configuration as it was before each change (a drop, an edited button, Restore, banks, size)
     std::vector<bcfg::Config> undo, redo;          // redo: what Undo took back (a new change empties it)
     GtkWidget *undo_btn = nullptr, *redo_btn = nullptr;
 };
@@ -144,6 +145,7 @@ GtkWidget *command_dropdown() {
     return dd;
 }
 
+bool g_keep_note = false;      // a "Saved" message stays when the next button is selected
 void say(const std::string &text) { gtk_label_set_text(GTK_LABEL(ed->status), text.c_str()); }
 
 // A change made in the editor: the bar is the user's own now ("Mine" in Button set), saved and rebuilt.
@@ -197,11 +199,13 @@ void remember() {
 
 void refresh_grids();
 void select_slot(int slot);
+void commit_form();
 
 // Undo: the configuration before the last change comes back, is saved and the bar rebuilt.
 // Undo (back = true) / Redo: the configuration of the other list comes back, is saved and the bar rebuilt.
 void step(bool back) {
     if (!ed) return;
+    commit_form();                                     // a form being edited is a change too: Undo takes it back
     auto &from = back ? ed->undo : ed->redo, &to = back ? ed->redo : ed->undo;
     if (from.empty()) return;
     to.push_back(*ed->host.config);
@@ -255,6 +259,7 @@ void spring_stop() {
 struct Drop { int from, fside, to, tside; bool copy; int fbank = -1, tbank = -1; };
 
 void do_drop(const Drop &d) {
+    commit_form();
     if (!(d.from == d.to && d.fside == d.tside && d.fbank == d.tbank)) remember();
     if (d.fbank >= 0 && d.tbank >= 0 && d.fbank != d.tbank) {   // into another bank (turned while dragging)
         ed->host.make_owned();
@@ -440,6 +445,7 @@ void on_preset(GObject *dd, GParamSpec *, gpointer) {
         refresh_grids();
         return;
     }
+    commit_form();
     remember();
     ed->host.make_owned();                      // the path column as it is now stays
     bool kept = now == "mine" && bcfg::save_mine(cur);
@@ -537,16 +543,21 @@ void load_side(int side, const ButtonSpec &e, const bcfg::Side &o) {
 void select_slot(int slot) {
     ed->slot = slot;
     refresh_grids();
-    if (slot < 0) return;
+    if (slot < 0) { g_keep_note = false; return; }
 
     ButtonSpec e = ed->host.effective(key(), slot);
     const bcfg::Override *o = ed->host.config->find(key(), slot);
     bcfg::Override none;
     for (int side = 0; side < 2; ++side) load_side(side, e, (o ? *o : none).side[side]);
-    say("");
+    if (!g_keep_note) say("");
+    g_keep_note = false;
 }
 
-void on_cell(GtkButton *, gpointer slot) { select_slot(GPOINTER_TO_INT(slot)); }
+void on_cell(GtkButton *, gpointer slot) {
+    int s = GPOINTER_TO_INT(slot);
+    if (s != ed->slot) commit_form();
+    select_slot(s);
+}
 
 // ---- search and duplicates ---------------------------------------------------------------------------
 // Every button of every bank and of the path column: (bank key, slot, side) with what it shows and does.
@@ -588,6 +599,7 @@ std::string where(const Place &p) {
 }
 
 void go_to(int bank, int slot) {
+    commit_form();
     ed->bank = bank == bcfg::kPathBank ? std::max(1, ed->host.banks()) : bank;
     select_slot(slot);
 }
@@ -721,24 +733,31 @@ bool read_side(int side, const ButtonSpec &base, bcfg::Side &n) {
     return true;
 }
 
-void on_apply(GtkButton *apply_btn, gpointer) {
-    if (ed->slot < 0) { say("Select a button first."); return; }
+bool same_side(const bcfg::Side &a, const bcfg::Side &b) {
+    return a.has_label == b.has_label && a.label == b.label && a.has_fg == b.has_fg && a.fg == b.fg &&
+           a.has_bg == b.has_bg && a.bg == b.bg && a.has_key == b.has_key && a.key == b.key &&
+           a.has_func == b.has_func && a.func.id == b.func.id && a.func.arg == b.func.arg;
+}
 
+// The forms of the selected button are saved by themselves when it is left: another button, another bank, the
+// search, Undo, closing the window or another page (no Apply: before, a change not applied was lost silently).
+// Nothing happens when nothing changed; an unfinished form (a custom command without its program) is not saved,
+// the line at the bottom says why. Undo takes a saved form back like any other change.
+void commit_form() {
+    if (!ed || ed->slot < 0 || ed->updating) return;
     const bcfg::Override *cur = ed->host.config->find(key(), ed->slot);
-    bcfg::Override n = cur ? *cur : bcfg::Override{};
+    bcfg::Override was = cur ? *cur : bcfg::Override{}, n = was;
     ButtonSpec base = ed->host.base(key(), ed->slot);
     if (!read_side(0, base, n.side[0]) || !read_side(1, base, n.side[1])) return;
+    if (same_side(n.side[0], was.side[0]) && same_side(n.side[1], was.side[1])) return;
     remember();
-
     if (n.any() || ed->host.config->owned) ed->host.config->get(key(), ed->slot) = n;
     else ed->host.config->drop(key(), ed->slot);
-
     std::string err;
     bool ok = save_edit(&err);
-    int keep = ed->slot;
-    select_slot(keep);
-    say(ok ? "Saved." : "Cannot save: " + err);
-    if (ok) settingsui::flash_saved(GTK_WIDGET(apply_btn));
+    std::string name = ed->host.effective(key(), ed->slot).label;
+    say(ok ? "✓ Saved: " + (name.empty() ? std::string("the button") : "\"" + name + "\"") : "Cannot save: " + err);
+    g_keep_note = true;                                // the next button selected does not wipe it at once
 }
 
 void on_reset(GtkButton *, gpointer) {
@@ -775,6 +794,7 @@ void on_reset(GtkButton *, gpointer) {
 }
 
 void on_bank(GtkButton *, gpointer dir) {
+    commit_form();
     int n = std::max(1, ed->host.banks()) + 1;          // banks + the path column
     ed->bank = (ed->bank + GPOINTER_TO_INT(dir) + n) % n;
     select_slot(-1);
@@ -785,6 +805,7 @@ void on_size(GtkSpinButton *, gpointer) {
     int r = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ed->rows_spin));
     int c = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(ed->cols_spin));
     if (r == ed->host.rows() && c == ed->host.cols()) return;
+    commit_form();
     remember();
     ed->host.make_owned();
     ed->host.config->resize(r, c);
@@ -795,6 +816,7 @@ void on_size(GtkSpinButton *, gpointer) {
 }
 
 void on_add_bank(GtkButton *, gpointer) {
+    commit_form();
     remember();
     ed->host.make_owned();
     ed->host.config->set_banks(ed->host.config->banks + 1);
@@ -808,6 +830,7 @@ void on_add_bank(GtkButton *, gpointer) {
 void on_remove_bank(GtkButton *, gpointer) {
     if (is_path()) { say("The column of path buttons cannot be removed."); return; }
     if (ed->host.banks() <= 1) { say("At least one bank is needed."); return; }
+    commit_form();
     remember();
     ed->host.make_owned();
     ed->host.config->remove_bank(ed->bank);
@@ -820,11 +843,13 @@ void on_remove_bank(GtkButton *, gpointer) {
 
 // ---- widgets --------------------------------------------------------------
 
-GtkWidget *captioned(GtkWidget *grid, int row, const char *caption, GtkWidget *w) {
+// col 0 or 2: the form has two pairs of caption + field side by side (lower: more of the page is seen); span 3 =
+// the field over the rest of the row
+GtkWidget *captioned(GtkWidget *grid, int row, const char *caption, GtkWidget *w, int col = 0, int span = 1) {
     GtkWidget *l = settingsui::caption(caption);
-    gtk_grid_attach(GTK_GRID(grid), l, 0, row, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), l, col, row, 1, 1);
     gtk_widget_set_hexpand(w, TRUE);
-    gtk_grid_attach(GTK_GRID(grid), w, 1, row, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), w, col + 1, row, span, 1);
     return w;
 }
 
@@ -841,21 +866,22 @@ GtkWidget *colour_box(GtkWidget **check, GtkWidget **btn) {
 GtkWidget *build_side(int side) {
     SideForm &f = ed->form[side];
     GtkWidget *grid = gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
 
     f.label = gtk_entry_new();
     if (side == 1) gtk_entry_set_placeholder_text(GTK_ENTRY(f.label), "(same as left click)");
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid), FALSE);
     captioned(grid, 0, "Label", f.label);
     captioned(grid, 1, "Text color", colour_box(&f.fg_check, &f.fg_btn));
-    captioned(grid, 2, "Background", colour_box(&f.bg_check, &f.bg_btn));
+    captioned(grid, 1, "Background", colour_box(&f.bg_check, &f.bg_btn), 2);
 
     const char *types[] = {"(keep / none)", "(no function)", "Internal command", "Custom command", "Shell script (sh)", nullptr};
     f.type = gtk_drop_down_new_from_strings(types);
-    captioned(grid, 3, "Function", f.type);
+    captioned(grid, 2, "Function", f.type);
 
     f.func = command_dropdown();
-    captioned(grid, 4, "Which internal", f.func);
+    captioned(grid, 2, "Which internal", f.func, 2);
     gtk_widget_set_tooltip_text(f.func,
         "This lister = the active one (with the colored frame), the other = the other side.\n"
         "… Other = the same action, done in the other lister (Reload Other, Hidden Other …).\n"
@@ -863,7 +889,13 @@ GtkWidget *build_side(int side) {
         "the same as pressing Tab (the other lister becomes active) and then the normal function.");
 
     f.arg = gtk_entry_new();
-    captioned(grid, 5, "Command line / parameter", f.arg);
+    // the help of the placeholders as the tooltip of the field (under the forms it took two lines of the page)
+    gtk_widget_set_tooltip_text(f.arg,
+        "Custom command = a program with parameters, run through the shell. Placeholders: "
+        "{f} name and {F} full path of the selected file, {a} / {A} the same for all selected files, "
+        "{p} current directory, {op} directory of the other panel. Prefix o = selection of the other panel "
+        "({of}, {oF}), suffix E = without extension ({fE}).");
+    captioned(grid, 3, "Command line", f.arg, 0, 3);
 
     // Keyboard shortcut: focus the field and press the key (F5, Ctrl+K, …). Delete clears it.
     f.key = gtk_entry_new();
@@ -896,7 +928,7 @@ GtkWidget *build_side(int side) {
         return TRUE;
     }), nullptr);
     gtk_widget_add_controller(f.key, kc);
-    captioned(grid, 6, "Shortcut", f.key);
+    captioned(grid, 0, "Shortcut", f.key, 2);
 
     g_signal_connect(f.type, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer s) {
         if (ed) update_side_state(GPOINTER_TO_INT(s));
@@ -924,7 +956,7 @@ GtkWidget *build(const Host &host) {
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(ed->css),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);   // close: as much of the page seen as possible
     settingsui::page_margin(root);
     ed->root = root;
     gtk_widget_set_hexpand(root, TRUE);
@@ -997,6 +1029,8 @@ GtkWidget *build(const Host &host) {
         settingsui::note(hint);
         gtk_box_append(GTK_BOX(prow), hint);
         gtk_box_append(GTK_BOX(top), prow);
+        ed->preset_row = prow;
+        ed->preset_hint = hint;
     }
     gtk_box_append(GTK_BOX(top), nav);
     ed->results = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);     // the buttons found, under the row
@@ -1006,11 +1040,12 @@ GtkWidget *build(const Host &host) {
 
     // the two grids: look and function of the left click, below it the right click (one above the other,
     // side by side they don't fit on the screen)
-    GtkWidget *grids = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    GtkWidget *grids = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);
     gtk_box_set_homogeneous(GTK_BOX(grids), TRUE);
     const char *titles[2] = {"Left click", "Right click (shown while the right button is pressed)"};
     for (int side = 0; side < 2; ++side) {
         ed->grid[side] = gtk_grid_new();
+        gtk_widget_add_css_class(ed->grid[side], "ed-grid");   // the buttons as high as in the bar (main: button_height)
         gtk_grid_set_row_spacing(GTK_GRID(ed->grid[side]), 3);
         gtk_grid_set_column_spacing(GTK_GRID(ed->grid[side]), 3);
         gtk_grid_set_row_homogeneous(GTK_GRID(ed->grid[side]), TRUE);
@@ -1028,27 +1063,13 @@ GtkWidget *build(const Host &host) {
     gtk_box_append(GTK_BOX(forms), build_side(1));
     gtk_box_append(GTK_BOX(root), forms);
 
-    GtkWidget *help = gtk_label_new(
-        "Custom command = a program with parameters, run through the shell. Placeholders: "
-        "{f} name and {F} full path of the selected file, {a} / {A} the same for all selected files, "
-        "{p} current directory, {op} directory of the other panel. Prefix o = selection of the other panel "
-        "({of}, {oF}), suffix E = without extension ({fE}).");
-    gtk_label_set_wrap(GTK_LABEL(help), TRUE);
-    gtk_label_set_xalign(GTK_LABEL(help), 0.0f);
-    settingsui::note(help);
-    gtk_box_append(GTK_BOX(root), help);
-
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     ed->status = gtk_label_new("");
     gtk_widget_set_hexpand(ed->status, TRUE);
     gtk_widget_set_halign(ed->status, GTK_ALIGN_START);
-    GtkWidget *apply = gtk_button_new_with_label("Apply both");
-    gtk_widget_set_tooltip_text(apply, "Saves both forms of the selected button: its left click and its right click. "
-                                       "Changes in the forms not applied are lost when another button is selected; "
-                                       "dragging, banks and the grid size are saved at once");
     GtkWidget *reset = gtk_button_new_with_label("Restore original");
     ed->undo_btn = gtk_button_new_with_label("Undo");
-    gtk_widget_set_tooltip_text(ed->undo_btn, "Takes back the last change: a dragged button, Apply, Restore original, "
+    gtk_widget_set_tooltip_text(ed->undo_btn, "Takes back the last change: a dragged button, an edited button, Restore original, "
                                               "a bank or the size of the grid (Ctrl+Z; each change is saved at once)");
     gtk_widget_set_sensitive(ed->undo_btn, FALSE);
     g_signal_connect(ed->undo_btn, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) { step(true); }), nullptr);
@@ -1072,24 +1093,45 @@ GtkWidget *build(const Host &host) {
                                  step(false);
                                  return TRUE;
                              }, nullptr, nullptr)));
+        // Ctrl+S: the forms saved now (otherwise when the button is left)
+        gtk_shortcut_controller_add_shortcut(GTK_SHORTCUT_CONTROLLER(sc),
+            gtk_shortcut_new(gtk_shortcut_trigger_parse_string("<Control>s"),
+                             gtk_callback_action_new(+[](GtkWidget *, GVariant *, gpointer) -> gboolean {
+                                 if (!ed || ed->slot < 0) return FALSE;
+                                 commit_form();
+                                 select_slot(ed->slot);
+                                 return TRUE;
+                             }, nullptr, nullptr)));
         gtk_widget_add_controller(root, sc);
     }
-    gtk_widget_add_css_class(apply, "suggested-action");
-    g_signal_connect(apply, "clicked", G_CALLBACK(on_apply), nullptr);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_reset), nullptr);
+    {   // the placeholders of a command in one line beside Undo … Close (always seen, no line of the page more);
+        // the whole help is its tooltip and the tooltip of the Command line field
+        GtkWidget *ph = gtk_label_new("Command: {f} name · {F} path · {a} {A} all selected · {p} folder · {op} other "
+                                      "folder · {oF} other's · {fE} without extension");
+        gtk_widget_set_tooltip_text(ph, gtk_widget_get_tooltip_text(ed->form[0].arg));
+        gtk_label_set_xalign(GTK_LABEL(ph), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(ph), PANGO_ELLIPSIZE_END);
+        gtk_widget_set_hexpand(ph, TRUE);
+        settingsui::note(ph);
+        gtk_box_append(GTK_BOX(row), ph);
+        gtk_widget_set_hexpand(ed->status, FALSE);
+        gtk_label_set_ellipsize(GTK_LABEL(ed->status), PANGO_ELLIPSIZE_END);   // a long message never widens the window
+        gtk_label_set_max_width_chars(GTK_LABEL(ed->status), 40);
+    }
     gtk_box_append(GTK_BOX(row), ed->status);
     gtk_box_append(GTK_BOX(row), ed->undo_btn);
     gtk_box_append(GTK_BOX(row), ed->redo_btn);
     gtk_box_append(GTK_BOX(row), reset);
-    if (host.close) {                            // dialog style: Close first, the main action (Apply) last
+    if (host.close) {                            // Close last (the forms are saved by themselves)
         GtkWidget *cl = gtk_button_new_with_label("Close");
         g_signal_connect_swapped(cl, "clicked", G_CALLBACK(+[](gpointer p) { (*static_cast<std::function<void()> *>(p))(); }),
                                  new std::function<void()>(host.close));
         gtk_box_append(GTK_BOX(row), cl);
     }
-    gtk_box_append(GTK_BOX(row), apply);
-    for (GtkWidget *b : {ed->undo_btn, ed->redo_btn, reset, apply}) gtk_widget_set_size_request(b, 88, -1);
-    gtk_box_append(GTK_BOX(root), row);
+    for (GtkWidget *b : {ed->undo_btn, ed->redo_btn, reset}) gtk_widget_set_size_request(b, 88, -1);
+    // the window closes or another page is shown: the forms of the selected button are saved (still all alive here)
+    g_signal_connect(root, "unmap", G_CALLBACK(+[](GtkWidget *, gpointer) { commit_form(); }), nullptr);
 
     g_signal_connect(root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
         if (!ed) return;
@@ -1105,7 +1147,25 @@ GtkWidget *build(const Host &host) {
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), root);
     gtk_widget_set_hexpand(sw, TRUE);
     gtk_widget_set_vexpand(sw, TRUE);
-    return sw;
+    // Undo … Close below the scrolled page, always seen (on a small screen they were scrolled away)
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(page), sw);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_widget_set_margin_start(row, 16);
+    gtk_widget_set_margin_end(row, 16);
+    gtk_box_append(GTK_BOX(page), row);
+    return page;
+}
+
+// The "Button set" row taken out of its card (the settings window puts it into the line of its tabs, next to
+// About, so the page starts higher); its hint is left out there (no room), the drop-down's tooltip says it.
+GtkWidget *take_preset_row() {
+    if (!ed || !ed->preset_row || !gtk_widget_get_parent(ed->preset_row)) return nullptr;
+    GtkWidget *r = ed->preset_row;
+    g_object_ref(r);
+    gtk_box_remove(GTK_BOX(gtk_widget_get_parent(r)), r);
+    if (ed->preset_hint) gtk_widget_set_visible(ed->preset_hint, FALSE);
+    return r;      // a new reference: the caller appends it and unrefs
 }
 
 } // namespace buttoned

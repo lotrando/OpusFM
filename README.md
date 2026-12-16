@@ -537,7 +537,7 @@ A **right click** on an application → **Hide**: it is not shown any more (noth
 itself; it shows and controls what Transmission does (its RPC over HTTP).
 
 - The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Columns** like the
-  lister's: Name (the ring before it, like the icon of a file), Speed (↓ ↑ and the time left), Added (date), Progress (% of the size), Priority and Status;
+  lister's: Name (the ring before it, like the icon of a file), Speed (↓ ↑ and the time left), Added (date), Progress (%), Size, Priority and Status;
   every value stands under its title. The columns after Name can be **dragged wider / narrower** at the edge of
   their title, and **Fit Columns** fits them to the longest text (*Columns: reset* = the default widths); the
   widths are remembered. In the head: **Find a torrent** (a text in the names), a list of the **trackers** (the
@@ -578,7 +578,7 @@ The **Git column** shows the state of the files and the **status line** the bran
 |---|---|
 | `git_pull` | `git pull --ff-only` |
 | `git_push` | `git push` (all commits not on the server yet) |
-| `git_commit` | asks for a message and commits the **selected files** (none selected = all changes, new and deleted files too) |
+| `git_commit` | asks for a message and commits the **selected files**, or the **file under the cursor**; with the cursor on `..` (nothing selected) it commits **the whole folder**: all changes, new and deleted files too |
 | `git_log` | the history (graph, branches, authors) in a window |
 | `git_status` | the status of the repository (branch, changed, staged and untracked files of the whole repository, whatever is selected) in a window; the Git column is read again |
 | `git_diff` | changes of the selected files (or of the folder) against the last commit, in color |
@@ -740,8 +740,8 @@ installed falls back to the system's), *Mine* the ones kept with it; *By categor
 (parameter: its size, e.g. `1400x1000`; empty = 2100x1310, smaller on a small screen). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
 the buttons found are framed green, the list under it shows where (a click goes there). **Duplicates**
 frames red the buttons that have the same function as another one (labels and colors may differ) and lists them.
-Dragging, banks and the grid size are saved at once; the forms of the selected button (left and right click) are
-saved together with **Apply both**. **Undo** (Ctrl+Z) takes the changes back one by one (up to 50), **Redo**
+Everything is saved by itself: dragging, banks and the grid size at once, the forms of the selected button (left and
+right click) when you leave it (another button, another bank, closing the window; Ctrl+S saves them right away). **Undo** (Ctrl+Z) takes the changes back one by one (up to 50), **Redo**
 (Ctrl+Shift+Z) does them again.
 
 | Function type | What it does | Example |

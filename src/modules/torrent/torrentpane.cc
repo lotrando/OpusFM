@@ -41,7 +41,7 @@ std::function<void(const std::string &)> g_cols_save;
 void set_columns(const std::string &widths, std::function<void(const std::string &)> save) {
     g_cols_save = std::move(save);
     // widths saved for another set of columns (an older OpusFM): the defaults
-    if (!widths.empty() && std::count(widths.begin(), widths.end(), ',') != 4) return;
+    if (!widths.empty() && std::count(widths.begin(), widths.end(), ',') != 5) return;   // 6 widths: the columns after Name
     int i = 1;                                     // column 0 (Name) takes the rest
     for (const char *s = widths.c_str(); *s && i < 8; ++i) {
         g_col_w[i] = std::max(0, std::atoi(s));
@@ -119,7 +119,7 @@ const char *tone_colour(int tone) {
 struct Row {
     GtkWidget *row = nullptr, *name = nullptr, *bar = nullptr;
     GtkWidget *added_l = nullptr, *prog_l = nullptr, *speed_l = nullptr, *state_l = nullptr;   // the cells of the columns
-    GtkWidget *prio_l = nullptr;
+    GtkWidget *prio_l = nullptr, *size_l = nullptr;
     int prio = 0;                                 // Transmission's bandwidthPriority: -1 low, 0 normal, 1 high
     GtkWidget *pie = nullptr;                     // the ring (Progress: circle) before the name, in the Name column
     GtkWidget *cells[8] = {nullptr};              // the labels under the columns 1 … (index = the column)
@@ -396,7 +396,8 @@ const Column kColumns[] = {
     // right after the name: mostly empty, but seen at once when it moves
     {"Speed", "speed", 200, "↓ 99.9 MB/s ↑ 999.9 kB/s · 23 h 59 min"},
     {"Added", "added", 140, "2026-12-30 20:58"},
-    {"Progress", "progress", 150, "100 % of 999.9 MB"},
+    {"Progress", "progress", 90, "100 %"},
+    {"Size", "size", 110, "999.9 MB"},       // sortable: which torrent takes the most of the disk
     {"Priority", "priority", 90, "Normal"},
     {"Status", "status", 130, "Waiting to check"},
 };
@@ -568,8 +569,9 @@ void make_row(View *v, Row &r, int64_t id) {
     r.speed_l = cell(1, true);                      // the cells in the order of kColumns
     r.added_l = cell(2, true);
     r.prog_l = cell(3, true);
-    r.prio_l = cell(4, true);
-    r.state_l = cell(5, false);
+    r.size_l = cell(4, true);
+    r.prio_l = cell(5, true);
+    r.state_l = cell(6, false);
     r.bar = gtk_progress_bar_new();
     gtk_widget_set_margin_start(r.bar, kCellStart);
     gtk_widget_set_margin_end(r.bar, kCellEnd);
@@ -878,7 +880,8 @@ void update(View *v, JsonObject *args) {
         r.info_text = info;
         // the cells of the columns
         gtk_label_set_text(GTK_LABEL(r.added_l), r.added > 0 ? added_text(r.added).c_str() : "");
-        gtk_label_set_text(GTK_LABEL(r.prog_l), (std::to_string(static_cast<int>(pct * 100)) + " % of " + size_text(size)).c_str());
+        gtk_label_set_text(GTK_LABEL(r.prog_l), (std::to_string(static_cast<int>(pct * 100)) + " %").c_str());
+        gtk_label_set_text(GTK_LABEL(r.size_l), size_text(size).c_str());
         std::string sp;
         if (rd > 0) sp = "↓ " + size_text(rd) + "/s";
         if (ru > 0) sp += (sp.empty() ? "" : " ") + std::string("↑ ") + size_text(ru) + "/s";

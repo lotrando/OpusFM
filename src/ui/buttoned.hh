@@ -35,5 +35,6 @@ struct Host {
 
 GtkWidget *build(const Host &host);
 void refresh();                  // the config changed elsewhere: redraw the grids
+GtkWidget *take_preset_row();    // the "Button set" row out of the page (null if none); a new reference
 
 } // namespace buttoned

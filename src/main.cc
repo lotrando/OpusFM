@@ -944,6 +944,7 @@ GtkWidget *page_box() {
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
                      gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         set(box, 16);
+    gtk_widget_set_margin_top(box, 8);
     return box;
 }
 
@@ -1144,7 +1145,11 @@ GtkWidget *up_mode_row() {
 
 // Width of the path / disks column at the bottom left (Settings → General → Window).
 GtkWidget *g_path_col = nullptr;
+int bar_cols();
+bool path_like_button() { return g_state.buttons.path_width == "buttons"; }
+int g_path_auto_w = 0;                    // "Like a button": the width of one button of the bar (path_follow_buttons)
 int path_col_width() {
+    if (path_like_button()) return g_path_auto_w > 0 ? g_path_auto_w : 150;
     int w = g_state.buttons.path_width.empty() ? 210 : std::atoi(g_state.buttons.path_width.c_str());
     return w < 80 ? 80 : w > 600 ? 600 : w;
 }
@@ -1175,12 +1180,30 @@ GtkWidget *path_side_row() {
     return row;
 }
 
+// "Like a button": every frame (only while it differs) the column gets the width of one button of the bar, so it
+// narrows and widens with the window like the buttons. The bar's own width is measured, so the paddings do not
+// matter: path = (bar - gaps) / columns converges to the same width as a button in a step or two.
+gboolean path_follow_buttons(GtkWidget *, GdkFrameClock *, gpointer) {
+    if (!path_like_button() || !g_path_col || !g_state.bar) return G_SOURCE_CONTINUE;
+    int cols = std::max(1, bar_cols());
+    int bar_w = gtk_widget_get_width(g_state.bar->widget());
+    if (bar_w <= 0) return G_SOURCE_CONTINUE;
+    int want = std::max(60, (bar_w - 3 * (cols - 1)) / cols);   // 3 px: the gap of the button grid (buttonbar.cc)
+    if (std::abs(want - g_path_auto_w) > 1) {
+        g_path_auto_w = want;
+        gtk_widget_set_size_request(g_path_col, want, -1);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
 GtkWidget *path_width_row() {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *lbl = gtk_label_new("Path column width (px)");
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
+    gtk_widget_set_hexpand(lbl, TRUE);
     GtkWidget *sp = gtk_spin_button_new_with_range(80, 600, 5);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), path_col_width());
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), path_like_button() ? 210 : path_col_width());
+    gtk_widget_set_sensitive(sp, !path_like_button());
     g_signal_connect(sp, "value-changed", G_CALLBACK(+[](GtkSpinButton *s, gpointer) {
         int v = gtk_spin_button_get_value_as_int(s);
         g_state.buttons.path_width = std::to_string(v);
@@ -1188,7 +1211,22 @@ GtkWidget *path_width_row() {
         std::string err;
         bcfg::save(g_state.buttons, &err);
     }), nullptr);
+    // "Like a button": as wide as one button of the bar (small screens: the column does not take the buttons' room)
+    GtkWidget *like = gtk_check_button_new_with_label("Like a button");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(like), path_like_button());
+    gtk_widget_set_tooltip_text(like, "The column is as wide as one button and narrows / widens with the window");
+    g_signal_connect(like, "toggled", G_CALLBACK(+[](GtkCheckButton *c, gpointer s) {
+        bool on = gtk_check_button_get_active(c);
+        GtkWidget *sp = GTK_WIDGET(s);
+        g_state.buttons.path_width = on ? "buttons" : std::to_string(gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(sp)));
+        gtk_widget_set_sensitive(sp, !on);
+        g_path_auto_w = 0;
+        if (g_path_col) gtk_widget_set_size_request(g_path_col, path_col_width(), -1);
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), sp);
     gtk_box_append(GTK_BOX(row), lbl);
+    gtk_box_append(GTK_BOX(row), like);
     gtk_box_append(GTK_BOX(row), sp);
     return row;
 }
@@ -1649,13 +1687,13 @@ GtkWidget *tabs_rows() {
     };
     // height
     GtkWidget *r1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    const char *hs[] = {"Compact", "Normal", "Large", nullptr};
+    const char *hs[] = {"Very compact", "Compact", "Normal", "Large", nullptr};
     GtkWidget *dd = gtk_drop_down_new_from_strings(hs);
     const std::string &th = g_state.buttons.tab_height;
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), th == "large" ? 2 : (th == "normal" ? 1 : 0));
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(dd), th == "large" ? 3 : th == "normal" ? 2 : th == "tight" ? 0 : 1);
     g_signal_connect(dd, "notify::selected", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer) {
         guint s = gtk_drop_down_get_selected(GTK_DROP_DOWN(o));
-        g_state.buttons.tab_height = s == 2 ? "large" : (s == 1 ? "normal" : "compact");
+        g_state.buttons.tab_height = s == 3 ? "large" : s == 2 ? "normal" : s == 0 ? "tight" : "compact";
         std::string err; bcfg::save(g_state.buttons, &err); apply_ui_css();
     }), nullptr);
     gtk_box_append(GTK_BOX(r1), label("Height of the tabs"));
@@ -3061,7 +3099,7 @@ GtkWidget *card_page(int n, GtkWidget **cols) {
     gtk_orientable_set_orientation(GTK_ORIENTABLE(page), GTK_ORIENTATION_HORIZONTAL);
     gtk_box_set_spacing(GTK_BOX(page), 12);
     {   // one column: the cards below each other, each with its About card beside it (gen_card)
-        GtkWidget *one = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        GtkWidget *one = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);   // the titles above the frames give the gap
         gtk_widget_set_valign(one, GTK_ALIGN_START);
         gtk_widget_set_hexpand(one, TRUE);
         gtk_box_append(GTK_BOX(page), one);
@@ -3072,7 +3110,7 @@ GtkWidget *card_page(int n, GtkWidget **cols) {
         return sw;
     }
     for (int i = 0; i < n; ++i) {
-        cols[i] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+        cols[i] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);
         gtk_widget_set_valign(cols[i], GTK_ALIGN_START);
         gtk_widget_set_hexpand(cols[i], TRUE);
         gtk_box_append(GTK_BOX(page), cols[i]);
@@ -4671,6 +4709,7 @@ GtkWidget *settings_tab(FilePanel *p) {
         g_object_unref(cp);
     }
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class(root, "settings-root");   // the fonts of OpusFM (apply_ui_css), as the window
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_widget_add_css_class(head, "settings-head");
     GtkWidget *title = gtk_label_new("Settings");
@@ -4762,7 +4801,7 @@ void show_settings() {
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp,
             ".settings-tabs { padding: 8px 10px 0 10px; border-bottom: 1px solid alpha(currentColor, 0.18); }"
-            ".settings-tabs button { margin: 0 4px 0 0; padding: 6px 18px; border-radius: 6px 6px 0 0; border: 1px solid alpha(currentColor, 0.18);"
+            ".settings-tabs button { min-width: 0; margin: 0 4px 0 0; padding: 6px 14px; border-radius: 6px 6px 0 0; border: 1px solid alpha(currentColor, 0.18);"
             "  border-bottom-width: 0; background: none; box-shadow: none; min-height: 0; }"
             ".settings-tabs button:hover { background: alpha(#3584e4, 0.12); }"
             ".settings-tabs button:checked { background: alpha(#3584e4, 0.28); }");
@@ -4777,6 +4816,19 @@ void show_settings() {
     GtkWidget *tabrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   // the line under the tabs goes across the window
     gtk_widget_add_css_class(tabrow, "settings-tabs");
     gtk_box_append(GTK_BOX(tabrow), tabs);
+    // the "Button set" of the Buttons page sits next to About (its card starts higher, more of the page is seen)
+    if (GtkWidget *pr = buttoned::take_preset_row()) {
+        gtk_widget_set_margin_start(pr, 16);
+        gtk_widget_set_valign(pr, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(tabrow), pr);
+        g_object_unref(pr);
+        auto sync_pr = +[](GObject *st, GParamSpec *, gpointer row) {
+            const char *n = gtk_stack_get_visible_child_name(GTK_STACK(st));
+            gtk_widget_set_visible(GTK_WIDGET(row), n && !strcmp(n, "buttons"));
+        };
+        g_signal_connect(stack, "notify::visible-child-name", G_CALLBACK(sync_pr), pr);
+        sync_pr(G_OBJECT(stack), nullptr, pr);
+    }
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(box), tabrow);
@@ -4784,6 +4836,7 @@ void show_settings() {
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
                      gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         set(content, 10);
+    gtk_widget_set_margin_top(content, 2);    // the pages start right under the tabs
     gtk_box_append(GTK_BOX(content), stack);
     GtkWidget *close = gtk_button_new_with_label("Close");
     gtk_widget_set_halign(close, GTK_ALIGN_END);
@@ -4895,6 +4948,9 @@ void apply_ui_css() {
         ".pane gridview > child:selected { background-color: " + sel + "; }\n"   /* the grid of thumbnails too */
         ".pane gridview > child:selected label { color: " + seltext + "; }\n";
     // Fonts (Settings → General → Fonts; stored in buttons.conf [ui]); empty = the theme's font.
+    // Settings (its window or its tab) in the font of the lists, not the system's: on a small screen it fits as well
+    if (std::string f = font_css(c.font_list); !f.empty())
+        css += "window.settings-win, window.settings-win *, .settings-root, .settings-root * { " + f + " }\n";
     if (std::string f = font_css(c.font_list); !f.empty())
         css += ".pane columnview, .pane columnview label, .pane columnview header label, .pane .apps-cats label, .pane entry { " + f + " }\n"
                // the GitHub tab: the font of the lists too (the names stay bold)
@@ -4911,9 +4967,33 @@ void apply_ui_css() {
     {
         int pad = c.row_spacing == "compact" ? 3 : c.row_spacing == "tight" ? 1 : -1;   // "roomy" (dropped): normal
         FilePanel::row_px_ = c.row_spacing == "compact" ? 23 : c.row_spacing == "tight" ? 19 : 33;
-        if (pad >= 0)
+        if (pad >= 0) {
             css += ".pane columnview > listview > row > cell { padding-top: " + std::to_string(pad) +
                    "px; padding-bottom: " + std::to_string(pad) + "px; }\n";
+            // the titles of the columns (the sort bar, also of the module tabs) as low as the rows: one setting
+            css += ".pane columnview > header > button { min-height: 0; padding-top: " + std::to_string(pad + 1) +
+                   "px; padding-bottom: " + std::to_string(pad + 1) + "px; }\n";
+            // the path line too (the arrows, the history, the address): lower with the rows; the heads of the module
+            // tabs measure it (path_row_height), so they follow
+            std::string ph = std::to_string(pad == 1 ? 22 : 26);
+            css += ".pane .path-row button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n"
+                   ".pane .path-row entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
+            // the title bar of the dialogs (dlgframe: Settings, Copy, Rename …) lower too; its round ✕ held it high
+            if (pad == 1)
+                css += "headerbar.dlg-header { min-height: 26px; }\n"
+                       "headerbar.dlg-header button.circular { min-height: 20px; min-width: 20px; padding: 0; margin: 2px 0; }\n";
+            // the controls of Settings (buttons, number fields, drop-downs, entries) small too
+            if (pad == 1)
+                for (const char *r : {".settings-root", "window.settings-win.settings-win"})   // twice: above the rows' 34 px
+                    css += std::string(r) + " button { min-height: 22px; padding-top: 1px; padding-bottom: 1px; }\n" +
+                           r + " checkbutton, " + r + " dropdown { min-height: 24px; }\n" +
+                           r + " colorbutton > button { padding: 2px 4px; min-height: 0; }\n" +
+                           r + " colorbutton colorswatch { min-height: 16px; min-width: 32px; }\n" +
+                           r + " spinbutton { min-height: 22px; }\n" +
+                           r + " spinbutton > button { min-height: 0; min-width: 20px; padding: 0 4px; }\n" +
+                           r + " spinbutton > text, " + r + " entry { min-height: 22px; padding-top: 0; padding-bottom: 0; }\n" +
+                           r + " .settings-tabs button { padding-top: 2px; padding-bottom: 2px; }\n";
+        }
         // the ".." segments fill the whole height of their row at every spacing (the spacing above would shrink them
         // to a smaller box): no padding of their cell, the segment stretches
         css += ".pane columnview > listview > row > cell.up-cellbox { padding-top: 0; padding-bottom: 0; }\n";
@@ -4932,7 +5012,7 @@ void apply_ui_css() {
     // (min-height 24 px, 4 px inside at the top and bottom): both move, so one step is about one pixel
     if (int dh = std::clamp(c.button_height.empty() ? 0 : std::atoi(c.button_height.c_str()), -6, 10); dh != 0) {
         int top = std::max(0, 4 + dh / 2), bottom = std::max(0, 4 + dh - dh / 2);
-        css += ".button-bar button, .task-bar .task-chip { min-height: " + std::to_string(std::max(0, 24 + dh)) + "px; padding-top: " +
+        css += ".button-bar button, .task-bar .task-chip, .ed-grid > button, window.settings-win .ed-grid > button, .settings-root .ed-grid > button { min-height: " + std::to_string(std::max(0, 24 + dh)) + "px; padding-top: " +
                std::to_string(top) + "px; padding-bottom: " + std::to_string(bottom) + "px; }\n";
     }
     if (std::string f = font_css(c.font_buttons); !f.empty()) {
@@ -4970,7 +5050,8 @@ void apply_ui_css() {
             return std::clamp(v, lo, hi);
         };
         int gap = num(c.tab_gap, 4, 0, 16), rad = num(c.tab_radius, 8, 0, 16);
-        const char *pad = c.tab_height == "large" ? "10px 18px" : (c.tab_height == "normal" ? "6px 14px" : "2px 10px");
+        const char *pad = c.tab_height == "large" ? "10px 18px" : c.tab_height == "normal" ? "6px 14px" :
+                          c.tab_height == "tight" ? "0 8px" : "2px 10px";
         std::string g = std::to_string(gap) + "px", r = std::to_string(rad) + "px";
         // The selectors carry the classes "opusfm-tabs" (notebook) and "opusfm-tab" (every tab incl. the "+"): they are
         // more specific than any rule of a theme or of the user's gtk.css, so all states get the same margins.
@@ -4987,6 +5068,10 @@ void apply_ui_css() {
             N + ":last-child, " + N + ":only-child { margin-right: 0; }\n" +
             N + ":hover { background: alpha(#3584e4, 0.12); }\n" +
             N + ":checked { background: alpha(#3584e4, 0.28); }\n";
+        // Very compact (small screens): the close button and the "+" do not hold the tab high
+        if (c.tab_height == "tight")
+            tcss += "notebook.opusfm-tabs > header.top button.tab-close, " + N +
+                    " button { min-height: 18px; min-width: 18px; padding: 0; margin: 1px 0; }\n";
         if (!g_tab_css) {
             g_tab_css = gtk_css_provider_new();
             gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(g_tab_css),
@@ -5324,11 +5409,11 @@ const Cmd kCommands[] = {
     {"tox",            "Tox chat: the contacts in a new tab (Copy into a chat tab sends files, calls)", nullptr},
     {"apps",           "Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor)", nullptr},
     {"torrents",       "Torrents of Transmission in a new tab (F5 of .torrent files into it adds them; Settings → Services)", nullptr},
-    {"claude",         "Claude: an assistant in a new tab, working in the folder of the active lister (F5 adds files; Settings → Services)", nullptr},
+    {"claude",         "Claude: an assistant in a new tab, working in the folder of the other lister (F5 adds files; Settings → Services)", nullptr},
     {"github",         "Your GitHub repositories in a new tab (Enter clones one into the other lister; Settings → Services)", nullptr},
     {"git_pull",       "Git: pull (the repository of the active lister)", nullptr},
     {"git_push",       "Git: push (the repository of the active lister)", nullptr},
-    {"git_commit",     "Git: commit the selected files (none selected = all changes), asks for the message", nullptr},
+    {"git_commit",     "Git: commit the selected files or the one under the cursor (cursor on .. = all changes), asks for the message", nullptr},
     {"git_log",        "Git: history of the repository in a window", nullptr},
     {"git_status",     "Git: status of the whole repository in a window (the selection does not matter), the Git column read again", nullptr},
     {"git_diff",       "Git: changes of the selected files (or of the folder) against the last commit", nullptr},
@@ -6372,10 +6457,12 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                                   "This OpusFM was built without Claude (USE flag \"claude\", meson option -Dclaude=enabled).");
             return;
         }
-        FilePanel &p = active_panel();
+        // the tab opens in this lister, Claude works in the folder of the other one (so it stays in view there:
+        // git, the changed files); the other lister without a folder (a module) → this lister's folder
         std::string dir = g_get_home_dir();
-        if (!p.is_chat() && p.current_dir())
-            if (char *d = g_file_get_path(p.current_dir())) { dir = d; g_free(d); }
+        for (FilePanel *p : {&other_panel(), &active_panel()})
+            if (!p->is_chat() && p->current_dir())
+                if (char *d = g_file_get_path(p->current_dir())) { dir = d; g_free(d); break; }
         std::string ck = claudepane::pk_for(dir);       // one Claude tab for each folder
         open_module(ck, [ck](const std::string &pk) { return pk == ck; });
     };
@@ -7104,6 +7191,7 @@ std::vector<ButtonSpec> media_specs() {
 }
 
 int g_path_scroll_rows = 1;      // rows of the path / disks column (the wheel scrolls it by whole buttons)
+int g_path_top_row = 0;          // the button at the top of that column (kept when the buttons change height)
 
 // Path buttons: the folders' own names <-> their labels (the function path_names, the middle button on the column)
 void rebuild_bar();
@@ -8108,10 +8196,24 @@ void on_app_activate(GtkApplication *app, gpointer) {
             double h = (upper + 3.0) / g_path_scroll_rows;       // one button + the 3 px gap of the button grid (buttonbar.cc)
             double v = std::round(gtk_adjustment_get_value(adj) / h) + (dy > 0 ? 1 : (dy < 0 ? -1 : 0));
             double maxv = std::floor((upper - page) / h + 0.999) * h;    // the last step may show a whole last button
-            gtk_adjustment_set_value(adj, std::clamp(v * h, 0.0, std::max(0.0, maxv)));
+            double nv = std::clamp(v * h, 0.0, std::max(0.0, maxv));
+            gtk_adjustment_set_value(adj, nv);
+            g_path_top_row = static_cast<int>(std::lround(nv / h));
             return TRUE;
         }), nullptr);
         gtk_widget_add_controller(path_scroll, wheel);
+        // The buttons got higher / lower (Settings → Button height, a font): the column stays on the same whole
+        // button at the top, not on the old pixel (that showed halves of buttons until a restart)
+        g_signal_connect(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(path_scroll)), "changed",
+                         G_CALLBACK(+[](GtkAdjustment *adj, gpointer) {
+            double upper = gtk_adjustment_get_upper(adj);
+            double page = gtk_adjustment_get_page_size(adj);
+            if (g_path_scroll_rows < 1 || upper <= 0) return;
+            double h = (upper + 3.0) / g_path_scroll_rows;
+            double maxv = upper <= page + 1 ? 0.0 : std::floor((upper - page) / h + 0.999) * h;
+            double want = std::clamp(g_path_top_row * h, 0.0, std::max(0.0, maxv));
+            if (std::abs(gtk_adjustment_get_value(adj) - want) > 0.5) gtk_adjustment_set_value(adj, want);
+        }), nullptr);
     }
     {   // The middle button (a press of the wheel) anywhere on the column: folder names / labels (like path_names)
         GtkGesture *mid = gtk_gesture_click_new();
@@ -8136,6 +8238,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     gtk_box_append(GTK_BOX(bottom), g_state.bar->widget());
     g_bottom_box = bottom;
     g_media_col = media_scroll;
+    gtk_widget_add_tick_callback(bottom, path_follow_buttons, nullptr, nullptr);   // "Like a button" (Settings)
     apply_path_side();                               // Settings: the path column on the right of the buttons
 
     GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the gaps: dock_gap, and 4 px over the bottom strip
