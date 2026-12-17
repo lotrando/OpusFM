@@ -1819,8 +1819,15 @@ void on_contact_menu(GtkGestureClick *g, int, double x, double y, gpointer p) {
     gtk_popover_set_child(GTK_POPOVER(pop), box);
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_widget_set_halign(pop, GTK_ALIGN_START);
-    gtk_widget_set_parent(pop, v->list);
-    GdkRectangle at{static_cast<int>(x), static_cast<int>(y), 1, 1};
+    // the menu hangs on the box round the list: a list box with a child that is no row never ends its own destruction
+    graphene_point_t in{static_cast<float>(x), static_cast<float>(y)}, out;
+    if (!v->body || !gtk_widget_compute_point(v->list, v->body, &in, &out)) {
+        g_object_ref_sink(pop);
+        g_object_unref(pop);
+        return;
+    }
+    gtk_widget_set_parent(pop, v->body);
+    GdkRectangle at{static_cast<int>(out.x), static_cast<int>(out.y), 1, 1};
     gtk_popover_set_pointing_to(GTK_POPOVER(pop), &at);
     g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
         g_idle_add_once([](gpointer w) {
