@@ -625,10 +625,11 @@ edit files freely / only plan); what you choose there is kept in the settings (S
 Effort, Permissions) for new tabs. Under the conversation is only the field to write in (one line, growing with
 the text, like the Tox chat's) with the emoji and the microphone inside it and Send beside it. The head of
 the tab shows the limits of the subscription (`5 h 68 % · week 35 %`, the times of the resets in its tooltip;
-yellow from 85 %), updated with every answer. The clock lists the earlier conversations in the folder
-(their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the terminal and of VS Code
-too): one of them opens with its messages and the next message goes on with it; the bin deletes one (to the trash,
-after a second click).
+yellow from 85 %), updated with every answer. The clock turns the tab into a list of the earlier conversations in the folder,
+like a folder in the lister (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the
+terminal and of VS Code too; columns Conversation, Messages, Changed, sorted by a click on a title): **Enter** opens one
+with its messages and the next message goes on with it, **Delete** puts it into the trash (asks first), **Esc** or the
+clock again goes back to the chat.
 
 **Settings → Services → Claude**: the e-mail of the account (Log in opens the login page with it filled in), Log out,
 Check (who is logged in, until when), **Usage** (how much of the 5-hour and the weekly limit of the subscription is

@@ -356,6 +356,9 @@ struct Ask {                                       // a permission card waiting 
     GtkWidget *card = nullptr, *buttons = nullptr;
 };
 
+// An earlier conversation of the folder.
+struct Past { std::string id, title; gint64 mtime = 0; int asked = 0; };   // asked: the messages written in it
+
 struct View {
     FilePanel *panel = nullptr;
     std::string dir, model, perm;                  // perm: the permission mode of this tab
@@ -363,6 +366,10 @@ struct View {
     GtkWidget *send = nullptr, *stop = nullptr, *busy = nullptr, *busy_label = nullptr, *chips = nullptr;
     GtkWidget *welcome = nullptr;
     GtkWidget *status = nullptr, *ibox = nullptr;   // the status line (like the lister's), the input box
+    GtkWidget *strip = nullptr;                    // the line above the chat (the folder, how files come in)
+    GtkWidget *history = nullptr, *hist_view = nullptr, *hist_btn = nullptr;   // earlier conversations: a list in the tab
+    GtkStringList *hist_items = nullptr;           // of the list: numbers in `past`
+    std::vector<Past> past;
     std::vector<std::string> attach;               // files for the next message
 
     GSubprocess *proc = nullptr;
@@ -1331,7 +1338,6 @@ std::string projects_dir(const std::string &dir) {
     return base + "/projects/" + enc;
 }
 
-struct Past { std::string id, title; gint64 mtime = 0; };
 
 // The text a person wrote (a string, or its text blocks without the notes added by the program: "<…>")
 std::string user_text(JsonObject *msg) {
@@ -1381,13 +1387,19 @@ std::vector<Past> past_conversations(const std::string &dir) {
             nl = strchr(line, '\n');
             if (nl) *nl = 0;
             bool t = strstr(line, "\"ai-title\"") != nullptr;
-            bool u = first.empty() && strstr(line, "\"type\":\"user\"") != nullptr;
+            bool u = strstr(line, "\"type\":\"user\"") != nullptr;
             if (!t && !u) continue;
             JsonParser *jp = json_parser_new();
             if (json_parser_load_from_data(jp, line, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
                 JsonObject *o = json_node_get_object(json_parser_get_root(jp));
                 if (t) { if (const char *s = jstr(o, "aiTitle")) title = s; }
-                else if (!jbool(o, "isSidechain") && !jbool(o, "isMeta")) first = user_text(jobj(o, "message"));
+                else if (!jbool(o, "isSidechain") && !jbool(o, "isMeta")) {
+                    std::string said = user_text(jobj(o, "message"));
+                    if (!said.empty()) {
+                        ++p.asked;
+                        if (first.empty()) first = said;
+                    }
+                }
             }
             g_object_unref(jp);
         }
@@ -1478,99 +1490,175 @@ bool trash_conversation(const std::string &dir, const std::string &id) {
     return ok;
 }
 
-void on_trash_click(GtkButton *b, gpointer pv) {
-    auto *v = static_cast<View *>(pv);
-    if (!g_object_get_data(G_OBJECT(b), "armed")) {          // the first click asks
-        g_object_set_data(G_OBJECT(b), "armed", GINT_TO_POINTER(1));
-        gtk_button_set_child(b, nullptr);
-        gtk_button_set_label(b, "Delete?");
-        gtk_widget_add_css_class(GTK_WIDGET(b), "destructive-action");
-        return;
-    }
-    const char *id = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "session"));
-    if (!id) return;
-    std::string sid = id;
-    if (!trash_conversation(v->dir, sid)) {
-        gtk_button_set_label(b, "Cannot");
-        return;
-    }
-    // the row goes from the list; the conversation in the tab, if it was this one, ends
-    if (GtkWidget *row = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_LIST_BOX_ROW))
-        gtk_list_box_remove(GTK_LIST_BOX(gtk_widget_get_parent(row)), row);
-    if (sid == v->session && !v->busy_now) new_conversation(v);
+// ---- earlier conversations: a list in the whole tab (like a folder in the lister): Enter opens one, Delete puts it
+// into the trash, Esc (or the clock again) goes back to the chat
+
+void history_close(View *v) {
+    if (!v->history || !gtk_widget_get_visible(v->history)) return;
+    gtk_widget_set_visible(v->history, FALSE);
+    for (GtkWidget *w : {v->strip, v->scroll, v->ibox}) gtk_widget_set_visible(w, TRUE);
+    gtk_widget_set_visible(v->busy, v->busy_now);
+    gtk_widget_set_tooltip_text(v->hist_btn, "Earlier conversations in this folder");
+    update_status(v);
+    gtk_widget_grab_focus(v->input);
 }
 
-void show_history(View *v, GtkWidget *button) {
-    std::vector<Past> past = past_conversations(v->dir);
-    GtkWidget *pop = gtk_popover_new();
-    gtk_widget_set_parent(pop, button);
-    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *p, gpointer) {
-        g_idle_add_once([](gpointer w) { gtk_widget_unparent(GTK_WIDGET(w)); g_object_unref(w); }, g_object_ref(p));
-    }), nullptr);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+const Past *past_at(View *v, gpointer item) {
+    guint i = static_cast<guint>(std::atoi(gtk_string_object_get_string(GTK_STRING_OBJECT(item))));
+    return i < v->past.size() ? &v->past[i] : nullptr;
+}
+
+void history_status(View *v) {
     gchar *base = g_path_get_basename(v->dir.c_str());
-    GtkWidget *head = gtk_label_new((std::string("Conversations in ") + base).c_str());
+    guint n = g_list_model_get_n_items(G_LIST_MODEL(v->hist_items));
+    std::string t = std::to_string(n) + (n == 1 ? " conversation" : " conversations") + " in " + base;
     g_free(base);
-    gtk_widget_add_css_class(head, "heading");
-    gtk_label_set_xalign(GTK_LABEL(head), 0.0f);
-    gtk_box_append(GTK_BOX(box), head);
-    if (past.empty()) {
-        GtkWidget *none = gtk_label_new("No earlier conversations in this folder.");
-        gtk_widget_add_css_class(none, "dim-label");
-        gtk_box_append(GTK_BOX(box), none);
-    }
-    GtkWidget *list = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
-    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
-    gtk_widget_add_css_class(list, "claude-history");
-    for (const auto &p : past) {
-        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-        gtk_widget_set_hexpand(row, TRUE);
-        GtkWidget *t = gtk_label_new(p.title.c_str());
-        gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
-        gtk_label_set_ellipsize(GTK_LABEL(t), PANGO_ELLIPSIZE_END);
-        gtk_label_set_max_width_chars(GTK_LABEL(t), 1);       // as wide as the list, not as the text
-        if (p.id == v->session) gtk_widget_add_css_class(t, "heading");   // the one in the tab now
-        GDateTime *dt = g_date_time_new_from_unix_local(p.mtime);
-        gchar *ds = g_date_time_format(dt, "%d.%m.%Y %H:%M");
-        GtkWidget *date = gtk_label_new(ds);
-        g_free(ds);
-        g_date_time_unref(dt);
-        gtk_widget_add_css_class(date, "dim-label");
-        gtk_label_set_xalign(GTK_LABEL(date), 0.0f);
-        gtk_box_append(GTK_BOX(row), t);
-        gtk_box_append(GTK_BOX(row), date);
-        gtk_box_append(GTK_BOX(line), row);
-        GtkWidget *trash = gtk_button_new_from_icon_name("opusfm-trash-symbolic");
-        gtk_widget_add_css_class(trash, "flat");
-        gtk_widget_set_valign(trash, GTK_ALIGN_CENTER);
-        gtk_widget_set_tooltip_text(trash, "Delete this conversation (to the trash; click twice)");
-        g_object_set_data_full(G_OBJECT(trash), "session", g_strdup(p.id.c_str()), g_free);
-        g_signal_connect(trash, "clicked", G_CALLBACK(on_trash_click), v);
-        gtk_box_append(GTK_BOX(line), trash);
-        gtk_list_box_append(GTK_LIST_BOX(list), line);
-        GtkWidget *lrow = gtk_widget_get_parent(line);
-        g_object_set_data_full(G_OBJECT(lrow), "session", g_strdup(p.id.c_str()), g_free);
-    }
-    g_object_set_data(G_OBJECT(list), "popover", pop);
-    g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox *l, GtkListBoxRow *row, gpointer pv) {
+    gtk_label_set_text(GTK_LABEL(v->status), t.c_str());
+}
+
+void history_delete(View *v) {
+    auto *sel = GTK_SINGLE_SELECTION(gtk_column_view_get_model(GTK_COLUMN_VIEW(v->hist_view)));
+    gpointer item = gtk_single_selection_get_selected_item(sel);
+    const Past *p = item ? past_at(v, item) : nullptr;
+    if (!p) return;
+    std::string id = p->id, number = gtk_string_object_get_string(GTK_STRING_OBJECT(item));
+    ++v->pending;                                  // the View lives until the answer
+    fileops::ask(v->panel->window(), "Delete conversation", "\"" + p->title + "\" goes to the trash.", {"Cancel", "Delete"},
+                 0, 1, [v, id, number](int answer) {
+        if (!v->dead && answer == 1) {
+            if (!trash_conversation(v->dir, id)) {
+                gtk_label_set_text(GTK_LABEL(v->status), "This conversation cannot be put into the trash.");
+            } else {
+                for (guint i = 0, n = g_list_model_get_n_items(G_LIST_MODEL(v->hist_items)); i < n; ++i)
+                    if (number == gtk_string_list_get_string(v->hist_items, i)) {
+                        gtk_string_list_remove(v->hist_items, i);
+                        break;
+                    }
+                if (id == v->session && !v->busy_now) new_conversation(v);
+                history_status(v);
+            }
+        }
+        --v->pending;
+        release(v);
+    });
+}
+
+// One column: the text of a conversation by `text`, sorted by `less`.
+void history_column(View *v, const char *title, int width, float xalign, std::string (*text)(const Past &),
+                    bool (*less)(const Past &, const Past &)) {
+    GtkListItemFactory *f = gtk_signal_list_item_factory_new();
+    g_signal_connect(f, "setup", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer x) {
+        GtkWidget *l = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(l), *static_cast<float *>(x));
+        gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+        gtk_list_item_set_child(GTK_LIST_ITEM(o), l);
+    }), new float(xalign));
+    g_object_set_data(G_OBJECT(f), "text", reinterpret_cast<gpointer>(text));
+    g_signal_connect(f, "bind", G_CALLBACK(+[](GtkSignalListItemFactory *fac, GObject *o, gpointer pv) {
         auto *v = static_cast<View *>(pv);
-        const char *id = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "session"));
-        std::string sid = id ? id : "";
-        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(l), "popover")));
-        if (!sid.empty() && !v->busy_now) open_conversation(v, sid);
+        auto text = reinterpret_cast<std::string (*)(const Past &)>(g_object_get_data(G_OBJECT(fac), "text"));
+        const Past *p = past_at(v, gtk_list_item_get_item(GTK_LIST_ITEM(o)));
+        GtkWidget *l = gtk_list_item_get_child(GTK_LIST_ITEM(o));
+        gtk_label_set_text(GTK_LABEL(l), p ? text(*p).c_str() : "");
+        if (p && p->id == v->session) gtk_widget_add_css_class(l, "heading");   // the one in the tab now
+        else gtk_widget_remove_css_class(l, "heading");
     }), v);
-    GtkWidget *sw = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
-    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 520);
-    int width = gtk_widget_get_width(v->root) - 60;           // as wide as the tab (a little narrower)
-    gtk_widget_set_size_request(sw, std::max(width, 420), -1);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), list);
-    gtk_box_append(GTK_BOX(box), sw);
-    gtk_popover_set_child(GTK_POPOVER(pop), box);
-    gtk_popover_popup(GTK_POPOVER(pop));
+    GtkColumnViewColumn *col = gtk_column_view_column_new(title, f);
+    if (width > 0) gtk_column_view_column_set_fixed_width(col, width);
+    else gtk_column_view_column_set_expand(col, TRUE);
+    gtk_column_view_column_set_resizable(col, TRUE);
+    auto *sorter = gtk_custom_sorter_new(+[](gconstpointer a, gconstpointer b, gpointer pv) -> int {
+        auto *v = static_cast<View *>(pv);
+        auto less = reinterpret_cast<bool (*)(const Past &, const Past &)>(g_object_get_data(G_OBJECT(v->hist_view), "less-now"));
+        const Past *x = past_at(v, const_cast<gpointer>(a)), *y = past_at(v, const_cast<gpointer>(b));
+        if (!x || !y || !less) return 0;
+        return less(*x, *y) ? -1 : less(*y, *x) ? 1 : 0;
+    }, v, nullptr);
+    g_object_set_data(G_OBJECT(sorter), "less", reinterpret_cast<gpointer>(less));
+    gtk_column_view_column_set_sorter(col, GTK_SORTER(sorter));
+    g_object_unref(sorter);
+    gtk_column_view_append_column(GTK_COLUMN_VIEW(v->hist_view), col);
+    g_object_unref(col);
+}
+
+void history_build(View *v) {
+    v->hist_view = gtk_column_view_new(nullptr);
+    gtk_column_view_set_reorderable(GTK_COLUMN_VIEW(v->hist_view), FALSE);
+    history_column(v, "Conversation", 0, 0.0f, [](const Past &p) { return p.title; },
+                   [](const Past &a, const Past &b) {
+                       gchar *x = g_utf8_collate_key_for_filename(a.title.c_str(), -1), *y = g_utf8_collate_key_for_filename(b.title.c_str(), -1);
+                       bool r = strcmp(x, y) < 0;
+                       g_free(x);
+                       g_free(y);
+                       return r;
+                   });
+    history_column(v, "Messages", 100, 1.0f, [](const Past &p) { return std::to_string(p.asked); },
+                   [](const Past &a, const Past &b) { return a.asked < b.asked; });
+    history_column(v, "Changed", 150, 0.0f, [](const Past &p) {
+                       GDateTime *dt = g_date_time_new_from_unix_local(p.mtime);
+                       gchar *t = g_date_time_format(dt, "%Y-%m-%d %H:%M");     // like the Modified column of the lister
+                       std::string s = t;
+                       g_free(t);
+                       g_date_time_unref(dt);
+                       return s;
+                   }, [](const Past &a, const Past &b) { return a.mtime < b.mtime; });
+    // the column view sorter tells which column: its "less" is put where the comparing finds it
+    g_signal_connect(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(v->hist_view)), "changed",
+                     G_CALLBACK(+[](GtkSorter *s, GtkSorterChange, gpointer pv) {
+        auto *v = static_cast<View *>(pv);
+        GtkColumnViewColumn *c = gtk_column_view_sorter_get_primary_sort_column(GTK_COLUMN_VIEW_SORTER(s));
+        g_object_set_data(G_OBJECT(v->hist_view), "less-now", c ? g_object_get_data(G_OBJECT(gtk_column_view_column_get_sorter(c)), "less") : nullptr);
+    }), v);
+    v->hist_items = gtk_string_list_new(nullptr);
+    auto *sorted = gtk_sort_list_model_new(G_LIST_MODEL(g_object_ref(v->hist_items)),
+                                           GTK_SORTER(g_object_ref(gtk_column_view_get_sorter(GTK_COLUMN_VIEW(v->hist_view)))));
+    gtk_column_view_set_model(GTK_COLUMN_VIEW(v->hist_view), GTK_SELECTION_MODEL(gtk_single_selection_new(G_LIST_MODEL(sorted))));
+    GListModel *cols = gtk_column_view_get_columns(GTK_COLUMN_VIEW(v->hist_view));
+    auto *changed = GTK_COLUMN_VIEW_COLUMN(g_list_model_get_item(cols, 2));
+    gtk_column_view_sort_by_column(GTK_COLUMN_VIEW(v->hist_view), changed, GTK_SORT_DESCENDING);   // the newest first
+    g_object_unref(changed);
+    g_signal_connect(v->hist_view, "activate", G_CALLBACK(+[](GtkColumnView *cv, guint pos, gpointer pv) {
+        auto *v = static_cast<View *>(pv);
+        gpointer item = g_list_model_get_item(G_LIST_MODEL(gtk_column_view_get_model(cv)), pos);
+        const Past *p = item ? past_at(v, item) : nullptr;
+        std::string id = p ? p->id : "";
+        if (item) g_object_unref(item);
+        if (id.empty() || v->busy_now) return;
+        history_close(v);
+        open_conversation(v, id);
+    }), v);
+    GtkEventController *k = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);   // before the list's own keys
+    g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint key, guint, GdkModifierType, gpointer pv) -> gboolean {
+        auto *v = static_cast<View *>(pv);
+        if (key == GDK_KEY_Escape) history_close(v);
+        else if (key == GDK_KEY_Delete || key == GDK_KEY_KP_Delete) history_delete(v);
+        else return FALSE;
+        return TRUE;
+    }), v);
+    gtk_widget_add_controller(v->hist_view, k);
+    v->history = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->history), v->hist_view);
+    gtk_widget_set_vexpand(v->history, TRUE);
+    gtk_widget_set_visible(v->history, FALSE);
+    gtk_box_insert_child_after(GTK_BOX(v->root), v->history, v->scroll);
+}
+
+void show_history(View *v) {
+    if (v->history && gtk_widget_get_visible(v->history)) { history_close(v); return; }
+    if (!v->history) history_build(v);
+    v->past = past_conversations(v->dir);
+    std::vector<std::string> numbers;
+    for (size_t i = 0; i < v->past.size(); ++i) numbers.push_back(std::to_string(i));
+    std::vector<const char *> list;
+    for (const auto &n : numbers) list.push_back(n.c_str());
+    list.push_back(nullptr);
+    gtk_string_list_splice(v->hist_items, 0, g_list_model_get_n_items(G_LIST_MODEL(v->hist_items)), list.data());
+    for (GtkWidget *w : {v->strip, v->scroll, v->ibox, v->busy}) gtk_widget_set_visible(w, FALSE);
+    gtk_widget_set_visible(v->history, TRUE);
+    gtk_widget_set_tooltip_text(v->hist_btn, "Back to the chat (Esc)");
+    history_status(v);
+    gtk_widget_grab_focus(v->hist_view);
 }
 
 gboolean on_input_key(GtkEventControllerKey *, guint key, guint, GdkModifierType st, gpointer p) {
@@ -1888,7 +1976,6 @@ void ensure_css() {
         ".claude-head .title { opacity: 0.65; }"
 
         ".claude-usage { opacity: 0.6; font-size: 0.9em; margin: 0 8px; }"
-        ".claude-history row { padding: 6px 8px; border-radius: 6px; }"
         ".claude-usage.warn { opacity: 1; color: @warning_color; }"
 
         ".claude-list { padding: 12px 14px; }"
@@ -2031,6 +2118,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     {
         GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
         GtkWidget *strip = gtk_column_view_new(empty);
+        v->strip = strip;
         gtk_widget_set_focusable(strip, FALSE);
         gtk_widget_set_vexpand(strip, FALSE);
         GtkListItemFactory *f = gtk_signal_list_item_factory_new();
@@ -2158,10 +2246,9 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     }), v);
     gtk_box_append(GTK_BOX(composer), overlay);
     // left: earlier conversations, the model, the permissions (files come with F5 from the other lister)
-    gtk_box_append(GTK_BOX(bar), head_button("opusfm-history-symbolic", "Earlier conversations in this folder",
-                                             G_CALLBACK(+[](GtkButton *b, gpointer p) {
-        show_history(static_cast<View *>(p), GTK_WIDGET(b));
-    }), v));
+    v->hist_btn = head_button("opusfm-history-symbolic", "Earlier conversations in this folder",
+                              G_CALLBACK(+[](GtkButton *, gpointer p) { show_history(static_cast<View *>(p)); }), v);
+    gtk_box_append(GTK_BOX(bar), v->hist_btn);
     v->model = g_model;
     v->effort = g_effort;
     v->model_btn = gtk_button_new();

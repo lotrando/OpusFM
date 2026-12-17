@@ -630,9 +630,10 @@ přemýšlí: výchozí / low / medium / high / extra high / max) a povolení (p
 volně / jen plánovat); co tam zvolíš, zůstane v nastavení (Nastavení → Služby → Claude: Model, Effort, Permissions)
 pro nové záložky. Pod konverzací je jen pole na psaní (jeden řádek, s textem roste, jako u Toxu) se smajlíkem
 a mikrofonem uvnitř a tlačítkem Odeslat vedle. Hlavička záložky ukazuje i limity předplatného (`5 h 68 % · week 35 %`, časy obnovení v bublině; od 85 %
-žlutě), aktualizují se s každou odpovědí. Tlačítko s hodinami ukáže dřívější konverzace v této složce (s názvy,
-jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code): vybraná se otevře i se zprávami
-a další zpráva v ní pokračuje; koš ji smaže (do koše systému, po druhém kliknutí).
+žlutě), aktualizují se s každou odpovědí. Tlačítko s hodinami přepne záložku na seznam dřívějších konverzací v této
+složce, jako složku v listeru (s názvy, jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code;
+sloupce Conversation, Messages, Changed, řazení klikem na titulek): **Enter** otevře vybranou i se zprávami a další zpráva
+v ní pokračuje, **Delete** ji dá do koše systému (zeptá se), **Esc** nebo hodiny znovu vrátí chat.
 
 **Settings → Services → Claude**: e-mail účtu (Log in otevře přihlašovací stránku s předvyplněným e-mailem), Log out,
 Check (kdo je přihlášený a do kdy), **Usage** (kolik je vyčerpáno z 5hodinového a týdenního limitu předplatného
