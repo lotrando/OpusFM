@@ -8495,7 +8495,7 @@ int run_edit_cli(int n, char **files) {
         for (const auto &p : paths) textedit::open(nullptr, p, true);
         g_application_hold(a);                        // the editor windows are not the application's: it waits for them
         g_timeout_add(500, [](gpointer app) -> gboolean {
-            if (g_list_model_get_n_items(gtk_window_get_toplevels()) > 0) return G_SOURCE_CONTINUE;
+            if (g_list_model_get_n_items(gtk_window_get_toplevels()) > 0 || textedit::waiting()) return G_SOURCE_CONTINUE;
             g_application_release(G_APPLICATION(app));
             return G_SOURCE_REMOVE;
         }, a);

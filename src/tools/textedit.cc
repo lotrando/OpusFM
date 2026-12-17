@@ -12,6 +12,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,12 +43,18 @@ struct Doc {
     std::string path, enc = "UTF-8", language, note;
     bool edit = false, binary = false;
     bool root = false;              // a file of root: read / saved through sudo -A (the OpusFM password window)
+    bool saving = false;            // sudo is saving it now
 };
 
 Doc *current_doc(Win *w) {
     int i = gtk_notebook_get_current_page(GTK_NOTEBOOK(w->nb));
     GtkWidget *p = i >= 0 ? gtk_notebook_get_nth_page(GTK_NOTEBOOK(w->nb), i) : nullptr;
     return p ? static_cast<Doc *>(g_object_get_data(G_OBJECT(p), "doc")) : nullptr;
+}
+
+// The document of a page something waited with (it holds a reference): null when its tab or window is closed by now.
+Doc *open_page_doc(GtkWidget *page) {
+    return gtk_widget_get_root(page) ? static_cast<Doc *>(g_object_get_data(G_OBJECT(page), "doc")) : nullptr;
 }
 
 std::vector<Doc *> docs_of(Win *w) {
@@ -94,38 +102,71 @@ std::string hex_dump(const char *data, gsize len) {
     return out;
 }
 
-// `sudo -A -- <args>` with the OpusFM password window (sudo remembers it for a while). `in` goes to its stdin,
-// its stdout to *out (when given). False and the reason in *err when it fails or the password was not given.
-bool run_sudo(const std::vector<const char *> &args, GBytes *in, GBytes **out, std::string *err) {
-    auto flags = static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDERR_PIPE |
-                                               (in ? G_SUBPROCESS_FLAGS_STDIN_PIPE : 0) |
-                                               (out ? G_SUBPROCESS_FLAGS_STDOUT_PIPE : G_SUBPROCESS_FLAGS_STDOUT_SILENCE));
-    GSubprocessLauncher *l = g_subprocess_launcher_new(flags);
+// `sudo -A -- <args>` with the OpusFM password window (sudo remembers it for a while), in the background: the windows
+// go on working while it asks. `in` goes to its stdin; `done` gets success, its stdout and the reason of a failure.
+// One at a time: several files of root opened together ask for the password once, not each in its own window.
+struct SudoJob {
+    std::vector<std::string> args;
+    GBytes *in = nullptr;
+    std::function<void(bool ok, GBytes *out, const std::string &why)> done;
+};
+std::deque<SudoJob> g_sudo;                     // the first one runs, the others wait
+
+void sudo_next();
+
+void sudo_finished(bool ok, GBytes *out, const std::string &why) {
+    SudoJob job = std::move(g_sudo.front());
+    job.done(ok, out, why);
+    if (job.in) g_bytes_unref(job.in);
+    g_sudo.pop_front();                         // only now: what `done` adds waits behind it
+    if (!g_sudo.empty()) sudo_next();
+}
+
+// The last line of what sudo (or cat, tee) wrote to stderr.
+std::string last_line(GBytes *b) {
+    if (!b || !g_bytes_get_size(b)) return "";
+    std::string s(static_cast<const char *>(g_bytes_get_data(b, nullptr)), g_bytes_get_size(b));
+    while (!s.empty() && (s.back() == '\n' || s.back() == ' ')) s.pop_back();
+    auto nl = s.rfind('\n');
+    return nl == std::string::npos ? s : s.substr(nl + 1);
+}
+
+void sudo_next() {
+    const SudoJob &job = g_sudo.front();
+    GSubprocessLauncher *l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
+        (job.in ? G_SUBPROCESS_FLAGS_STDIN_PIPE : 0) | G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE));
     std::string ap = askpass::program();
     if (!ap.empty()) g_subprocess_launcher_setenv(l, "SUDO_ASKPASS", ap.c_str(), TRUE);
     std::vector<const char *> av = {"sudo", "-A", "--"};
-    av.insert(av.end(), args.begin(), args.end());
+    for (const std::string &a : job.args) av.push_back(a.c_str());
     av.push_back(nullptr);
     GError *e = nullptr;
     GSubprocess *p = g_subprocess_launcher_spawnv(l, av.data(), &e);
     g_object_unref(l);
-    GBytes *eb = nullptr;
-    bool ok = p && g_subprocess_communicate(p, in, nullptr, out, &eb, &e) && g_subprocess_get_if_exited(p) &&
-              g_subprocess_get_exit_status(p) == 0;
-    if (!ok) {
-        std::string why = e ? e->message : "";
-        if (eb && g_bytes_get_size(eb)) {
-            why.assign(static_cast<const char *>(g_bytes_get_data(eb, nullptr)), g_bytes_get_size(eb));
-            while (!why.empty() && (why.back() == '\n' || why.back() == ' ')) why.pop_back();
-            if (auto nl = why.rfind('\n'); nl != std::string::npos) why = why.substr(nl + 1);
-        }
-        *err = why.empty() ? "sudo failed" : why;
-        if (out && *out) { g_bytes_unref(*out); *out = nullptr; }
+    if (!p) {
+        std::string why = e->message;
+        g_error_free(e);
+        sudo_finished(false, nullptr, why);
+        return;
     }
-    if (e) g_error_free(e);
-    if (eb) g_bytes_unref(eb);
-    if (p) g_object_unref(p);
-    return ok;
+    g_subprocess_communicate_async(p, job.in, nullptr, [](GObject *src, GAsyncResult *res, gpointer) {
+        GSubprocess *sp = G_SUBPROCESS(src);
+        GBytes *out = nullptr, *errs = nullptr;
+        GError *err = nullptr;
+        bool ok = g_subprocess_communicate_finish(sp, res, &out, &errs, &err) && g_subprocess_get_successful(sp);
+        std::string why = ok ? "" : last_line(errs);
+        if (!ok && why.empty()) why = err ? err->message : "sudo failed";
+        g_clear_error(&err);
+        sudo_finished(ok, out, why);
+        if (out) g_bytes_unref(out);
+        if (errs) g_bytes_unref(errs);
+        g_object_unref(sp);
+    }, nullptr);
+}
+
+void run_sudo(std::vector<std::string> args, GBytes *in, std::function<void(bool, GBytes *, const std::string &)> done) {
+    g_sudo.push_back({std::move(args), in ? g_bytes_ref(in) : nullptr, std::move(done)});
+    if (g_sudo.size() == 1) sudo_next();
 }
 
 void update_title(Doc *d) {
@@ -158,26 +199,8 @@ void update_status(Doc *d) {
     gtk_label_set_text(GTK_LABEL(d->status), s.c_str());
 }
 
-// Reads the file into the buffer. Returns false (and a message in *err) when it cannot be shown.
-bool load(Doc *d, std::string *err) {
-    gchar *data = nullptr;
-    gsize len = 0;
-    GError *e = nullptr;
-    if (!g_file_get_contents(d->path.c_str(), &data, &len, &e)) {
-        bool denied = e && g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_ACCES);
-        *err = e ? e->message : "cannot read the file";
-        if (e) g_error_free(e);
-        if (!denied || !d->edit) return false;
-        // a file only root may read: read it as root (the password window asks)
-        GBytes *b = nullptr;
-        std::string why;
-        if (!run_sudo({"cat", "--", d->path.c_str()}, nullptr, &b, &why)) {
-            *err += " – as root: " + why;
-            return false;
-        }
-        data = static_cast<gchar *>(g_bytes_unref_to_data(b, &len));
-        d->root = true;
-    }
+// Puts the content of the file (`data`, freed here) into the buffer. False (and a message in *err): it cannot be shown.
+bool load(Doc *d, gchar *data, gsize len, std::string *err) {
     // the editor on a file of root (/etc …): it is saved through sudo, the password window asks then
     if (d->edit && access(d->path.c_str(), W_OK) != 0) d->root = true;
     if (d->root) d->note = "root's file: Save asks for your password";
@@ -263,57 +286,79 @@ bool load(Doc *d, std::string *err) {
 
 std::function<void(const std::string &)> g_saved_hook;
 
-bool save(Doc *d) {
-    if (!d->edit) return false;
-    GtkTextIter a, b;
-    gtk_text_buffer_get_bounds(d->buf, &a, &b);
-    gchar *text = gtk_text_buffer_get_text(d->buf, &a, &b, TRUE);
-    gchar *out = text;
-    gsize outlen = std::strlen(text);
-    gchar *conv = nullptr;
-    if (d->enc != "UTF-8") {
-        gsize written = 0;
-        conv = g_convert(text, -1, d->enc.c_str(), "UTF-8", nullptr, &written, nullptr);
-        if (!conv) {
-            d->note = "cannot convert the text back to " + d->enc;
-            update_status(d);
-            g_free(text);
-            return false;
-        }
-        out = conv;
-        outlen = written;
-    }
-    GError *e = nullptr;
-    bool ok = false;
-    if (!d->root) {
-        GFile *f = g_file_new_for_path(d->path.c_str());
-        ok = g_file_replace_contents(f, out, outlen, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, nullptr, &e);
-        g_object_unref(f);
-        if (!ok && e && g_error_matches(e, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
-            g_clear_error(&e);
-            d->root = true;                       // not allowed: try it as root
-        }
-    }
-    std::string why;
-    if (d->root) {
-        // tee writes into the same file: its owner and permissions stay as they are
-        GBytes *bytes = g_bytes_new(out, outlen);
-        ok = run_sudo({"tee", "--", d->path.c_str()}, bytes, nullptr, &why);
-        g_bytes_unref(bytes);
-    }
+using Done = std::function<void(bool ok)>;
+
+void saved(Doc *d, bool ok, const std::string &why) {
     if (ok) {
         gtk_text_buffer_set_modified(d->buf, FALSE);
         d->note = d->root ? "saved as root" : "saved";
         if (g_saved_hook) g_saved_hook(d->path);
     } else {
-        d->note = std::string("cannot save: ") + (e ? e->message : why.empty() ? "?" : why);
+        d->note = "cannot save: " + why;
     }
-    if (e) g_error_free(e);
-    g_free(conv);
-    g_free(text);
     update_title(d);
     update_status(d);
-    return ok;
+}
+
+// Through sudo, in the background; until it is done the text cannot be changed. `done` is not called when the tab
+// was closed meanwhile.
+void save_as_root(Doc *d, GBytes *bytes, Done done) {
+    auto busy = [](Doc *doc, bool on) {
+        doc->saving = on;
+        gtk_text_view_set_editable(GTK_TEXT_VIEW(doc->view), !on);
+        gtk_widget_set_sensitive(doc->save_btn, !on);
+    };
+    busy(d, true);
+    d->note = "waiting for the password …";
+    update_status(d);
+    GtkWidget *page = GTK_WIDGET(g_object_ref(d->page));
+    // tee writes into the same file: its owner and permissions stay as they are
+    run_sudo({"tee", "--", d->path}, bytes, [page, busy, done](bool ok, GBytes *, const std::string &why) {
+        if (Doc *doc = open_page_doc(page)) {
+            busy(doc, false);
+            saved(doc, ok, why);
+            if (done) done(ok);
+        }
+        g_object_unref(page);
+    });
+}
+
+// Saves the file; `done` (may be empty) gets the result: at once, for a file of root after the password.
+void save(Doc *d, Done done = {}) {
+    if (!d->edit || d->saving) return;
+    GtkTextIter a, b;
+    gtk_text_buffer_get_bounds(d->buf, &a, &b);
+    gchar *text = gtk_text_buffer_get_text(d->buf, &a, &b, TRUE);
+    gsize len = std::strlen(text);
+    if (d->enc != "UTF-8") {
+        gchar *conv = g_convert(text, -1, d->enc.c_str(), "UTF-8", nullptr, &len, nullptr);
+        g_free(text);
+        if (!conv) {
+            d->note = "cannot convert the text back to " + d->enc;
+            update_status(d);
+            if (done) done(false);
+            return;
+        }
+        text = conv;
+    }
+    GBytes *bytes = g_bytes_new_take(text, len);
+    if (!d->root) {
+        GError *e = nullptr;
+        GFile *f = g_file_new_for_path(d->path.c_str());
+        bool ok = g_file_replace_contents(f, text, len, nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, nullptr, &e);
+        g_object_unref(f);
+        d->root = !ok && g_error_matches(e, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);   // not allowed: as root
+        std::string why = e ? e->message : "";
+        g_clear_error(&e);
+        if (!d->root) {
+            g_bytes_unref(bytes);
+            saved(d, ok, why);
+            if (done) done(ok);                   // the last thing: it may close the tab (d is gone then)
+            return;
+        }
+    }
+    save_as_root(d, bytes, done);
+    g_bytes_unref(bytes);
 }
 
 // The matches of the search, coloured in the text (the selection alone is hardly seen while the search field has the
@@ -426,8 +471,24 @@ void close_doc(Doc *d) {
     std::string q = std::string("Save changes to ") + base + "?";
     g_free(base);
     fileops::ask(GTK_WINDOW(d->win), "Save changes", q, {"Cancel", "Discard", "Save"}, 0, 2, [d](int r) {
-        if (r == 1 || (r == 2 && save(d))) remove_doc(d);
+        if (r == 1) remove_doc(d);
+        if (r == 2) save(d, [d](bool ok) { if (ok) remove_doc(d); });
     });
+}
+
+// Saves the unsaved files of the editor's window one after another, then closes it. A file that could not be saved
+// stops it: its tab comes in front, the reason is in its status.
+void save_all_and_close(Win *w) {
+    for (Doc *d : docs_of(w))
+        if (d->edit && gtk_text_buffer_get_modified(d->buf)) {
+            save(d, [w, d](bool ok) {
+                if (ok) { save_all_and_close(w); return; }
+                gtk_notebook_set_current_page(GTK_NOTEBOOK(w->nb), gtk_notebook_page_num(GTK_NOTEBOOK(w->nb), d->page));
+            });
+            return;
+        }
+    w->closing = true;
+    gtk_window_destroy(GTK_WINDOW(w->win));
 }
 
 // The whole window (its ✕, the compositor): one question for all the unsaved files.
@@ -451,14 +512,9 @@ gboolean on_close(GtkWindow *, gpointer p) {
             g_free(base);
         }
     }
-    fileops::ask(GTK_WINDOW(w->win), "Save changes", q, {"Cancel", "Discard", "Save"}, 0, 2, [w, mod](int r) {
-        if (r == 0) return;
-        if (r == 2)
-            for (Doc *d : mod)
-                if (!save(d)) {                          // a file could not be saved: its tab, the reason in its status
-                    gtk_notebook_set_current_page(GTK_NOTEBOOK(w->nb), gtk_notebook_page_num(GTK_NOTEBOOK(w->nb), d->page));
-                    return;
-                }
+    fileops::ask(GTK_WINDOW(w->win), "Save changes", q, {"Cancel", "Discard", "Save"}, 0, 2, [w](int r) {
+        if (r == 2) save_all_and_close(w);
+        if (r != 1) return;
         w->closing = true;
         gtk_window_destroy(GTK_WINDOW(w->win));
     });
@@ -532,7 +588,7 @@ Win *new_window(GtkWindow *parent, bool edit) {
         if (auto *d = static_cast<Doc *>(g_object_get_data(G_OBJECT(page), "doc")))
             g_idle_add_once([](gpointer p) {
                 auto *pg = static_cast<GtkWidget *>(p);
-                if (auto *dd = static_cast<Doc *>(g_object_get_data(G_OBJECT(pg), "doc"))) update_title(dd);
+                if (Doc *dd = open_page_doc(pg)) update_title(dd);
                 g_object_unref(pg);
             }, g_object_ref(d->page));
     }), nullptr);
@@ -576,33 +632,13 @@ GtkWidget *tab_of(Doc *d) {
     return box;
 }
 
-}  // namespace
-
-void set_wrap(bool on) { g_wrap = on; }
-void on_wrap_change(std::function<void(bool)> hook) { g_wrap_hook = std::move(hook); }
-void on_saved(std::function<void(const std::string &)> hook) { g_saved_hook = std::move(hook); }
-
-bool highlighting_available() {
-#ifdef HAVE_GTKSOURCEVIEW
-    return true;
-#else
-    return false;
-#endif
-}
-
-void open(GtkWindow *parent, const std::string &path, bool edit) {
+// Opens the document with its content (`data`, freed here) in a tab of the editor / the viewer.
+void open_doc(GtkWindow *parent, const std::string &path, bool edit, bool root, gchar *data, gsize len) {
     Win *&slot = edit ? g_editor : g_viewer;
-    if (slot)                                            // already in a tab: that tab in front
-        for (Doc *o : docs_of(slot))
-            if (o->path == path) {
-                gtk_notebook_set_current_page(GTK_NOTEBOOK(slot->nb), gtk_notebook_page_num(GTK_NOTEBOOK(slot->nb), o->page));
-                gtk_window_present(GTK_WINDOW(slot->win));
-                gtk_widget_grab_focus(o->view);
-                return;
-            }
     Doc *d = new Doc;
     d->path = path;
     d->edit = edit;
+    d->root = root;
 
     GtkWidget *view;
 #ifdef HAVE_GTKSOURCEVIEW
@@ -631,7 +667,7 @@ void open(GtkWindow *parent, const std::string &path, bool edit) {
     gtk_text_view_set_right_margin(GTK_TEXT_VIEW(view), 6);
 
     std::string err;
-    if (!load(d, &err)) {
+    if (!load(d, data, len, &err)) {
         fileops::show_message(parent, "Cannot open", path + ": " + err);
         g_object_ref_sink(view);
         g_object_unref(view);
@@ -711,5 +747,70 @@ void open(GtkWindow *parent, const std::string &path, bool edit) {
     gtk_window_present(GTK_WINDOW(w->win));
     gtk_widget_grab_focus(view);
 }
+
+}  // namespace
+
+void set_wrap(bool on) { g_wrap = on; }
+void on_wrap_change(std::function<void(bool)> hook) { g_wrap_hook = std::move(hook); }
+void on_saved(std::function<void(const std::string &)> hook) { g_saved_hook = std::move(hook); }
+
+bool highlighting_available() {
+#ifdef HAVE_GTKSOURCEVIEW
+    return true;
+#else
+    return false;
+#endif
+}
+
+void open(GtkWindow *parent, const std::string &path, bool edit) {
+    if (Win *w = edit ? g_editor : g_viewer)             // already in a tab: that tab in front
+        for (Doc *o : docs_of(w))
+            if (o->path == path) {
+                gtk_notebook_set_current_page(GTK_NOTEBOOK(w->nb), gtk_notebook_page_num(GTK_NOTEBOOK(w->nb), o->page));
+                gtk_window_present(GTK_WINDOW(w->win));
+                gtk_widget_grab_focus(o->view);
+                return;
+            }
+    gchar *data = nullptr;
+    gsize len = 0;
+    GError *e = nullptr;
+    if (g_file_get_contents(path.c_str(), &data, &len, &e)) {
+        open_doc(parent, path, edit, false, data, len);
+        return;
+    }
+    std::string err = e->message;
+    bool denied = g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_ACCES);
+    g_error_free(e);
+    if (!denied || !edit) {
+        fileops::show_message(parent, "Cannot open", path + ": " + err);
+        return;
+    }
+    // a file only root may read: read it as root (the password window asks); the window may be closed meanwhile
+    static std::set<std::string> asking;
+    if (!asking.insert(path).second) return;             // it is being asked for already
+    auto *ref = new GWeakRef;
+    g_weak_ref_init(ref, parent);
+    bool had_parent = parent != nullptr;
+    run_sudo({"cat", "--", path}, nullptr, [ref, had_parent, path, err](bool ok, GBytes *out, const std::string &why) {
+        asking.erase(path);
+        auto *win = static_cast<GtkWindow *>(g_weak_ref_get(ref));
+        g_weak_ref_clear(ref);
+        delete ref;
+        if (had_parent && !win) return;
+        if (ok) {
+            gsize n = 0;
+            const void *bytes = g_bytes_get_data(out, &n);
+            auto *copy = static_cast<gchar *>(g_malloc(n + 1));      // with the closing zero, as g_file_get_contents
+            if (n) std::memcpy(copy, bytes, n);
+            copy[n] = 0;
+            open_doc(win, path, true, true, copy, n);
+        } else {
+            fileops::show_message(win, "Cannot open", path + ": " + err + " – as root: " + why);
+        }
+        if (win) g_object_unref(win);
+    });
+}
+
+bool waiting() { return !g_sudo.empty(); }
 
 }  // namespace textedit

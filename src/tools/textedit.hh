@@ -12,8 +12,11 @@
 
 namespace textedit {
 
-// Opens `path` (a local file) in its own window. edit = false: read-only viewer.
+// Opens `path` (a local file) in a tab of the editor / the viewer. edit = false: read-only viewer.
 void open(GtkWindow *parent, const std::string &path, bool edit);
+
+// A file of root waits for its password (sudo); its window comes after that.
+bool waiting();
 
 bool highlighting_available();
 
