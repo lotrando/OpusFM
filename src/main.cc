@@ -4989,8 +4989,12 @@ gboolean on_key(GtkEventControllerKey *c, guint keyval, guint, GdkModifierType s
     }
     if (keyval != GDK_KEY_Tab && keyval != GDK_KEY_ISO_Left_Tab) return FALSE;
     if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return FALSE;
+    GtkWidget *focus = g_state.win ? gtk_root_get_focus(GTK_ROOT(g_state.win)) : nullptr;
     for (int i = 0; i < 2; ++i) {
-        if (g_state.lister[i]->list_has_focus()) {
+        // the list of files, or a module tab (Torrents, GitHub, Tox, Claude …) in place of it
+        GtkWidget *module = g_state.lister[i]->current().chat_widget();
+        if (g_state.lister[i]->list_has_focus() ||
+            (module && focus && (focus == module || gtk_widget_is_ancestor(focus, module)))) {
             mark_active(g_state.lister[1 - i].get());
             g_state.lister[1 - i]->grab_list_focus();
             return TRUE;
