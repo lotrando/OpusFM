@@ -144,6 +144,7 @@ struct View {
     GtkColumnViewColumn *cols[8] = {nullptr};     // the header's columns (their widths go to the cells)
     double down = 0, up = 0;                  // all the torrents together (the status line)
     bool loaded = false;                      // the first answer came
+    bool connected = false;                   // the last answer came (after a pause the snail is read again)
     // the filter of the head: a text in the names, a tracker ("" = all); the trackers offered
     GtkWidget *search = nullptr, *cat_dd = nullptr, *turtle = nullptr;
     std::string filter_text, filter_cat;
@@ -151,7 +152,7 @@ struct View {
     bool turtle_setting = false;              // the button is being set from Transmission's state (no request)
     bool alt_on = false;                      // the snail is on, with these limits (kB/s)
     int64_t alt_down = 0, alt_up = 0;
-    double menu_x = 0, menu_y = 0;            // where the menu of the right click was (Speed limit… opens there)
+    GdkRectangle menu_at{0, 0, 1, 1};         // where the menu of the right click was, in `body` (Speed limit… opens there)
     std::map<int64_t, Row> rows;
     double keep_scroll = -1;                  // where the list was before an update (put back after the layout)
     guint timer = 0;
@@ -163,120 +164,136 @@ void release(View *v) {
     if (v->dead && v->pending == 0) delete v;
 }
 
-void show_problem(View *v, const std::string &what) {
-    gtk_label_set_text(GTK_LABEL(v->state), ("Transmission at " + g_url + ": " + what).c_str());
-    gtk_widget_set_visible(v->state, TRUE);
-    gtk_label_set_text(GTK_LABEL(v->title), "Torrents  ·  not connected");
-}
+// ---- the requests. Transmission answers the first one with 409 and a session id; it is then sent again with the id.
 
-using Done = std::function<void(View *, JsonObject *args, const std::string &result)>;
-
-struct Req {
-    View *v;
-    std::string body;
-    Done done;
-    SoupMessage *msg = nullptr;
-    bool retried = false;
-};
-
-void send(Req *r);
-
-void finish(Req *r) {
-    View *v = r->v;
-    --v->pending;
-    if (r->msg) g_object_unref(r->msg);
-    delete r;
-    release(v);
-}
-
-void on_reply(GObject *src, GAsyncResult *res, gpointer p) {
-    auto *r = static_cast<Req *>(p);
-    View *v = r->v;
-    GError *err = nullptr;
-    GBytes *b = soup_session_send_and_read_finish(SOUP_SESSION(src), res, &err);
-    guint status = soup_message_get_status(r->msg);
-    if (!err && status == 409 && !r->retried) {          // first contact (or a new session): again with the id
-        const char *id = soup_message_headers_get_one(soup_message_get_response_headers(r->msg), "X-Transmission-Session-Id");
-        if (id) g_session_id = id;
-        if (b) g_bytes_unref(b);
-        g_object_unref(r->msg);
-        r->msg = nullptr;
-        r->retried = true;
-        send(r);
-        return;
-    }
-    std::string problem;
-    std::string result;
-    JsonParser *parser = nullptr;
-    JsonObject *args = nullptr;
-    if (err) {
-        problem = err->message;
-        g_error_free(err);
-    } else if (status == 401) {
-        problem = "wrong user or password (401)";
-        static gint64 last = 0;                         // the keyring may be open now: read the password again
-        gint64 now = g_get_monotonic_time();
-        if (g_reconnect && now - last > 10 * G_USEC_PER_SEC) {
-            last = now;
-            g_reconnect();
-        }
-    } else if (status == 403) {
-        problem = "this computer is not allowed (403: rpc-whitelist of the daemon)";
-    } else if (status != 200) {
-        problem = "HTTP " + std::to_string(status);
-    } else if (b) {
-        parser = json_parser_new();
-        gsize len = 0;
-        const char *data = static_cast<const char *>(g_bytes_get_data(b, &len));
-        GError *je = nullptr;
-        if (json_parser_load_from_data(parser, data, static_cast<gssize>(len), &je)) {
-            JsonNode *root = json_parser_get_root(parser);
-            if (root && JSON_NODE_HOLDS_OBJECT(root)) {
-                JsonObject *o = json_node_get_object(root);
-                result = json_object_get_string_member_with_default(o, "result", "");
-                if (json_object_has_member(o, "arguments")) args = json_object_get_object_member(o, "arguments");
-            }
-        } else {
-            problem = "not an answer of Transmission";
-            if (je) g_error_free(je);
-        }
-    }
-    if (b) g_bytes_unref(b);
-    if (!v->dead) {
-        if (!problem.empty()) show_problem(v, problem);
-        else if (result != "success") show_problem(v, result.empty() ? "no result" : result);
-        else if (r->done) r->done(v, args, result);
-    }
-    if (parser) g_object_unref(parser);
-    finish(r);
-}
-
-void send(Req *r) {
-    r->msg = soup_message_new("POST", g_url.c_str());
-    if (!r->msg) {
-        if (!r->v->dead) show_problem(r->v, "not a valid address (Settings → Services)");
-        finish(r);
-        return;
-    }
-    SoupMessageHeaders *h = soup_message_get_request_headers(r->msg);
+SoupMessage *new_message(const std::string &body) {          // null: g_url is not an address
+    SoupMessage *msg = soup_message_new("POST", g_url.c_str());
+    if (!msg) return nullptr;
+    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
     if (!g_session_id.empty()) soup_message_headers_replace(h, "X-Transmission-Session-Id", g_session_id.c_str());
     if (!g_user.empty() || !g_pass.empty()) {
         std::string up = g_user + ":" + g_pass;
         gchar *b64 = g_base64_encode(reinterpret_cast<const guchar *>(up.data()), up.size());
-        std::string auth = std::string("Basic ") + b64;
+        soup_message_headers_replace(h, "Authorization", (std::string("Basic ") + b64).c_str());
         g_free(b64);
-        soup_message_headers_replace(h, "Authorization", auth.c_str());
     }
-    GBytes *body = g_bytes_new(r->body.data(), r->body.size());
-    soup_message_set_request_body_from_bytes(r->msg, "application/json", body);
-    g_bytes_unref(body);
-    soup_session_send_and_read_async(session(), r->msg, G_PRIORITY_DEFAULT, nullptr, on_reply, r);
+    GBytes *b = g_bytes_new(body.data(), body.size());
+    soup_message_set_request_body_from_bytes(msg, "application/json", b);
+    g_bytes_unref(b);
+    return msg;
 }
 
-void call(View *v, const std::string &body, Done done) {
+// 409: keeps the new session id. True: send the request again.
+bool new_session(SoupMessage *msg) {
+    if (soup_message_get_status(msg) != 409) return false;
+    const char *id = soup_message_headers_get_one(soup_message_get_response_headers(msg), "X-Transmission-Session-Id");
+    if (id) g_session_id = id;
+    return id != nullptr;
+}
+
+std::string problem_text(const std::string &what) { return "Transmission at " + g_url + ": " + what; }
+const char *const kBadAddress = "not a valid address (Settings → Services)";
+
+// The "arguments" of an answer (they live as long as `parser`; null when it has none); *problem = what went wrong, "" = all well.
+JsonObject *read_answer(SoupMessage *msg, GBytes *reply, const GError *err, JsonParser *parser, std::string *problem) {
+    guint status = soup_message_get_status(msg);
+    std::string what;
+    JsonObject *args = nullptr;
+    if (err) {
+        what = err->message;
+    } else if (status == 401) {
+        what = "wrong user or password (401)";
+    } else if (status == 403) {
+        what = "this computer is not allowed (403: rpc-whitelist of the daemon)";
+    } else if (status != 200 || !reply) {
+        what = "HTTP " + std::to_string(status);
+    } else {
+        gsize len = 0;
+        auto *data = static_cast<const char *>(g_bytes_get_data(reply, &len));
+        JsonNode *root = json_parser_load_from_data(parser, data, static_cast<gssize>(len), nullptr) ? json_parser_get_root(parser) : nullptr;
+        if (root && JSON_NODE_HOLDS_OBJECT(root)) {
+            JsonObject *o = json_node_get_object(root);
+            std::string result = json_object_get_string_member_with_default(o, "result", "no result");
+            if (result != "success") what = result;
+            else if (json_object_has_member(o, "arguments")) args = json_object_get_object_member(o, "arguments");
+        } else {
+            what = "not an answer of Transmission";
+        }
+    }
+    *problem = what.empty() ? "" : problem_text(what);
+    return args;
+}
+
+// A request in the background: done(arguments, "") or done(nullptr, what went wrong), on the main thread.
+using RpcDone = std::function<void(JsonObject *args, const std::string &problem)>;
+struct Rpc {
+    std::string body;
+    RpcDone done;
+    bool retried = false;
+};
+
+void rpc_send(Rpc *r);
+
+void rpc_reply(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *r = static_cast<Rpc *>(p);
+    auto *msg = SOUP_MESSAGE(g_object_ref(soup_session_get_async_result_message(SOUP_SESSION(src), res)));
+    GError *err = nullptr;
+    GBytes *reply = soup_session_send_and_read_finish(SOUP_SESSION(src), res, &err);
+    if (!err && !r->retried && new_session(msg)) {
+        r->retried = true;
+        rpc_send(r);
+    } else {
+        if (!err && soup_message_get_status(msg) == 401) {   // the keyring may be open now: read the password again
+            static gint64 last = 0;
+            gint64 now = g_get_monotonic_time();
+            if (g_reconnect && now - last > 10 * G_USEC_PER_SEC) {
+                last = now;
+                g_reconnect();
+            }
+        }
+        JsonParser *parser = json_parser_new();
+        std::string problem;
+        JsonObject *args = read_answer(msg, reply, err, parser, &problem);
+        r->done(args, problem);
+        g_object_unref(parser);
+        delete r;
+    }
+    g_clear_error(&err);
+    if (reply) g_bytes_unref(reply);
+    g_object_unref(msg);
+}
+
+void rpc_send(Rpc *r) {
+    SoupMessage *msg = new_message(r->body);
+    if (!msg) {
+        r->done(nullptr, problem_text(kBadAddress));
+        delete r;
+        return;
+    }
+    soup_session_send_and_read_async(session(), msg, G_PRIORITY_DEFAULT, nullptr, rpc_reply, r);
+    g_object_unref(msg);
+}
+
+void rpc(const std::string &body, RpcDone done) { rpc_send(new Rpc{body, std::move(done)}); }
+
+void show_problem(View *v, const std::string &problem) {
+    gtk_label_set_text(GTK_LABEL(v->state), problem.c_str());
+    gtk_widget_set_visible(v->state, TRUE);
+    gtk_label_set_text(GTK_LABEL(v->title), "Torrents  ·  not connected");
+    v->connected = false;
+}
+
+// A request of a tab: `done` runs only when it went well and the tab is still there; a problem is shown in the tab.
+void call(View *v, const std::string &body, std::function<void(View *, JsonObject *args)> done) {
     ++v->pending;
-    auto *r = new Req{v, body, std::move(done)};
-    send(r);
+    rpc(body, [v, done = std::move(done)](JsonObject *args, const std::string &problem) {
+        if (!v->dead) {
+            if (problem.empty()) done(v, args);
+            else show_problem(v, problem);
+        }
+        --v->pending;
+        release(v);
+    });
 }
 
 // {"method": m, "arguments": {...}} with the arguments filled by `fill`.
@@ -342,8 +359,6 @@ std::string added_text(int64_t t) {
     g_date_time_unref(d);
     return out;
 }
-
-void refresh(View *v);
 
 // The order (the sort bar above the list): g_sort = the column, "-" before it = the other way round. The usual
 // way: name A → Z, the others more first (added: the newest first).
@@ -450,8 +465,6 @@ void on_col_width(GObject *o, GParamSpec *, gpointer p) {
 
 // The sort bar: an empty column view (only its header shows), so it looks and works like the header of the lister.
 // A click on a column sorts by it, another click turns the order round (the arrow shows which way).
-void sort_item_setup(GtkSignalListItemFactory *, GObject *, gpointer) {}
-
 void sort_changed(GtkSorter *sorter, GtkSorterChange, gpointer p) {
     auto *v = static_cast<View *>(p);
     if (v->dead) return;
@@ -477,9 +490,7 @@ GtkWidget *make_sort_bar(View *v) {
     const std::string key = sort_key().empty() ? "name" : sort_key();
     for (int i = 0; i < kColumnCount; ++i) {
         const Column &c = kColumns[i];
-        GtkListItemFactory *f = gtk_signal_list_item_factory_new();
-        g_signal_connect(f, "setup", G_CALLBACK(sort_item_setup), nullptr);
-        GtkColumnViewColumn *col = gtk_column_view_column_new(c.title, f);
+        GtkColumnViewColumn *col = gtk_column_view_column_new(c.title, gtk_signal_list_item_factory_new());
         g_object_set_data(G_OBJECT(col), "sort-id", const_cast<char *>(c.sort));
         gtk_column_view_column_set_sorter(col, GTK_SORTER(gtk_custom_sorter_new(nullptr, nullptr, nullptr)));
         if (c.width == 0) {
@@ -721,6 +732,16 @@ void update_categories(View *v) {
     if (keep == 0) v->filter_cat.clear();
 }
 
+// A popover set on a widget goes away for good once it is closed (after the click on its item has run).
+void unparent_when_closed(GtkWidget *pop) {
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
+        g_idle_add_once([](gpointer w) {
+            gtk_widget_unparent(GTK_WIDGET(w));
+            g_object_unref(w);
+        }, g_object_ref(pp));
+    }), nullptr);
+}
+
 // A small popover with two speeds in kB/s (Download, Upload) and Apply: the snail's speeds, a torrent's limit.
 // `at` null = under `parent`; else that point of `parent`.
 void limits_popover(GtkWidget *parent, const GdkRectangle *at, const char *title, const char *note, int64_t down,
@@ -768,12 +789,7 @@ void limits_popover(GtkWidget *parent, const GdkRectangle *at, const char *title
                  gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(c->su)));
         gtk_popover_popdown(GTK_POPOVER(c->pop));
     }), c, +[](gpointer p, GClosure *) { delete static_cast<Ctx *>(p); }, GConnectFlags(0));
-    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
-        g_idle_add_once([](gpointer w) {
-            gtk_widget_unparent(GTK_WIDGET(w));
-            g_object_unref(w);
-        }, g_object_ref(pp));
-    }), nullptr);
+    unparent_when_closed(pop);
     gtk_popover_popup(GTK_POPOVER(pop));
     gtk_widget_grab_focus(sd);
 }
@@ -786,7 +802,7 @@ void read_turtle(View *v) {
         for (const char *f : {"alt-speed-enabled", "alt-speed-down", "alt-speed-up"}) json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
-    call(v, body, [](View *w, JsonObject *args, const std::string &) {
+    call(v, body, [](View *w, JsonObject *args) {
         if (!args || !w->turtle) return;
         bool on = json_object_get_boolean_member_with_default(args, "alt-speed-enabled", FALSE);
         int64_t down = json_object_get_int_member_with_default(args, "alt-speed-down", 0);
@@ -805,6 +821,8 @@ void read_turtle(View *v) {
         gtk_widget_set_tooltip_text(w->turtle, tip.c_str());
     });
 }
+
+std::string percent(double part) { return std::to_string(static_cast<int>(part * 100)) + " %"; }
 
 void update(View *v, JsonObject *args) {
     // the new texts make GTK lay the list out again, which scrolls it to the top: keep the place
@@ -858,14 +876,14 @@ void update(View *v, JsonObject *args) {
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(r.bar), pct < 0 ? 0 : pct > 1 ? 1 : pct);
         stripes::set(r.bar, r.status == 4 && pct < 1.0 && !error);   // moving only while it downloads
-        std::string info = std::to_string(static_cast<int>(pct * 100)) + " % of " + size_text(size);
+        // what it does: checking the data (Verify) says how far
+        std::string st = error ? std::string("Error: ") + json_object_get_string_member_with_default(t, "errorString", "") : status_text(r.status);
+        if (r.status == 2 && !error) st += " " + percent(json_object_get_double_member_with_default(t, "recheckProgress", 0.0));
+        std::string info = percent(pct) + " of " + size_text(size);
         if (rd > 0) info += "  ·  ↓ " + size_text(rd) + "/s";
         if (ru > 0) info += "  ·  ↑ " + size_text(ru) + "/s";
         if (r.status == 4 && eta >= 0) info += "  ·  " + eta_text(eta);
-        info += "  ·  ";
-        info += error ? "Error: " + std::string(json_object_get_string_member_with_default(t, "errorString", "")) : status_text(r.status);
-        if (r.status == 2 && !error)              // checking the data (Verify): how far
-            info += " " + std::to_string(static_cast<int>(json_object_get_double_member_with_default(t, "recheckProgress", 0.0) * 100)) + " %";
+        info += "  ·  " + st;
         int tone = error ? kFailed : pct >= 1.0 && r.status != 2 ? kDone : r.status == 4 ? kLoading : 0;
         if (tone != r.tone && r.pie) gtk_widget_queue_draw(r.pie);
         r.tone = tone;
@@ -880,7 +898,7 @@ void update(View *v, JsonObject *args) {
         r.info_text = info;
         // the cells of the columns
         gtk_label_set_text(GTK_LABEL(r.added_l), r.added > 0 ? added_text(r.added).c_str() : "");
-        gtk_label_set_text(GTK_LABEL(r.prog_l), (std::to_string(static_cast<int>(pct * 100)) + " %").c_str());
+        gtk_label_set_text(GTK_LABEL(r.prog_l), percent(pct).c_str());
         gtk_label_set_text(GTK_LABEL(r.size_l), size_text(size).c_str());
         std::string sp;
         if (rd > 0) sp = "↓ " + size_text(rd) + "/s";
@@ -891,10 +909,6 @@ void update(View *v, JsonObject *args) {
             sp += (sp.empty() ? "" : " · ") + e;
         }
         gtk_label_set_text(GTK_LABEL(r.speed_l), sp.c_str());
-        std::string st = error ? "Error: " + std::string(json_object_get_string_member_with_default(t, "errorString", ""))
-                               : status_text(r.status);
-        if (r.status == 2 && !error)
-            st += " " + std::to_string(static_cast<int>(json_object_get_double_member_with_default(t, "recheckProgress", 0.0) * 100)) + " %";
         gtk_label_set_text(GTK_LABEL(r.state_l), st.c_str());   // only the state: a short column
         gtk_label_set_text(GTK_LABEL(r.prio_l), r.prio > 0 ? "High" : r.prio < 0 ? "Low" : "Normal");
         gtk_widget_set_tooltip_text(r.state_l, error ? st.c_str() : nullptr);
@@ -927,6 +941,10 @@ void update(View *v, JsonObject *args) {
     v->up = up;
     v->loaded = true;
     update_status(v);
+    if (!v->connected) {                        // the first answer, or Transmission is back: the snail may be different
+        v->connected = true;
+        read_turtle(v);
+    }
 }
 
 void refresh(View *v) {
@@ -940,7 +958,7 @@ void refresh(View *v) {
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
-    call(v, body, [](View *w, JsonObject *args, const std::string &) { update(w, args); });
+    call(v, body, [](View *w, JsonObject *args) { update(w, args); });
 }
 
 gboolean on_tick(gpointer p) {
@@ -948,6 +966,19 @@ gboolean on_tick(gpointer p) {
     arrange(v);                                // the layout settings may have changed meanwhile
     if (v->pending == 0) refresh(v);           // never two on the way
     return G_SOURCE_CONTINUE;
+}
+
+// A method for some torrents (`more` adds its other arguments), then the list again.
+void change(View *v, const char *method, const std::vector<int64_t> &ids, const std::function<void(JsonBuilder *)> &more = {}) {
+    if (ids.empty()) return;
+    std::string body = request(method, [&](JsonBuilder *b) {
+        json_builder_set_member_name(b, "ids");
+        json_builder_begin_array(b);
+        for (int64_t id : ids) json_builder_add_int_value(b, id);
+        json_builder_end_array(b);
+        if (more) more(b);
+    });
+    call(v, body, [](View *w, JsonObject *) { refresh(w); });
 }
 
 std::vector<int64_t> selected_ids(View *v) {
@@ -958,22 +989,6 @@ std::vector<int64_t> selected_ids(View *v) {
     return ids;
 }
 
-// torrent-start / torrent-stop / torrent-verify / torrent-remove on the selected torrents.
-void act(View *v, const char *method, const std::vector<int64_t> &ids, bool with_data = false) {
-    if (ids.empty()) return;
-    std::string body = request(method, [&](JsonBuilder *b) {
-        json_builder_set_member_name(b, "ids");
-        json_builder_begin_array(b);
-        for (int64_t id : ids) json_builder_add_int_value(b, id);
-        json_builder_end_array(b);
-        if (with_data) {
-            json_builder_set_member_name(b, "delete-local-data");
-            json_builder_add_boolean_value(b, TRUE);
-        }
-    });
-    call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
-}
-
 void toggle_pause(View *v) {
     std::vector<int64_t> start;
     std::vector<int64_t> stop;
@@ -982,8 +997,8 @@ void toggle_pause(View *v) {
         if (it == v->rows.end()) continue;
         (it->second.status == 0 ? start : stop).push_back(id);
     }
-    act(v, "torrent-start", start);
-    act(v, "torrent-stop", stop);
+    change(v, "torrent-start", start);
+    change(v, "torrent-stop", stop);
 }
 
 void ask_remove(View *v) {
@@ -996,8 +1011,11 @@ void ask_remove(View *v) {
     ++v->pending;
     fileops::ask(v->panel->window(), "Remove torrents", q, {"Cancel", "Remove", "Remove with data"}, 0, 0,
                  [v, ids](int answer) {
-                     if (!v->dead && answer == 1) act(v, "torrent-remove", ids);
-                     if (!v->dead && answer == 2) act(v, "torrent-remove", ids, true);
+                     if (!v->dead && answer > 0)
+                         change(v, "torrent-remove", ids, [answer](JsonBuilder *b) {
+                             json_builder_set_member_name(b, "delete-local-data");
+                             json_builder_add_boolean_value(b, answer == 2);
+                         });
                      --v->pending;
                      release(v);
                  });
@@ -1013,7 +1031,16 @@ void open_selected(View *v) {
     g_open_dir(v->panel, path);
 }
 
-void ask_magnet(View *v, const std::string &initial);
+void ask_magnet(View *v, const std::string &initial) {
+    GtkWindow *win = v->panel->window();
+    fileops::prompt_text(win, "Add torrent", "Magnet link or address of a .torrent file:", initial.c_str(),
+                         [win](const std::string &link) {
+                             if (link.empty()) return;
+                             add_link(link, win, [win](bool ok, const std::string &msg) {
+                                 if (!ok) fileops::show_message(win, "Torrent not added", msg);
+                             });
+                         });
+}
 
 // + : a magnet link in the clipboard is offered in the field (Enter adds it)
 void add_magnet(View *v) {
@@ -1029,21 +1056,10 @@ void add_magnet(View *v) {
         bool link = g_str_has_prefix(s.c_str(), "magnet:") ||
                     ((g_str_has_prefix(s.c_str(), "http://") || g_str_has_prefix(s.c_str(), "https://")) &&
                      g_str_has_suffix(s.c_str(), ".torrent"));
-        if (v->dead) { --v->pending; release(v); return; }
-        ask_magnet(v, link ? s : "");
+        --v->pending;
+        if (v->dead) release(v);
+        else ask_magnet(v, link ? s : "");
     }, v);
-}
-
-void ask_magnet(View *v, const std::string &initial) {
-    --v->pending;                                      // of the clipboard: the list goes on while the window is open
-    GtkWindow *win = v->panel->window();
-    fileops::prompt_text(win, "Add torrent", "Magnet link or address of a .torrent file:", initial.c_str(),
-                         [win](const std::string &link) {
-                             if (link.empty()) return;
-                             add_link(link, win, [win](bool ok, const std::string &msg) {
-                                 if (!ok) fileops::show_message(win, "Torrent not added", msg);
-                             });
-                         });
 }
 
 gboolean on_key(GtkEventControllerKey *, guint key, guint, GdkModifierType mods, gpointer p) {
@@ -1077,8 +1093,8 @@ void on_btn_reload(GtkButton *, gpointer p) {
     gtk_label_set_text(GTK_LABEL(v->title), "Torrents  ·  connecting…");
     if (v->pending == 0) refresh(v);
 }
-void on_btn_start(GtkButton *, gpointer p) { act(static_cast<View *>(p), "torrent-start", selected_ids(static_cast<View *>(p))); }
-void on_btn_stop(GtkButton *, gpointer p) { act(static_cast<View *>(p), "torrent-stop", selected_ids(static_cast<View *>(p))); }
+void on_btn_start(GtkButton *, gpointer p) { auto *v = static_cast<View *>(p); change(v, "torrent-start", selected_ids(v)); }
+void on_btn_stop(GtkButton *, gpointer p) { auto *v = static_cast<View *>(p); change(v, "torrent-stop", selected_ids(v)); }
 void on_btn_remove(GtkButton *, gpointer p) { ask_remove(static_cast<View *>(p)); }
 void on_btn_folder(GtkButton *, gpointer p) { static_cast<View *>(p)->panel->close_chat(); }
 void on_row_activated(GtkListBox *, GtkListBoxRow *, gpointer p) { open_selected(static_cast<View *>(p)); }
@@ -1091,29 +1107,22 @@ struct MenuItem {
 // Priority of the selected torrents: torrent-set bandwidthPriority (1 high, 0 normal, -1 low): the higher ones get
 // more of the line.
 void set_priority(View *v, int prio) {
-    std::vector<int64_t> ids = selected_ids(v);
-    if (ids.empty()) return;
-    std::string body = request("torrent-set", [&](JsonBuilder *b) {
-        json_builder_set_member_name(b, "ids");
-        json_builder_begin_array(b);
-        for (int64_t id : ids) json_builder_add_int_value(b, id);
-        json_builder_end_array(b);
+    change(v, "torrent-set", selected_ids(v), [prio](JsonBuilder *b) {
         json_builder_set_member_name(b, "bandwidthPriority");
         json_builder_add_int_value(b, prio);
     });
-    call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
 }
 
 const MenuItem kMenu[] = {
-    {"Resume", [](View *v) { act(v, "torrent-start", selected_ids(v)); }},
-    {"Pause", [](View *v) { act(v, "torrent-stop", selected_ids(v)); }},
+    {"Resume", [](View *v) { change(v, "torrent-start", selected_ids(v)); }},
+    {"Pause", [](View *v) { change(v, "torrent-stop", selected_ids(v)); }},
     {"Choose files…", [](View *v) {
         std::vector<int64_t> ids = selected_ids(v);
         if (!ids.empty()) choose_files(v->panel->window(), v->rows[ids[0]].hash);
     }},
     // Transmission reads the downloaded files again and compares them with the torrent (a damaged or moved file:
     // the missing parts download again)
-    {"Verify local data", [](View *v) { act(v, "torrent-verify", selected_ids(v)); }},
+    {"Verify local data", [](View *v) { change(v, "torrent-verify", selected_ids(v)); }},
     {"Priority: High", [](View *v) { set_priority(v, 1); }},
     {"Priority: Normal", [](View *v) { set_priority(v, 0); }},
     {"Priority: Low", [](View *v) { set_priority(v, -1); }},
@@ -1122,17 +1131,12 @@ const MenuItem kMenu[] = {
         std::vector<int64_t> ids = selected_ids(v);
         if (ids.empty()) return;
         const Row &r = v->rows[ids[0]];
-        GdkRectangle at{static_cast<int>(v->menu_x), static_cast<int>(v->menu_y), 1, 1};
         std::string title = ids.size() == 1 ? "Speed limit of this torrent"
                                             : "Speed limit of " + std::to_string(ids.size()) + " torrents";
-        limits_popover(v->list, &at, title.c_str(), "0 = no limit", r.dl_limited ? r.dl_limit : 0,
+        limits_popover(v->body, &v->menu_at, title.c_str(), "0 = no limit", r.dl_limited ? r.dl_limit : 0,
                        r.ul_limited ? r.ul_limit : 0, [v, ids](int64_t d, int64_t u) {
             if (v->dead) return;
-            std::string body = request("torrent-set", [&](JsonBuilder *b) {
-                json_builder_set_member_name(b, "ids");
-                json_builder_begin_array(b);
-                for (int64_t id : ids) json_builder_add_int_value(b, id);
-                json_builder_end_array(b);
+            change(v, "torrent-set", ids, [d, u](JsonBuilder *b) {
                 json_builder_set_member_name(b, "downloadLimited");
                 json_builder_add_boolean_value(b, d > 0);
                 json_builder_set_member_name(b, "downloadLimit");
@@ -1142,7 +1146,6 @@ const MenuItem kMenu[] = {
                 json_builder_set_member_name(b, "uploadLimit");
                 json_builder_add_int_value(b, u);
             });
-            call(v, body, [](View *w, JsonObject *, const std::string &) { refresh(w); });
         });
     }},
     {"Open folder", [](View *v) { open_selected(v); }},
@@ -1161,8 +1164,10 @@ void on_right_click(GtkGestureClick *g, int, double x, double y, gpointer p) {
     GtkListBoxRow *row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(v->list), static_cast<int>(y));
     if (!row) return;
     gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
-    v->menu_x = x;
-    v->menu_y = y;
+    // the menu hangs on the box round the list: a list box with a child that is no row never ends its own destruction
+    graphene_point_t in{static_cast<float>(x), static_cast<float>(y)}, out;
+    if (!gtk_widget_compute_point(v->list, v->body, &in, &out)) return;
+    v->menu_at = {static_cast<int>(out.x), static_cast<int>(out.y), 1, 1};
     if (!gtk_list_box_row_is_selected(row)) {
         gtk_list_box_unselect_all(GTK_LIST_BOX(v->list));
         gtk_list_box_select_row(GTK_LIST_BOX(v->list), row);
@@ -1180,20 +1185,11 @@ void on_right_click(GtkGestureClick *g, int, double x, double y, gpointer p) {
     gtk_popover_set_child(GTK_POPOVER(pop), box);
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_widget_set_halign(pop, GTK_ALIGN_START);
-    gtk_widget_set_parent(pop, v->list);
-    GdkRectangle at{static_cast<int>(x), static_cast<int>(y), 1, 1};
-    gtk_popover_set_pointing_to(GTK_POPOVER(pop), &at);
-    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *pp, gpointer) {
-        // unparented after the click on its item has run
-        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer w) -> gboolean {
-            gtk_widget_unparent(GTK_WIDGET(w));
-            g_object_unref(w);
-            return G_SOURCE_REMOVE;
-        }, g_object_ref(pp), nullptr);
-    }), nullptr);
+    gtk_widget_set_parent(pop, v->body);
+    gtk_popover_set_pointing_to(GTK_POPOVER(pop), &v->menu_at);
+    unparent_when_closed(pop);
     gtk_popover_popup(GTK_POPOVER(pop));
 }
-
 
 void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
@@ -1299,7 +1295,7 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
                     json_builder_set_member_name(b, "alt-speed-up");
                     json_builder_add_int_value(b, u);
                 });
-                call(v, body, [](View *w, JsonObject *, const std::string &) { read_turtle(w); });
+                call(v, body, [](View *w, JsonObject *) { read_turtle(w); });
             });
         }), v);
         gtk_widget_add_controller(v->turtle, GTK_EVENT_CONTROLLER(rc));
@@ -1312,7 +1308,7 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
             json_builder_set_member_name(jb, "alt-speed-enabled");
             json_builder_add_boolean_value(jb, on);
         });
-        call(v, body, [](View *w, JsonObject *, const std::string &) { read_turtle(w); });
+        call(v, body, [](View *w, JsonObject *) { read_turtle(w); });
     }), v);
     gtk_box_append(GTK_BOX(head), v->turtle);
     gtk_box_append(GTK_BOX(head), head_button("opusfm-refresh-symbolic", "Connect again (reads the address and the password again)", G_CALLBACK(on_btn_reload), v));
@@ -1405,7 +1401,6 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     g_signal_connect(v->root, "destroy", G_CALLBACK(on_destroy), v);
     panel->set_chat_title("Torrents");
     refresh(v);
-    read_turtle(v);                                    // the turtle button as Transmission has it
     v->timer = g_timeout_add_seconds(2, on_tick, v);
     return v->root;
 }
@@ -1418,23 +1413,6 @@ void remove_selected(FilePanel *tab) {
 // ---- a link without a tab
 
 namespace {
-
-SoupMessage *link_message(const std::string &body) {
-    SoupMessage *msg = soup_message_new("POST", g_url.c_str());
-    if (!msg) return nullptr;
-    SoupMessageHeaders *h = soup_message_get_request_headers(msg);
-    if (!g_session_id.empty()) soup_message_headers_replace(h, "X-Transmission-Session-Id", g_session_id.c_str());
-    if (!g_user.empty() || !g_pass.empty()) {
-        std::string up = g_user + ":" + g_pass;
-        gchar *b64 = g_base64_encode(reinterpret_cast<const guchar *>(up.data()), up.size());
-        soup_message_headers_replace(h, "Authorization", (std::string("Basic ") + b64).c_str());
-        g_free(b64);
-    }
-    GBytes *b = g_bytes_new(body.data(), body.size());
-    soup_message_set_request_body_from_bytes(msg, "application/json", b);
-    g_bytes_unref(b);
-    return msg;
-}
 
 // A magnet / the address of a .torrent: Transmission fetches it ("filename"). A .torrent file on this computer
 // (a path or file://, e.g. downloaded by Firefox and handed over): its contents go along ("metainfo"), so a
@@ -1472,37 +1450,14 @@ std::string link_body(const std::string &link, bool choose) {
     });
 }
 
-// The answer of torrent-add: ok + "Added: name" / "Already there: name", or why not.
-bool link_result(guint code, GBytes *reply, std::string *msg) {
-    if (code == 401) { *msg = "Transmission refused the password (Settings → Services)."; return false; }
-    if (code != 200 || !reply) { *msg = "Transmission did not answer (is it running? Settings → Services)."; return false; }
-    JsonParser *p = json_parser_new();
-    bool ok = false;
-    gsize n = 0;
-    const char *data = static_cast<const char *>(g_bytes_get_data(reply, &n));
-    if (json_parser_load_from_data(p, data, static_cast<gssize>(n), nullptr)) {
-        JsonObject *o = json_node_get_object(json_parser_get_root(p));
-        const char *res = o && json_object_has_member(o, "result") ? json_object_get_string_member(o, "result") : nullptr;
-        if (res && g_strcmp0(res, "success") == 0) {
-            ok = true;
-            JsonObject *a = json_object_has_member(o, "arguments") ? json_object_get_object_member(o, "arguments") : nullptr;
-            const char *key = a && json_object_has_member(a, "torrent-added") ? "torrent-added"
-                            : a && json_object_has_member(a, "torrent-duplicate") ? "torrent-duplicate" : nullptr;
-            std::string name;
-            if (key) {
-                JsonObject *t = json_object_get_object_member(a, key);
-                if (t && json_object_has_member(t, "name")) name = json_object_get_string_member(t, "name");
-            }
-            *msg = std::string(key && g_str_equal(key, "torrent-duplicate") ? "Already in Transmission" : "Added to Transmission") +
-                   (name.empty() ? "." : ": " + name);
-        } else {
-            *msg = std::string("Transmission: ") + (res ? res : "no answer");
-        }
-    } else {
-        *msg = "Transmission gave an answer that is not JSON.";
-    }
-    g_object_unref(p);
-    return ok;
+// What torrent-add did, from its arguments; *hash = the torrent (a new one only).
+std::string added_message(JsonObject *args, std::string *hash, std::string *name) {
+    bool dup = args && json_object_has_member(args, "torrent-duplicate");
+    const char *key = dup ? "torrent-duplicate" : "torrent-added";
+    JsonObject *t = args && json_object_has_member(args, key) ? json_object_get_object_member(args, key) : nullptr;
+    *name = t ? json_object_get_string_member_with_default(t, "name", "") : "";
+    *hash = t && !dup ? json_object_get_string_member_with_default(t, "hashString", "") : "";
+    return std::string(dup ? "Already in Transmission" : "Added to Transmission") + (name->empty() ? "." : ": " + *name);
 }
 
 }  // namespace
@@ -1510,70 +1465,6 @@ bool link_result(guint code, GBytes *reply, std::string *msg) {
 // ---- adding a torrent: which of its files to download (the window "Choose what to download")
 
 namespace {
-
-// A request without a tab: cb(arguments, "") or cb(nullptr, what went wrong), on the main thread.
-using RpcDone = std::function<void(JsonObject *args, const std::string &problem)>;
-struct Rpc {
-    std::string body;
-    RpcDone done;
-    SoupMessage *msg = nullptr;
-    bool retried = false;
-};
-
-void rpc_send(Rpc *r);
-
-void rpc_reply(GObject *src, GAsyncResult *res, gpointer p) {
-    auto *r = static_cast<Rpc *>(p);
-    GBytes *reply = soup_session_send_and_read_finish(SOUP_SESSION(src), res, nullptr);
-    guint code = soup_message_get_status(r->msg);
-    if (code == 409 && !r->retried) {                     // the session id first, then the same again
-        const char *id = soup_message_headers_get_one(soup_message_get_response_headers(r->msg), "X-Transmission-Session-Id");
-        if (id) g_session_id = id;
-        if (reply) g_bytes_unref(reply);
-        g_object_unref(r->msg);
-        r->msg = nullptr;
-        r->retried = true;
-        rpc_send(r);
-        return;
-    }
-    std::string problem;
-    JsonParser *parser = json_parser_new();
-    JsonObject *args = nullptr;
-    if (code == 401) {
-        problem = "Transmission refused the password (Settings → Services).";
-    } else if (code != 200 || !reply) {
-        problem = "Transmission did not answer (is it running? Settings → Services).";
-    } else {
-        gsize n = 0;
-        const char *data = static_cast<const char *>(g_bytes_get_data(reply, &n));
-        JsonNode *root = json_parser_load_from_data(parser, data, static_cast<gssize>(n), nullptr) ? json_parser_get_root(parser) : nullptr;
-        if (!root || !JSON_NODE_HOLDS_OBJECT(root)) {
-            problem = "Transmission gave an answer that is not JSON.";
-        } else {
-            JsonObject *o = json_node_get_object(root);
-            std::string result = json_object_get_string_member_with_default(o, "result", "no answer");
-            if (result != "success") problem = "Transmission: " + result;
-            else if (json_object_has_member(o, "arguments")) args = json_object_get_object_member(o, "arguments");
-        }
-    }
-    if (reply) g_bytes_unref(reply);
-    if (r->done) r->done(problem.empty() ? args : nullptr, problem);
-    g_object_unref(parser);
-    g_object_unref(r->msg);
-    delete r;
-}
-
-void rpc_send(Rpc *r) {
-    r->msg = link_message(r->body);
-    if (!r->msg) {
-        if (r->done) r->done(nullptr, "Not a valid address of Transmission (Settings → Services).");
-        delete r;
-        return;
-    }
-    soup_session_send_and_read_async(session(), r->msg, G_PRIORITY_DEFAULT, nullptr, rpc_reply, r);
-}
-
-void rpc(const std::string &body, RpcDone done) { rpc_send(new Rpc{body, std::move(done)}); }
 
 void add_ids(JsonBuilder *b, const std::string &hash) {
     json_builder_set_member_name(b, "ids");
@@ -1616,8 +1507,6 @@ struct Chooser {
     ~Chooser() { if (parent) g_object_unref(parent); }
 };
 using Ch = std::shared_ptr<Chooser>;
-
-void ch_files(const Ch &c);
 
 void ch_close(const Ch &c) {
     c->over = true;
@@ -1730,6 +1619,7 @@ void ch_item_unbind(GtkSignalListItemFactory *, GObject *o, gpointer p) {
 
 void ch_error(const Ch &c, const std::string &problem) {
     if (!c->win) return;
+    c->over = false;                              // Download can be pressed again
     gtk_label_set_text(GTK_LABEL(c->info), problem.c_str());
     gtk_widget_set_sensitive(c->win, TRUE);
 }
@@ -1997,12 +1887,13 @@ JsonObject *ch_torrent(JsonObject *args) {
 void ch_files(const Ch &c) {
     rpc(ch_query(c->hash, true), [c](JsonObject *args, const std::string &problem) {
         if (c->over) return;
+        if (!problem.empty()) { ch_finish(c, false, problem); return; }   // never start it without the choice
         JsonObject *t = ch_torrent(args);
         JsonArray *files = t && json_object_has_member(t, "files") ? json_object_get_array_member(t, "files") : nullptr;
         guint n = files ? json_array_get_length(files) : 0;
         if (t) c->name = json_object_get_string_member_with_default(t, "name", c->name.c_str());
         if (!c->fresh && n == 0) {
-            ch_finish(c, false, !problem.empty() ? problem : "The list of files is not known yet (a magnet link still looking for it).");
+            ch_finish(c, false, "The list of files is not known yet (a magnet link still looking for it).");
             return;
         }
         if (c->fresh && n <= 1) {
@@ -2043,13 +1934,8 @@ void add_chosen(GtkWindow *parent, const std::string &body, bool magnet, AddDone
     c->done = std::move(done);
     rpc(body, [c](JsonObject *a, const std::string &problem) {
         if (!problem.empty()) { ch_finish(c, false, problem); return; }
-        bool dup = a && json_object_has_member(a, "torrent-duplicate");
-        const char *key = dup ? "torrent-duplicate" : "torrent-added";
-        JsonObject *t = a && json_object_has_member(a, key) ? json_object_get_object_member(a, key) : nullptr;
-        if (!t) { ch_finish(c, false, "Transmission did not say what it added."); return; }
-        c->name = json_object_get_string_member_with_default(t, "name", "");
-        c->hash = json_object_get_string_member_with_default(t, "hashString", "");
-        if (dup) { ch_finish(c, true, "Already in Transmission" + (c->name.empty() ? std::string(".") : ": " + c->name)); return; }
+        std::string said = added_message(a, &c->hash, &c->name);
+        if (c->hash.empty()) { ch_finish(c, true, said); return; }       // there already
         if (!c->magnet) { ch_files(c); return; }
         ch_window(c);
         c->timer = g_timeout_add_full(G_PRIORITY_DEFAULT, 500, ch_poll, new Ch(c), +[](gpointer p) { delete static_cast<Ch *>(p); });
@@ -2095,25 +1981,32 @@ void add_link(const std::string &link, GtkWindow *parent, std::function<void(boo
 
 bool add_link_sync(const std::string &link, std::string *msg) {
     std::string body = link_body(link, false);
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        SoupMessage *m = link_message(body);
-        if (!m) { *msg = "Not a valid address of Transmission (Settings → Services)."; return false; }
-        GBytes *reply = soup_session_send_and_read(session(), m, nullptr, nullptr);
-        guint code = soup_message_get_status(m);
-        if (code == 409 && attempt == 0) {
-            const char *id = soup_message_headers_get_one(soup_message_get_response_headers(m), "X-Transmission-Session-Id");
-            if (id) g_session_id = id;
-            if (reply) g_bytes_unref(reply);
-            g_object_unref(m);
-            continue;
-        }
-        bool ok = link_result(code, reply, msg);
-        if (reply) g_bytes_unref(reply);
-        g_object_unref(m);
-        return ok;
+    SoupMessage *m = nullptr;
+    GBytes *reply = nullptr;
+    GError *err = nullptr;
+    auto ask = [&] {
+        m = new_message(body);
+        if (m) reply = soup_session_send_and_read(session(), m, nullptr, &err);
+        return m != nullptr;
+    };
+    auto drop = [&] {
+        g_clear_error(&err);
+        g_clear_pointer(&reply, g_bytes_unref);
+        g_clear_object(&m);
+    };
+    if (!ask()) { *msg = problem_text(kBadAddress); return false; }
+    if (!err && new_session(m)) {                        // the session id first, then the same again
+        drop();
+        ask();
     }
-    *msg = "Transmission did not accept the session.";
-    return false;
+    JsonParser *parser = json_parser_new();
+    JsonObject *args = read_answer(m, reply, err, parser, msg);
+    bool ok = msg->empty();
+    std::string hash, name;
+    if (ok) *msg = added_message(args, &hash, &name);
+    g_object_unref(parser);
+    drop();
+    return ok;
 }
 
 // Fit Columns on a Torrents tab: every column as wide as its longest text (or its title with the sort arrow).
