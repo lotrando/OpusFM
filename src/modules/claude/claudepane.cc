@@ -365,6 +365,7 @@ struct Message { std::string text; std::vector<std::string> files; std::string u
 
 struct View {
     FilePanel *panel = nullptr;
+    gint64 context = 0, context_max = 0;           // tokens the conversation takes now / Claude's limit (0 = not known)
     std::string dir, model, perm;                  // perm: the permission mode of this tab
     GtkWidget *root = nullptr, *title = nullptr, *list = nullptr, *scroll = nullptr, *input = nullptr;
     GtkWidget *send = nullptr, *stop = nullptr, *busy = nullptr, *busy_label = nullptr, *chips = nullptr;
@@ -605,6 +606,18 @@ void update_status(View *v, const std::string &what = "") {
     std::string t = v->busy_now ? (what.empty() ? std::string("Claude is working…") : what) : std::string("Ready");
     if (!v->attach.empty())
         t += "  ·  " + std::to_string(v->attach.size()) + (v->attach.size() == 1 ? " file" : " files") + " to send";
+    if (v->context > 0) {                         // like VS Code: how full Claude's memory of this conversation is
+        auto k = [](gint64 n) {                   // 999 · 45k · 1M · 1.5M
+            if (n >= 999500) {
+                gint64 t = (n + 50000) / 100000;  // in tenths of a million
+                return std::to_string(t / 10) + (t % 10 ? "." + std::to_string(t % 10) : std::string()) + "M";
+            }
+            return n >= 1000 ? std::to_string((n + 500) / 1000) + "k" : std::to_string(n);
+        };
+        t += "  ·  Context " + k(v->context);
+        if (v->context_max > 0)
+            t += " / " + k(v->context_max) + " (" + std::to_string(v->context * 100 / v->context_max) + " %)";
+    }
     t += "  ·  " + v->dir;
     gtk_label_set_text(GTK_LABEL(v->status), t.c_str());
 }
@@ -1189,6 +1202,13 @@ void handle_line(View *v, const std::string &line) {
                 if (const char *t = jstr(d, "text")) stream_delta(v, t);
         }
     } else if (!strcmp(type, "assistant") && !parent) {
+        // what this answer was given and wrote = what the conversation takes now
+        if (JsonObject *u = jobj(jobj(o, "message"), "usage")) {
+            gint64 n = 0;
+            for (const char *k : {"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"})
+                if (json_object_has_member(u, k)) n += json_object_get_int_member(u, k);
+            if (n > 0) { v->context = n; update_status(v, gtk_label_get_text(GTK_LABEL(v->busy_label))); }
+        }
         JsonArray *content = jarr(jobj(o, "message"), "content");
         for (guint i = 0; content && i < json_array_get_length(content); ++i) {
             JsonObject *b = json_array_get_object_element(content, i);
@@ -1222,6 +1242,15 @@ void handle_line(View *v, const std::string &line) {
     } else if (!strcmp(type, "control_request")) {
         control_request(v, o);
     } else if (!strcmp(type, "result")) {
+        if (JsonObject *mu = jobj(o, "modelUsage")) {        // the limit of the model that answered
+            GList *names = json_object_get_members(mu);
+            for (GList *i = names; i; i = i->next) {
+                JsonObject *m = jobj(mu, static_cast<const char *>(i->data));
+                if (m && json_object_has_member(m, "contextWindow"))
+                    v->context_max = std::max(v->context_max, json_object_get_int_member(m, "contextWindow"));
+            }
+            g_list_free(names);
+        }
         result(v, o);
     }
     g_object_unref(p);
@@ -1455,6 +1484,7 @@ void new_conversation(View *v) {
     for (Ask *a : v->asks) delete a;
     v->asks.clear();
     v->session.clear();
+    v->context = 0;
     v->tools.clear();
     v->always.clear();
     end_stream(v);
@@ -1555,6 +1585,7 @@ std::vector<Past> past_conversations(const std::string &dir) {
 void open_conversation(View *v, const std::string &id) {
     new_conversation(v);
     v->session = id;                               // the next message goes on with --resume <id>
+    v->context = 0;                                // known again with the next answer
     gchar *data = nullptr;
     if (!g_file_get_contents((projects_dir(v->dir) + "/" + id + ".jsonl").c_str(), &data, nullptr, nullptr)) {
         add_row(v, note("This conversation cannot be read.", "claude-error"));
