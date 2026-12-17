@@ -5057,8 +5057,13 @@ void apply_ui_css() {
             // the path line too (the arrows, the history, the address): lower with the rows; the heads of the module
             // tabs measure it (path_row_height), so they follow
             std::string ph = std::to_string(pad == 1 ? 22 : 26);
-            css += ".pane .path-row button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n"
-                   ".pane .path-row entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
+            // the heads of the module tabs stand in its place: their buttons, fields and drop-downs as low as its own
+            for (const char *row : {".pane .path-row", ".pane .torrent-head", ".pane .gh-head", ".pane .tox-head",
+                                    ".pane .apps-head", ".pane .claude-head"})
+                css += std::string(row) + " button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n" +
+                       row + " entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
+            css += ".pane .tox-head { padding-top: 0; padding-bottom: 0; }\n"
+                   ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn { padding: 0 10px; }\n";
             // the title bar of the dialogs (dlgframe: Settings, Copy, Rename …) lower too; its round ✕ held it high
             if (pad == 1)
                 css += "headerbar.dlg-header { min-height: 26px; }\n"
