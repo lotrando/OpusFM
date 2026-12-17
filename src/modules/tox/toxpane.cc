@@ -96,6 +96,7 @@ struct Svc {
     tc::CallState prev = tc::CallState::Idle;
     int64_t call_started_ms = 0;
     bool local_action = false;
+    int ringing = -1;                    // the contact whose call rings now (Tox forgets it when the call ends)
     guint pump = 0, clock = 0;
     GtkWidget *clock_label = nullptr;
     std::function<void(FilePanel *, const std::string &)> reveal;
@@ -1069,6 +1070,11 @@ GtkWidget *bubble(View *v, const tc::HistoryEntry &e, uint64_t uid = 0, uint64_t
         gtk_label_set_selectable(GTK_LABEL(t), TRUE);
         gtk_box_append(GTK_BOX(b), t);
         if (previews) attach_link_preview(b, e.text);
+    } else if (e.kind == tc::HistoryEntry::Kind::Call) {          // a missed call: the phone of the call buttons
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_box_append(GTK_BOX(row), icon("call"));
+        gtk_box_append(GTK_BOX(row), label(e.text));
+        gtk_box_append(GTK_BOX(b), row);
     } else {
         if (e.kind == tc::HistoryEntry::Kind::Image && !running && e.file_state == tc::HistoryEntry::FileState::Ok &&
             !e.path.empty())
@@ -1702,7 +1708,8 @@ void fill_contacts(View *v) {
         std::string st = std::to_string(fr.size()) + (fr.size() == 1 ? " contact" : " contacts") + "  ·  " +
                          std::to_string(online) + " online";
         if (newest && who) {
-            std::string text = newest->kind == tc::HistoryEntry::Kind::Text ? newest->text : "File: " + newest->text;
+            std::string text = newest->kind == tc::HistoryEntry::Kind::Text || newest->kind == tc::HistoryEntry::Kind::Call
+                                   ? newest->text : "File: " + newest->text;
             for (char &ch : text) if (ch == '\n') ch = ' ';
             st += "  ·  last: " + std::string(newest->outgoing ? "you → " + name_of(*who) : name_of(*who)) + ": " + text +
                   "  (" + fmt_time(newest->ts) + ")";
@@ -2051,11 +2058,14 @@ void rebuild(View *v) {
 
 // ---- events from Tox ---------------------------------------------------------------------------------
 
-void on_message(uint32_t id, const std::string &raw) {
+// A line from the contact into its conversation (a message, a missed call): stored, shown, counted as unread and
+// announced when the conversation is not in sight.
+void incoming_line(uint32_t id, const std::string &text, bool missed_call = false) {
     Svc &s = S();
     tc::HistoryEntry e;
     e.ts = static_cast<int64_t>(time(nullptr));
-    e.text = valid_utf8(raw);
+    e.text = text;
+    if (missed_call) e.kind = tc::HistoryEntry::Kind::Call;
     std::string pk = pk_of(id);
     s.hist->append(pk, e);
     s.typing[id] = false;
@@ -2067,9 +2077,15 @@ void on_message(uint32_t id, const std::string &raw) {
         }
     if (!watching(id)) {
         s.unread[id]++;
-        notify("tox-msg-" + std::to_string(id), name_of(s.core->friend_info(id)), e.text);
+        const std::string name = name_of(s.core->friend_info(id));
+        if (missed_call) notify("tox-call-missed", "Tox: missed call", name);
+        else notify("tox-msg-" + std::to_string(id), name, e.text);
     }
     refresh_contacts();
+}
+
+void on_message(uint32_t id, const std::string &text) {
+    incoming_line(id, text);
 }
 
 void on_receipt(uint32_t id, uint32_t receipt) {
@@ -2208,6 +2224,7 @@ void on_call_changed() {
     switch (st) {
     case tc::CallState::Incoming: {
         s.local_action = false;
+        s.ringing = s.core->call_friend();
         s.audio->start_ring();
         if (s.raise) s.raise();
         notify("tox-call", name_of(s.core->friend_info(static_cast<uint32_t>(s.core->call_friend()))),
@@ -2241,8 +2258,9 @@ void on_call_changed() {
         s.audio->stop();
         stop_call_timers();
         if (GApplication *app = g_application_get_default()) g_application_withdraw_notification(app, "tox-call");
-        if (prev == tc::CallState::Incoming && !s.local_action)
-            notify("tox-call-missed", "Tox: missed call", name_of(s.core->friend_info(static_cast<uint32_t>(s.core->call_friend()))));
+        if (prev == tc::CallState::Incoming && !s.local_action && s.ringing >= 0)   // also kept in the conversation
+            incoming_line(static_cast<uint32_t>(s.ringing), "Missed call", true);
+        s.ringing = -1;
         s.local_action = false;
         break;
     }

@@ -50,7 +50,7 @@ inline std::string valid_utf8(const std::string& s) {
 }
 
 struct HistoryEntry {
-    enum class Kind { Text, Image, File };
+    enum class Kind { Text, Image, File, Call };   // Call: a missed call (older versions show its text)
     enum class FileState { Ok, Failed, Canceled };
 
     int64_t ts = 0;
@@ -78,9 +78,10 @@ public:
         std::string flags = e.outgoing ? "o" : "i";
         if (e.kind == HistoryEntry::Kind::Image) flags += "|I";
         else if (e.kind == HistoryEntry::Kind::File) flags += "|F";
+        else if (e.kind == HistoryEntry::Kind::Call) flags += "|C";
         if (e.mid) flags += "#" + std::to_string(e.mid);
         std::string payload = e.text;
-        if (e.kind != HistoryEntry::Kind::Text) {
+        if (e.kind == HistoryEntry::Kind::Image || e.kind == HistoryEntry::Kind::File) {
             payload = e.path + "\n" + std::to_string(e.size) + "\n" + e.text + "\n" +
                       std::to_string(static_cast<int>(e.file_state)) + "\n" + e.note;
         }
@@ -116,13 +117,14 @@ public:
             size_t i = 1;
             if (i + 1 < flags.size() && flags[i] == '|') {
                 e.kind = flags[i + 1] == 'I' ? HistoryEntry::Kind::Image
-                         : flags[i + 1] == 'F' ? HistoryEntry::Kind::File : HistoryEntry::Kind::Text;
+                         : flags[i + 1] == 'F' ? HistoryEntry::Kind::File
+                         : flags[i + 1] == 'C' ? HistoryEntry::Kind::Call : HistoryEntry::Kind::Text;
                 i += 2;
             }
             if (i < flags.size() && flags[i] == '#') {
                 try { e.mid = std::stoull(flags.substr(i + 1)); } catch (...) {}
             }
-            if (e.kind == HistoryEntry::Kind::Text) {
+            if (e.kind == HistoryEntry::Kind::Text || e.kind == HistoryEntry::Kind::Call) {
                 e.text = payload;
             } else {
                 std::vector<std::string> f = split_lines(payload);
