@@ -762,11 +762,11 @@ jen se na ni přepne (*Open places in a new tab* vypnuto: v aktuální záložce
 - **Přetažení** tlačítka na jiné místo je prohodí, **s Ctrl** se tlačítko zkopíruje.
 - Nahoře se nastaví počet **řádků, sloupců a bank**.
 - **Button set** (sada tlačítek, horní řádek) přepíná hotové sady: *Simple* (jedna banka 4 × 8, sada nového
-  uživatele), *By category* (podle kategorií), *By Author* (autorovy vlastní banky, 7 × 10) a *Mine* (moje).
-  Vlastní banky se před výběrem jiné sady uloží do `buttons-mine.conf`, takže *Mine* je vrátí; úprava tlačítka
-  hotové sady z ní udělá Mine. Sada s sebou přinese i písma: *Simple* systémová, *By Author* autorova (Roboto
-  Condensed pro seznamy, tlačítka, záložky a spodní lištu, JetBrains Mono pro editor; USE flag `fonts`; nenainstalované
-  písmo nahradí systémové), *Mine* ta uložená s ní; *By category* je nechá. Settings → Look → *All fonts at once*
+  uživatele), *By Author* (autorovy vlastní banky, 7 × 10) a *Custom* (vlastní).
+  Vlastní banky se před výběrem jiné sady uloží do `buttons-mine.conf`, takže *Custom* je vrátí; úprava tlačítka
+  hotové sady z ní udělá Custom. Sada s sebou přinese i písma: *Simple* i *By Author* úzké (Roboto
+  Condensed pro seznamy, tlačítka, záložky a spodní lištu, JetBrains Mono pro editor; *Simple* 11 px, *By Author* 12 px; USE flag `fonts`, zapnutý ve výchozím stavu; nenainstalované
+  písmo nahradí systémové), *Custom* ta uložená s ní. Settings → Look → *All fonts at once*
   nastaví jedno písmo pro seznamy, tlačítka, záložky a spodní lištu najednou (neproporcionální písmo editoru zůstane).
 - Funkce `buttons_editor` otevře tuhle stránku z tlačítka ve vlastním okně (parametr: velikost, např. `1400x1000`; prázdný = 2100x1310, na menší obrazovce menší).
 - **Find** (v horním řádku vedle bank): hledá popisek nebo funkci ve všech bankách i ve sloupci cest. Nalezená tlačítka mají zelený

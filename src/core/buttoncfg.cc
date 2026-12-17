@@ -168,11 +168,11 @@ selected=rgba(53,132,228,0.35)
 selected_text=rgb(245,194,17)
 cursor=rgba(53,132,228,0.35)
 active=rgb(153,193,241)
-font_list=Roboto Condensed, 12px
-font_buttons=Inter Medium 12px
-font_tabs=Roboto Condensed, Medium 12px
-font_status=JetBrains Mono Semi-Bold 12px
-font_code=JetBrains Mono Semi-Bold 14px
+font_list=Roboto Condensed, Medium 11px
+font_buttons=Roboto Condensed, Medium 11px
+font_tabs=Roboto Condensed, Medium 11px
+font_status=Roboto Condensed, Medium 11px
+font_code=JetBrains Mono Semi-Bold 11px
 up_mode=off
 up_width=28
 path_width=250
@@ -1531,46 +1531,18 @@ bool save(const Config &in, std::string *error) {
 }
 
 // ---- button sets ----
-const Preset kPresets[4] = {{"simple", "Simple"}, {"categories", "By category"}, {"author", "By Author"}, {"mine", "Mine"}};
+const Preset kPresets[3] = {{"simple", "Simple"}, {"author", "By Author"}, {"mine", "Custom"}};
 
 namespace {
 // The ready-made sets are made of the buttons of the author's set (look, keys, right click and all):
 // {bank, slot} of the author's set per place, row by row; {-1, -1} = an empty place.
 struct Src { int bank, slot; };
-constexpr Src E{-1, -1};
 const std::vector<Src> kSimple = {
     {0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6}, {0, 7},          // F2 … F9
     {0, 10}, {0, 11}, {0, 12}, {0, 13}, {0, 14}, {0, 15}, {0, 16}, {0, 47},  // selection, hidden, reload, parent, grid, undo
     {0, 20}, {0, 21}, {0, 22}, {0, 23}, {0, 24}, {0, 25}, {0, 26}, {0, 8},   // tabs, swap, mirror, sizes, find, fit
     {0, 60}, {0, 61}, {0, 40}, {0, 55}, {0, 30}, {0, 36}, {0, 59}, {0, 69},  // terminal, command line, zip, unpack …
 };
-const std::vector<std::vector<Src>> kCategories = {
-    {   // the main bank: the simple one, with the way to the next banks
-        {0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}, {0, 6}, {0, 7},
-        {0, 10}, {0, 11}, {0, 12}, {0, 13}, {0, 14}, {0, 15}, {0, 16}, {0, 47},
-        {0, 20}, {0, 21}, {0, 22}, {0, 23}, {0, 24}, {0, 25}, {0, 26}, {0, 8},
-        {0, 60}, {0, 61}, {0, 40}, {0, 55}, {0, 30}, {0, 59}, {1, 7}, {0, 69},
-    },
-    {   // files and archives
-        {0, 36}, {0, 31}, {0, 32}, {0, 33}, {1, 0}, {1, 1}, {1, 3}, {1, 4},
-        {0, 41}, {0, 42}, {0, 43}, {0, 44}, {0, 45}, {0, 46}, {0, 50}, {0, 51},
-        {0, 52}, {0, 53}, {0, 54}, {0, 63}, {0, 64}, {1, 5}, E, E,
-        E, E, E, E, E, E, {1, 6}, {1, 7},
-    },
-    {   // viewers, players and tools
-        {0, 34}, {1, 8}, {0, 35}, {1, 12}, {1, 18}, {0, 49}, {0, 58}, {1, 10},
-        {0, 56}, {0, 65}, {0, 66}, {0, 67}, {1, 15}, {1, 16}, {1, 17}, E,
-        {1, 13}, {1, 14}, E, E, E, E, E, E,
-        E, E, E, E, E, E, {1, 6}, {1, 7},
-    },
-    {   // network and modules
-        {0, 48}, {0, 57}, {1, 11}, {0, 62}, {0, 19}, {0, 29}, {0, 39}, {0, 68},
-        {0, 9}, {0, 17}, {0, 18}, {0, 27}, {0, 28}, {0, 37}, {0, 38}, E,
-        {1, 2}, E, E, E, E, E, E, E,
-        E, E, E, E, E, E, {1, 6}, {1, 7},
-    },
-};
-
 std::string mine_path() {
     gchar *dir = g_path_get_dirname(path().c_str());
     gchar *p = g_build_filename(dir, "buttons-mine.conf", nullptr);
@@ -1607,7 +1579,6 @@ bool has_mine() { return g_file_test(mine_path().c_str(), G_FILE_TEST_EXISTS); }
 bool load_preset(const std::string &id, Config &out) {
     bool ok = false;
     if (id == "simple") ok = build_set({kSimple}, 4, 8, out);
-    else if (id == "categories") ok = build_set(kCategories, 4, 8, out);
     else if (id == "author") ok = load_default(out);
     else if (id == "mine") {
         gchar *text = nullptr;
@@ -1620,12 +1591,10 @@ bool load_preset(const std::string &id, Config &out) {
     }
     if (!ok) return false;
     out.preset = id;
-    if (id == "simple") {                       // the simple set: the fonts of the system
-        out.font_list = out.font_buttons = out.font_tabs = out.font_status = out.font_code = "";
-        out.preset_fonts = true;
-    } else if (id == "author") {                // the author's: narrow Roboto Condensed (more text on a button), JetBrains
-        out.font_list = out.font_buttons = out.font_tabs = out.font_status = "Roboto Condensed, Medium 12px";
-        out.font_code = "JetBrains Mono Semi-Bold 12px";   // a font not installed falls back to the system's
+    if (id == "simple" || id == "author") {     // narrow Roboto Condensed (more text on a button, also on a small screen),
+        const std::string px = id == "simple" ? "11px" : "12px";   // JetBrains Mono for code; the author's a bit bigger
+        out.font_list = out.font_buttons = out.font_tabs = out.font_status = "Roboto Condensed, Medium " + px;
+        out.font_code = "JetBrains Mono Semi-Bold " + px;   // a font not installed falls back to the system's
         out.preset_fonts = true;
     }
     return true;
@@ -1658,12 +1627,12 @@ void use_preset(Config &cur, const Config &set) {
 bool save_mine(const Config &cur) {
     GKeyFile *kf = g_key_file_new();
     g_key_file_set_comment(kf, nullptr, nullptr, " OpusFM: your own button banks, kept when another button set was chosen "
-                                                 "(Settings → Buttons → Button set → Mine brings them back).", nullptr);
+                                                 "(Settings → Buttons → Button set → Custom brings them back).", nullptr);
     g_key_file_set_boolean(kf, "layout", "owned", TRUE);
     g_key_file_set_integer(kf, "layout", "rows", cur.rows);
     g_key_file_set_integer(kf, "layout", "cols", cur.cols);
     g_key_file_set_integer(kf, "layout", "banks", cur.banks);
-    g_key_file_set_boolean(kf, "layout", "fonts", TRUE);   // the fonts below come back with Mine
+    g_key_file_set_boolean(kf, "layout", "fonts", TRUE);   // the fonts below come back with Custom
     const std::pair<const char *, const std::string *> fonts[] = {{"font_list", &cur.font_list},
         {"font_buttons", &cur.font_buttons}, {"font_tabs", &cur.font_tabs}, {"font_status", &cur.font_status},
         {"font_code", &cur.font_code}};

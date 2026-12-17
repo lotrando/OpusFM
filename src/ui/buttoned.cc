@@ -32,7 +32,7 @@ struct Editor {
     GtkCssProvider *css = nullptr;
     int bank = 0, slot = -1;
     bool updating = false;
-    GtkWidget *preset_dd = nullptr;                // Button set: Simple / By category / By Author / Mine
+    GtkWidget *preset_dd = nullptr;                // Button set: Simple / By Author / Custom
     GtkWidget *preset_row = nullptr, *preset_hint = nullptr;   // its row (the settings window moves it up)
     // search and duplicates: the buttons found (bank key, slot, side) are marked in the grids; results lists them
     GtkWidget *search = nullptr, *results = nullptr;
@@ -148,13 +148,13 @@ GtkWidget *command_dropdown() {
 bool g_keep_note = false;      // a "Saved" message stays when the next button is selected
 void say(const std::string &text) { gtk_label_set_text(GTK_LABEL(ed->status), text.c_str()); }
 
-// A change made in the editor: the bar is the user's own now ("Mine" in Button set), saved and rebuilt.
+// A change made in the editor: the bar is the user's own now ("Custom" in Button set), saved and rebuilt.
 bool save_edit(std::string *err) {
     ed->host.config->preset = "mine";
     return ed->host.apply(err);
 }
 
-// "Simple (1 bank)", "By category (4 banks)" …: how many banks each set has, so switching is not confusing
+// "Simple (1 bank)", "By Author (2 banks)" …: how many banks each set has, so switching is not confusing
 // (with one bank only the buttons change, with more the ◂ / ▸ of the bar turn them).
 std::string preset_label(int i) {
     int n = 0;
@@ -170,8 +170,8 @@ std::string preset_label(int i) {
 void preset_labels() {
     GtkStringList *sl = GTK_STRING_LIST(gtk_drop_down_get_model(GTK_DROP_DOWN(ed->preset_dd)));
     std::vector<std::string> v;
-    for (int i = 0; i < 4; ++i) v.push_back(preset_label(i));
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 3; ++i) v.push_back(preset_label(i));
+    for (int i = 0; i < 3; ++i)
         if (v[i] != gtk_string_list_get_string(sl, i)) {
             const char *one[] = {v[i].c_str(), nullptr};
             gtk_string_list_splice(sl, i, 1, one);
@@ -179,9 +179,9 @@ void preset_labels() {
 }
 
 int preset_index(const std::string &id) {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 3; ++i)
         if (id == bcfg::kPresets[i].id) return i;
-    return 3;                                   // "" = the user's own set from before the sets: Mine
+    return 2;                                   // "" = the user's own set from before the sets (or a removed set): Custom
 }
 
 // Before a change: keep the configuration as it is now, for Undo (the last 50 changes).
@@ -428,8 +428,8 @@ void refresh_grids() {
     ed->updating = false;
 }
 
-// Button set: the banks of a ready-made set replace the current ones. The user's own banks ("Mine") are kept in
-// buttons-mine.conf first, so choosing Mine brings them back; Undo takes the switch back too.
+// Button set: the banks of a ready-made set replace the current ones. The user's own banks ("Custom") are kept in
+// buttons-mine.conf first, so choosing Custom brings them back; Undo takes the switch back too.
 void on_preset(GObject *dd, GParamSpec *, gpointer) {
     if (!ed || ed->updating) return;
     int i = static_cast<int>(gtk_drop_down_get_selected(GTK_DROP_DOWN(dd)));
@@ -440,7 +440,7 @@ void on_preset(GObject *dd, GParamSpec *, gpointer) {
     if (id == now) return;
     bcfg::Config set;
     if (!bcfg::load_preset(id, set)) {
-        say(id == "mine" ? "Nothing is kept as Mine yet: change the buttons of a set and they become Mine."
+        say(id == "mine" ? "Nothing is kept as Custom yet: change the buttons of a set and they become Custom."
                          : "Cannot load the button set.");
         refresh_grids();
         return;
@@ -455,7 +455,7 @@ void on_preset(GObject *dd, GParamSpec *, gpointer) {
     ed->bank = 0;
     select_slot(-1);
     say(ok ? std::string("Button set: ") + bcfg::kPresets[i].name +
-                 (kept ? ". Your own buttons are kept: choose Mine to get them back." : ".")
+                 (kept ? ". Your own buttons are kept: choose Custom to get them back." : ".")
            : "Cannot save: " + err);
 }
 
@@ -768,7 +768,7 @@ void on_reset(GtkButton *, gpointer) {
         bcfg::Override o{};
         bcfg::Config def;
         const std::string &ps = ed->host.config->preset;
-        if (ps == "simple" || ps == "categories" ? bcfg::load_preset(ps, def) : bcfg::load_default(def)) {
+        if (ps == "simple" ? bcfg::load_preset(ps, def) : bcfg::load_default(def)) {
             int s = ed->slot, ds = -1;
             if (is_path()) {
                 ds = s;
@@ -1015,14 +1015,12 @@ GtkWidget *build(const Host &host) {
     {
         GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_append(GTK_BOX(prow), gtk_label_new("Button set"));
-        const char *names[] = {bcfg::kPresets[0].name, bcfg::kPresets[1].name, bcfg::kPresets[2].name,
-                               bcfg::kPresets[3].name, nullptr};
+        const char *names[] = {bcfg::kPresets[0].name, bcfg::kPresets[1].name, bcfg::kPresets[2].name, nullptr};
         ed->preset_dd = gtk_drop_down_new_from_strings(names);
         preset_labels();
         gtk_drop_down_set_selected(GTK_DROP_DOWN(ed->preset_dd), preset_index(ed->host.config->preset));
-        gtk_widget_set_tooltip_text(ed->preset_dd, "Ready-made banks: Simple (the basic functions), By category (more banks "
-                                                   "by topic), By Author (all of them, as the author uses OpusFM). Change "
-                                                   "any of them and it becomes Mine; it is kept when you try another set.");
+        gtk_widget_set_tooltip_text(ed->preset_dd, "Ready-made banks: Simple (the basic functions), By Author (all of them, as the author uses OpusFM). Change "
+                                                   "any of them and it becomes Custom; it is kept when you try another set.");
         g_signal_connect(ed->preset_dd, "notify::selected", G_CALLBACK(on_preset), nullptr);
         gtk_box_append(GTK_BOX(prow), ed->preset_dd);
         GtkWidget *hint = gtk_label_new("Try a set, then drag the buttons you like where you want them.");

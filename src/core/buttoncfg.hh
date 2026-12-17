@@ -160,7 +160,7 @@ struct Config {
     std::string preset;                                // [layout] preset: the button set it came from (simple / categories /
                                                        // author / mine; "" = the user's own from before the sets)
     bool preset_fonts = false;                         // a loaded set brings its fonts too (Simple: the system's, By Author:
-                                                       // the author's, Mine: the kept ones); not saved in buttons.conf
+                                                       // the author's, Custom: the kept ones); not saved in buttons.conf
     int prows() const { return path_rows > 0 ? path_rows : rows; }
 
     // Buttons that fell outside the grid when it was made smaller (bank, row, column; the path column: column 0).
@@ -198,7 +198,7 @@ bool save(const Config &in, std::string *error = nullptr);
 // Button sets (Settings → Buttons → Button set): ready-made banks to switch between. Only the banks change
 // (rows, columns, banks and their buttons); the path column and every other setting stay.
 struct Preset { const char *id, *name; };
-extern const Preset kPresets[4];         // simple, categories, author, mine
+extern const Preset kPresets[3];         // simple, author, mine
 bool load_preset(const std::string &id, Config &out);   // "mine" = the set kept in buttons-mine.conf
 void use_preset(Config &cur, const Config &set);        // the banks of `set` into `cur` (and its fonts, if it has them)
 bool save_mine(const Config &cur);       // the banks of `cur` into buttons-mine.conf (kept when another set is chosen)

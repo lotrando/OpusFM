@@ -669,6 +669,7 @@ void handle_line(View *v, const std::string &line);
 void update_chip(View *v);
 void stopped(View *v);
 void take_back(View *v);
+void write_message(View *v, const Message &m);
 void send_next(View *v);
 void message_read(View *v, const char *uuid);
 
@@ -1327,7 +1328,27 @@ void show_waiting(View *v) {
             v->queue.erase(v->queue.begin() + static_cast<long>(i));
             back_to_input(v, {m});
         }), v);
-        gtk_box_append(GTK_BOX(v->waiting), b);
+        gtk_widget_set_hexpand(b, TRUE);
+        // like VS Code: this one goes to Claude now, as Ctrl+Enter would have sent it
+        GtkWidget *now = gtk_button_new_from_icon_name("opusfm-send-symbolic");
+        gtk_widget_add_css_class(now, "claude-chip");
+        gtk_widget_set_focusable(now, FALSE);
+        gtk_widget_set_tooltip_text(now, "Send it now (Claude reads it after the step it is at)");
+        g_object_set_data(G_OBJECT(now), "index", GINT_TO_POINTER(static_cast<int>(i)));
+        g_signal_connect(now, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            size_t i = static_cast<size_t>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "index")));
+            if (i >= v->queue.size() || !v->proc || v->stop_timer) return;   // being stopped: nothing goes into that
+            Message m = v->queue[i];
+            v->queue.erase(v->queue.begin() + static_cast<long>(i));
+            v->unread.push_back(m);
+            write_message(v, m);
+            show_waiting(v);
+        }), v);
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_box_append(GTK_BOX(row), b);
+        gtk_box_append(GTK_BOX(row), now);
+        gtk_box_append(GTK_BOX(v->waiting), row);
     }
     gtk_widget_set_visible(v->waiting, !v->unread.empty() || !v->queue.empty());
 }
@@ -2334,6 +2355,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
 
     v->waiting = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_add_css_class(v->waiting, "claude-chips");
+    gtk_widget_set_margin_bottom(v->waiting, 6);    // not stuck on the line of the input below
     gtk_widget_set_visible(v->waiting, FALSE);
     gtk_box_append(GTK_BOX(v->root), v->waiting);
 

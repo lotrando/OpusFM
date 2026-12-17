@@ -739,11 +739,11 @@ presets 600 … 775, 666 and 777.
 Click a button in the preview and edit its **left** and **right** function: label, text and background color,
 function, shortcut. Drag a button to swap two, **with Ctrl** to copy it. Rows, columns and banks on top;
 *Restore original* resets a button. **Button set** (top row) switches between ready-made sets: *Simple*
-(one bank of 4 × 8, the set of a new user), *By category*, *By Author* (the author's own banks, 7 × 10) and *Mine*.
-Your own banks are kept in `buttons-mine.conf` before another set is chosen, so *Mine* brings them back; editing a
-button of a ready-made set makes it Mine. A set brings its fonts too: *Simple* the system's, *By Author* the author's
-(Roboto Condensed for the lists, buttons, tabs and bottom bar, JetBrains Mono for the editor; USE flag `fonts`; a font not
-installed falls back to the system's), *Mine* the ones kept with it; *By category* leaves them. Settings → Look →
+(one bank of 4 × 8, the set of a new user), *By Author* (the author's own banks, 7 × 10) and *Custom*.
+Your own banks are kept in `buttons-mine.conf` before another set is chosen, so *Custom* brings them back; editing a
+button of a ready-made set makes it Custom. A set brings its fonts too: *Simple* and *By Author* the narrow
+(Roboto Condensed for the lists, buttons, tabs and bottom bar, JetBrains Mono for the editor; *Simple* 11 px, *By Author* 12 px; USE flag `fonts`, on by default; a font not
+installed falls back to the system's), *Custom* the ones kept with it. Settings → Look →
 *All fonts at once* sets one font for the lists, buttons, tabs and bottom bar (the editor's monospace font stays). The function `buttons_editor` opens this page in its own window from a button
 (parameter: its size, e.g. `1400x1000`; empty = 2100x1310, smaller on a small screen). **Find** (in the top row, beside the banks) looks for a label or a function in all banks and the path column:
 the buttons found are framed green, the list under it shows where (a click goes there). **Duplicates**
