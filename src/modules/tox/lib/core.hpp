@@ -195,6 +195,7 @@ private:
     ErrorKind error_kind_ = ErrorKind::None;
     std::string profile_path_;
     std::string data_dir_;
+    int lock_fd_ = -1;          // the profile belongs to this process as long as it is open (flock)
     bool new_profile_ = false;
     bool connected_ = false;
     bool dirty_ = false;

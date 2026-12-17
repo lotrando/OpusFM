@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "core.hpp"
+#include "history.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -121,8 +124,9 @@ static bool read_file(const std::string& path, std::vector<uint8_t>& out) {
     size_t n;
     out.clear();
     while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.insert(out.end(), buf, buf + n);
+    const bool ok = !std::ferror(f);
     std::fclose(f);
-    return true;
+    return ok;
 }
 
 // Atomický zápis: do dočasného souboru, fsync, rename. Profil obsahuje privátní klíč → 0600.
@@ -212,13 +216,13 @@ struct Trampolines {
     static void request(Tox*, const uint8_t* pk, const uint8_t* msg, size_t len, void* ud) {
         Core* c = self(ud);
         if (c->cb.request)
-            c->cb.request(to_hex(pk, TOX_PUBLIC_KEY_SIZE), std::string(reinterpret_cast<const char*>(msg), len));
+            c->cb.request(to_hex(pk, TOX_PUBLIC_KEY_SIZE), valid_utf8(std::string(reinterpret_cast<const char*>(msg), len)));
     }
 
     static void message(Tox*, uint32_t fn, Tox_Message_Type type, const uint8_t* msg, size_t len, void* ud) {
         Core* c = self(ud);
         if (!c->cb.message) return;
-        std::string text(reinterpret_cast<const char*>(msg), len);
+        std::string text = valid_utf8(std::string(reinterpret_cast<const char*>(msg), len));
         if (type == TOX_MESSAGE_TYPE_ACTION) text = "/me " + text;
         c->cb.message(fn, text);
     }
@@ -265,7 +269,7 @@ struct Trampolines {
     static void file_recv(Tox*, uint32_t fn, uint32_t file, uint32_t kind, uint64_t size, const uint8_t* name,
                           size_t nlen, void* ud) {
         self(ud)->on_file_recv(fn, file, kind, size,
-                               name && nlen ? std::string(reinterpret_cast<const char*>(name), nlen) : std::string());
+                               name && nlen ? valid_utf8(std::string(reinterpret_cast<const char*>(name), nlen)) : std::string());
     }
 
     static void file_recv_chunk(Tox*, uint32_t fn, uint32_t file, uint64_t pos, const uint8_t* data, size_t len,
@@ -294,12 +298,6 @@ Core::Core(const Options& o) : profile_path_(o.profile_path), boot_(std::make_sh
     data_dir_ = profile_path_.empty() ? std::string("/tmp/toxchat-nodata")
                                       : std::filesystem::path(profile_path_).parent_path().string();
     std::vector<uint8_t> savedata;
-    if (!profile_path_.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(data_dir_, ec);
-        ::chmod(data_dir_.c_str(), 0700);
-        read_file(profile_path_, savedata);
-    }
 
     // Konstruktor nemůže vracet hodnotu, proto makro: nastaví chybu a skončí.
 #define FAIL(...) do { fail(__VA_ARGS__); return; } while (0)
@@ -312,6 +310,22 @@ Core::Core(const Options& o) : profile_path_(o.profile_path), boot_(std::make_sh
             pass_key_ = nullptr;
         }
     };
+
+    if (!profile_path_.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(data_dir_, ec);
+        ::chmod(data_dir_.c_str(), 0700);
+        // One process for one profile: two would be online with the same Tox ID and overwrite each other's contacts.
+        // The lock ends with the process, also after a crash. (A file system without locks: goes on without one.)
+        lock_fd_ = ::open((data_dir_ + "/profile.lock").c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (lock_fd_ >= 0 && ::flock(lock_fd_, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK)
+            FAIL(ErrorKind::Other, "the profile is already open in another running OpusFM. Quit that OpusFM, "
+                                   "then try again here.");
+        // Only a file that is not there means a new profile: one that cannot be read must never be replaced by a new one.
+        struct stat st;
+        if ((::stat(profile_path_.c_str(), &st) == 0 || errno != ENOENT) && !read_file(profile_path_, savedata))
+            FAIL(ErrorKind::Other, "the profile could not be read (nothing was changed in it): " + profile_path_);
+    }
 
     // Profil zašifrovaný heslem (toxencryptsave): odvodit klíč z uložené soli a dešifrovat.
     if (savedata.size() >= TOX_PASS_ENCRYPTION_EXTRA_LENGTH && std::memcmp(savedata.data(), "toxEsave", 8) == 0) {
@@ -418,6 +432,7 @@ Core::~Core() {
         tox_kill(tox_);
     }
     if (pass_key_) tox_pass_key_free(pass_key_);
+    if (lock_fd_ >= 0) ::close(lock_fd_);       // after the last save
 }
 
 void Core::iterate() {
@@ -531,12 +546,12 @@ Friend Core::friend_info(uint32_t id) const {
     size_t n = tox_friend_get_name_size(tox_, id, &q);
     if (q == TOX_ERR_FRIEND_QUERY_OK && n > 0) {
         std::vector<uint8_t> b(n);
-        if (tox_friend_get_name(tox_, id, b.data(), &q)) f.name.assign(b.begin(), b.end());
+        if (tox_friend_get_name(tox_, id, b.data(), &q)) f.name = valid_utf8(std::string(b.begin(), b.end()));
     }
     n = tox_friend_get_status_message_size(tox_, id, &q);
     if (q == TOX_ERR_FRIEND_QUERY_OK && n > 0) {
         std::vector<uint8_t> b(n);
-        if (tox_friend_get_status_message(tox_, id, b.data(), &q)) f.status_message.assign(b.begin(), b.end());
+        if (tox_friend_get_status_message(tox_, id, b.data(), &q)) f.status_message = valid_utf8(std::string(b.begin(), b.end()));
     }
     uint8_t pk[TOX_PUBLIC_KEY_SIZE];
     Tox_Err_Friend_Get_Public_Key pe;
@@ -818,12 +833,6 @@ void Core::on_file_recv(uint32_t fn, uint32_t file, uint32_t kind, uint64_t size
     if (count >= kMaxInflightPerFriend) return cancel();
     if (image && inflight_images + size > kMaxInflightImageBytes) return cancel();
 
-    struct statvfs vfs;
-    if (statvfs(data_dir_.c_str(), &vfs) == 0) {
-        const uint64_t avail = static_cast<uint64_t>(vfs.f_bavail) * static_cast<uint64_t>(vfs.f_frsize);
-        if (avail < size + kMinFreeBytes) return cancel();
-    }
-
     auto x = std::make_unique<Xfer>();
     x->file_number = file;
     x->t.uid = (static_cast<uint64_t>(::time(nullptr)) << 20) | (++uid_counter_ & 0xFFFFF);
@@ -851,6 +860,11 @@ void Core::on_file_recv(uint32_t fn, uint32_t file, uint32_t kind, uint64_t size
                 p = dir + "/" + stem + " (" + std::to_string(n) + ")" + tail;
             x->t.path = p;
         }
+    }
+    struct statvfs vfs;                 // room on the disk the file goes to
+    if (statvfs(std::filesystem::path(x->t.path).parent_path().c_str(), &vfs) == 0) {
+        const uint64_t avail = static_cast<uint64_t>(vfs.f_bavail) * static_cast<uint64_t>(vfs.f_frsize);
+        if (avail < size + kMinFreeBytes) return cancel();
     }
     // always a new file, never through a link: what is there already stays as it is
     const int fd = ::open(x->t.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -891,9 +905,13 @@ void Core::on_recv_chunk(uint32_t fn, uint32_t file, uint64_t pos, const uint8_t
     }
 
     if (len == 0) {                              // hotovo
-        if (x->fp) {
-            std::fclose(x->fp);
+        if (x->fp) {                             // the last data goes to the disk here: it may be full
+            const bool written = std::fclose(x->fp) == 0;
             x->fp = nullptr;
+            if (!written) {
+                end_xfer(x, Transfer::State::Failed, "The file could not be written to the disk.");
+                return;
+            }
         }
         if (x->t.image) {                        // obsah musí opravdu vypadat jako obrázek dané přípony
             std::vector<uint8_t> head;

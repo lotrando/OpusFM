@@ -4,6 +4,7 @@
 // Soubory jsou textové (klíč TAB hodnota, s escapováním), zapisují se atomicky a jen pro uživatele (0600).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -48,7 +49,7 @@ private:
         while (std::getline(in, line)) {
             const auto t = line.find('\t');
             if (t == std::string::npos || t == 0) continue;
-            map_[History::unescape(line.substr(0, t))] = History::unescape(line.substr(t + 1));
+            map_[History::unescape(line.substr(0, t))] = valid_utf8(History::unescape(line.substr(t + 1)));
         }
     }
 
@@ -60,6 +61,11 @@ private:
             std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
             if (!out) return;
             for (const auto& [k, v] : map_) out << History::escape(k) << '\t' << History::escape(v) << '\n';
+            out.close();
+            if (!out) {                 // a full disk: the old file stays
+                ::unlink(tmp.c_str());
+                return;
+            }
         }
         ::chmod(tmp.c_str(), 0600);
         std::rename(tmp.c_str(), path_.c_str());
@@ -135,7 +141,9 @@ public:
     /// false = žádost od tohoto klíče už čeká
     bool add(const std::string& pk, const std::string& msg) {
         if (s_.has(pk)) return false;
-        s_.set(pk, msg.substr(0, 1024));
+        size_t cut = std::min<size_t>(msg.size(), 1024);     // never inside a character
+        while (cut > 0 && cut < msg.size() && (static_cast<unsigned char>(msg[cut]) & 0xC0) == 0x80) cut--;
+        s_.set(pk, msg.substr(0, cut));
         return true;
     }
     void remove(const std::string& pk) { s_.erase(pk); }

@@ -26,6 +26,29 @@
 
 namespace tc {
 
+/// Text from the network or from a file as valid UTF-8: every wrong byte (and a NUL) becomes U+FFFD. GTK and GLib
+/// may crash on anything else.
+inline std::string valid_utf8(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+        bool ok = c != 0 && n > 0 && i + n <= s.size();
+        for (size_t k = 1; ok && k < n; ++k) {
+            const unsigned char d = static_cast<unsigned char>(s[i + k]);
+            ok = (d & 0xC0) == 0x80;
+            if (k == 1)      // too long forms, surrogates, above U+10FFFF
+                ok = ok && !(c == 0xE0 && d < 0xA0) && !(c == 0xED && d > 0x9F) && !(c == 0xF0 && d < 0x90) &&
+                     !(c == 0xF4 && d > 0x8F);
+        }
+        if (ok) out.append(s, i, n);
+        else out += "\xEF\xBF\xBD";
+        i += ok ? n : 1;
+    }
+    return out;
+}
+
 struct HistoryEntry {
     enum class Kind { Text, Image, File };
     enum class FileState { Ok, Failed, Canceled };
@@ -81,7 +104,7 @@ public:
             int64_t ts = 0;
             try { ts = std::stoll(line.substr(0, t1)); } catch (...) { continue; }
             const std::string flags = line.substr(t1 + 1, t2 - t1 - 1);
-            const std::string payload = unescape(line.substr(t2 + 1));
+            const std::string payload = valid_utf8(unescape(line.substr(t2 + 1)));
             if (flags == "d") {
                 try { delivered.insert(std::stoull(payload)); } catch (...) {}
                 continue;

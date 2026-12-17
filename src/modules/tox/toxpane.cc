@@ -890,7 +890,7 @@ void on_cancel_xfer(GtkButton *b, gpointer) {
 
 // ---- links and their previews (the code of toxchat-gtk) ----
 
-std::string valid_utf8(const std::string &s);
+using tc::valid_utf8;
 
 // The text with its http(s) links as <a href>: a click opens them in the browser.
 std::string markup_with_links(const std::string &raw) {
@@ -2050,13 +2050,6 @@ void rebuild(View *v) {
 }
 
 // ---- events from Tox ---------------------------------------------------------------------------------
-
-std::string valid_utf8(const std::string &s) {
-    gchar *v = g_utf8_make_valid(s.c_str(), static_cast<gssize>(s.size()));
-    std::string r = v;
-    g_free(v);
-    return r;
-}
 
 void on_message(uint32_t id, const std::string &raw) {
     Svc &s = S();
