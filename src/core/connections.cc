@@ -2,17 +2,19 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "connections.hh"
+
+#include "askpass.hh"
 #include "debuglog.hh"
+#include "dlgframe.hh"
 #include "fileops.hh"
+
 #include <fcntl.h>
 #include <glib/gstdio.h>
 #include <unistd.h>
-#include <sstream>
-#include <vector>
-#include "dlgframe.hh"
 
 #include <algorithm>
 #include <cstdlib>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -24,14 +26,14 @@ namespace connections {
 
 namespace {
 
+enum Scheme { kSftp, kFtp, kSmb, kDav, kDavs, kSchemeCount };       // the order of the three lists below
 const char *const kSchemes[] = {"sftp", "ftp", "smb", "dav", "davs"};
 const char *const kSchemeNames[] = {"SFTP (SSH)", "FTP", "SMB (Windows share)", "WebDAV", "WebDAV (secure)", nullptr};
 const int kDefaultPorts[] = {22, 21, 0, 80, 443};
-constexpr int kSchemeCount = 5;
 
 struct Entry {
     std::string name, group, host, user, folder;
-    int scheme = 0, port = 0;
+    int scheme = kSftp, port = 0;
     bool pw_saved = false;              // the password is in the keyring (never in the .conf)
     bool cifs = false;                  // SMB: mounted by the kernel (mount.cifs) instead of gvfs
     std::string mountpoint;             // CIFS: where ("" = ~/Network/<name>)
@@ -45,33 +47,38 @@ struct Dlg {
     std::vector<int> row_item;          // list row -> index in items (-1: a group heading)
     int current = -1;
     bool loading = false;
-    bool keyring_unread = false;        // the list is in the keyring but could not be read: never save over it
+    bool in_keyring = false;            // the list is kept in the keyring (the file only says so)
+    bool keyring_unread = false;        // … but it could not be read: never save over it
     std::function<void(const std::string &, const std::string &)> connect;
 };
 
+enum class ListRead { Ok, Missing, Failed };     // Missing: the keyring is open and has no list; Failed: it could not be asked
+
 #ifdef HAVE_LIBSECRET
+SecretSchema make_schema(const char *name, const char *attribute) {
+    SecretSchema sc{};                           // everything zeroed, so no unset "reserved" members
+    sc.name = name;
+    sc.flags = SECRET_SCHEMA_NONE;
+    sc.attributes[0].name = attribute;
+    sc.attributes[0].type = SECRET_SCHEMA_ATTRIBUTE_STRING;
+    return sc;
+}
 const SecretSchema *pw_schema() {
-    static const SecretSchema schema = [] {
-        SecretSchema sc{};                       // everything zeroed, so no unset "reserved" members
-        sc.name = "org.opusfm.Connection";
-        sc.flags = SECRET_SCHEMA_NONE;
-        sc.attributes[0].name = "name";
-        sc.attributes[0].type = SECRET_SCHEMA_ATTRIBUTE_STRING;
-        return sc;
-    }();
+    static const SecretSchema schema = make_schema("org.opusfm.Connection", "name");
     return &schema;
 }
 // The default keyring locked (after a login without its automatic unlock): ask the system to unlock it; gnome-keyring
 // shows its own password window (gcr-prompter). Asked at most once per run while it stays locked (a cancel
-// must not make every lookup ask again).
-void ensure_unlocked() {
+// must not make every lookup ask again). True: the default keyring is there and open.
+bool ensure_unlocked() {
     static bool asked = false;
     GError *err = nullptr;
     SecretService *svc = secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &err);
-    if (!svc) { g_clear_error(&err); return; }
+    if (!svc) { g_clear_error(&err); return false; }
     SecretCollection *col = secret_collection_for_alias_sync(svc, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE,
                                                              nullptr, &err);
     g_clear_error(&err);
+    bool open = false;
     if (col && secret_collection_get_locked(col) && !asked) {
         asked = true;
         dlog("keyring: the default collection is locked, asking to unlock it");
@@ -80,11 +87,14 @@ void ensure_unlocked() {
         secret_service_unlock_sync(svc, objs, nullptr, &unlocked, &err);
         dlog("keyring: unlock %s", err ? err->message : (unlocked ? "done" : "cancelled"));
         g_clear_error(&err);
+        open = unlocked != nullptr;
         g_list_free_full(unlocked, g_object_unref);
         g_list_free(objs);
     }
+    open = open || (col && !secret_collection_get_locked(col));
     if (col) g_object_unref(col);
     g_object_unref(svc);
+    return open;
 }
 
 bool pw_store(const std::string &name, const std::string &pw) {
@@ -113,14 +123,7 @@ void pw_clear(const std::string &name) {
 // The whole list of servers (the text of connections.conf) as one secret of the keyring: the keyring encrypts it,
 // the file on disk only says where the list is.
 const SecretSchema *list_schema() {
-    static const SecretSchema schema = [] {
-        SecretSchema sc{};
-        sc.name = "org.opusfm.ConnectionList";
-        sc.flags = SECRET_SCHEMA_NONE;
-        sc.attributes[0].name = "kind";
-        sc.attributes[0].type = SECRET_SCHEMA_ATTRIBUTE_STRING;
-        return sc;
-    }();
+    static const SecretSchema schema = make_schema("org.opusfm.ConnectionList", "kind");
     return &schema;
 }
 std::string g_list_cache;                    // the last text read or written: the keyring is asked once per run
@@ -133,27 +136,34 @@ bool list_store(const std::string &text) {
     if (ok) g_list_cache = text;
     return ok;
 }
-bool list_lookup(std::string &out) {         // false = the keyring could not be asked (locked, no service …)
-    if (!g_list_cache.empty()) { out = g_list_cache; return true; }
-    ensure_unlocked();
+ListRead list_lookup(std::string &out) {
+    if (!g_list_cache.empty()) { out = g_list_cache; return ListRead::Ok; }
+    bool open = ensure_unlocked();
     GError *err = nullptr;
     gchar *p = secret_password_lookup_sync(list_schema(), nullptr, &err, "kind", "connections", nullptr);
-    bool ok = !err;
+    bool asked = open && !err;                   // a locked keyring answers "nothing" without an error
     out = p ? p : "";
     if (p) secret_password_free(p);
     if (err) g_error_free(err);
-    if (ok && !out.empty()) g_list_cache = out;
-    return ok && !out.empty();
+    if (out.empty()) return asked ? ListRead::Missing : ListRead::Failed;
+    g_list_cache = out;
+    return ListRead::Ok;
 }
 constexpr bool kHaveKeyring = true;
 #else
 bool list_store(const std::string &) { return false; }
-bool list_lookup(std::string &) { return false; }
+ListRead list_lookup(std::string &) { return ListRead::Failed; }
 bool pw_store(const std::string &, const std::string &) { return false; }
 std::string pw_lookup(const std::string &) { return ""; }
 void pw_clear(const std::string &) {}
 constexpr bool kHaveKeyring = false;
 #endif
+
+// The password of a server. "torrent" and "github" are the names under which OpusFM keeps the passwords of its own
+// modules (secret_store): a server called so must not write over them.
+bool server_pw_store(const std::string &name, const std::string &pw) {
+    return name != "torrent" && name != "github" && pw_store(name, pw);
+}
 
 std::string ini_path() {
     gchar *dir = g_build_filename(g_get_user_config_dir(), "opusfm", nullptr);
@@ -177,30 +187,27 @@ constexpr const char *kMarker =
     "# This file only says so; without the keyring of this user the list cannot be read.\n"
     "[opusfm]\nstored=keyring\n";
 
-void save(Dlg *d);
+enum class Saved { Keyring, PlainFile, Failed };
+Saved save(Dlg *d);
 
 void load(Dlg *d) {
     d->items.clear();
-    d->keyring_unread = false;
+    d->in_keyring = d->keyring_unread = false;
     GKeyFile *kf = g_key_file_new();
     bool loaded = g_key_file_load_from_file(kf, ini_path().c_str(), G_KEY_FILE_NONE, nullptr);
-    bool in_keyring = false, plain_list = false;
     if (loaded) {
         gchar *st = g_key_file_get_string(kf, "opusfm", "stored", nullptr);
-        in_keyring = st && g_strcmp0(st, "keyring") == 0;
+        d->in_keyring = g_strcmp0(st, "keyring") == 0;
         g_free(st);
-        plain_list = !in_keyring;                        // an older file with the servers in plain text
     }
-    if (in_keyring) {                                    // the real list: from the keyring
+    bool plain_list = loaded && !d->in_keyring;          // an older file with the servers in plain text
+    if (d->in_keyring) {                                  // the real list: from the keyring
         std::string text;
         g_key_file_free(kf);
         kf = g_key_file_new();
-        if (list_lookup(text)) {
-            loaded = g_key_file_load_from_data(kf, text.c_str(), text.size(), G_KEY_FILE_NONE, nullptr);
-        } else {
-            loaded = false;
-            d->keyring_unread = true;                    // locked or missing: show nothing, change nothing
-        }
+        ListRead r = list_lookup(text);
+        loaded = r == ListRead::Ok && g_key_file_load_from_data(kf, text.c_str(), text.size(), G_KEY_FILE_NONE, nullptr);
+        d->keyring_unread = r == ListRead::Failed;       // locked: show nothing, change nothing
     }
     if (loaded) {
         gsize n = 0;
@@ -235,7 +242,8 @@ void load(Dlg *d) {
     if (plain_list && kHaveKeyring && !d->items.empty()) save(d);   // an older plain file: into the keyring now
 }
 
-void save(Dlg *d) {
+Saved save(Dlg *d) {
+    if (d->keyring_unread) return Saved::Failed;         // the list in the keyring was not read: keep it as it is
     GKeyFile *kf = g_key_file_new();
     for (const Entry &e : d->items) {
         g_key_file_set_string(kf, e.name.c_str(), "protocol", kSchemes[e.scheme]);
@@ -248,20 +256,29 @@ void save(Dlg *d) {
         if (!e.group.empty()) g_key_file_set_string(kf, e.name.c_str(), "group", e.group.c_str());
         if (e.pw_saved) g_key_file_set_string(kf, e.name.c_str(), "password", "keyring");
     }
-    if (d->keyring_unread) {                             // the list in the keyring was not read: keep it as it is
-        g_key_file_free(kf);
-        return;
-    }
-    gsize len = 0;
-    gchar *text = g_key_file_to_data(kf, &len, nullptr);
+    gchar *text = g_key_file_to_data(kf, nullptr, nullptr);
     std::string body = text && *text ? text : "# no servers\n";   // never empty: empty would read as "not found"
-    if (kHaveKeyring && list_store(body)) {
-        g_file_set_contents_full(ini_path().c_str(), kMarker, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
-    } else {                                             // no keyring: the plain file, readable only by this user
-        g_file_set_contents_full(ini_path().c_str(), text ? text : "", -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
-    }
     g_free(text);
     g_key_file_free(kf);
+    auto write_file = [](const char *what) {             // readable only by this user
+        return g_file_set_contents_full(ini_path().c_str(), what, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr);
+    };
+    if (list_store(body)) {
+        if (!write_file(kMarker)) return Saved::Failed;
+        d->in_keyring = true;
+        return Saved::Keyring;
+    }
+    if (d->in_keyring) return Saved::Failed;             // never from the keyring back into a plain file
+    return write_file(body.c_str()) ? Saved::PlainFile : Saved::Failed;
+}
+
+// What to tell the user about a save ("" = all is well).
+const char *save_note(const Dlg *d, Saved s) {
+    if (d->keyring_unread)
+        return "Not saved: the list in the system keyring could not be read. Open the keyring and this window again.";
+    if (s == Saved::Failed) return "Not saved: the system keyring or the file did not take the list of servers.";
+    if (s == Saved::PlainFile && kHaveKeyring) return "Saved without encryption: the system keyring is not available.";
+    return "";
 }
 
 std::string make_url(const Entry &e) {
@@ -292,12 +309,26 @@ std::string trim(std::string s) {
     return s.substr(a, b - a + 1);
 }
 
+// The name is the [group] of an ini file: no brackets, no line breaks.
+std::string ini_name(std::string name) {
+    for (char &c : name)
+        if (c == '[' || c == ']' || c == '\n') c = ' ';
+    return name;
+}
+
+int find_name(const Dlg *d, const std::string &name) {         // -1: no such server
+    for (size_t i = 0; i < d->items.size(); ++i)
+        if (d->items[i].name == name) return (int)i;
+    return -1;
+}
+
 Entry read_form(Dlg *d) {
     Entry e;
-    e.name = trim(text_of(d->name));
     e.scheme = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(d->proto));
-    if (e.scheme < 0 || e.scheme >= kSchemeCount) e.scheme = 0;
+    if (e.scheme < 0 || e.scheme >= kSchemeCount) e.scheme = kSftp;
     e.host = trim(text_of(d->host));
+    e.name = ini_name(trim(text_of(d->name)));
+    if (e.name.empty()) e.name = ini_name(e.host);
     e.port = atoi(text_of(d->port).c_str());
     e.user = trim(text_of(d->user));
     e.folder = trim(text_of(d->folder));
@@ -309,7 +340,7 @@ Entry read_form(Dlg *d) {
 
 void update_url(Dlg *d) {
     if (d->cifs) {                                // the CIFS options belong to SMB only
-        bool smb = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->proto)) == 2;
+        bool smb = gtk_drop_down_get_selected(GTK_DROP_DOWN(d->proto)) == kSmb;
         gtk_widget_set_sensitive(d->cifs, smb);
         gtk_widget_set_sensitive(d->mountpoint, smb && gtk_check_button_get_active(GTK_CHECK_BUTTON(d->cifs)));
     }
@@ -373,45 +404,55 @@ void rebuild_list(Dlg *d) {
         }
 }
 
-void do_save(Dlg *d) {
+bool name_taken(const Dlg *d, const std::string &name) {       // by another server than the selected one
+    int i = find_name(d, name);
+    return i >= 0 && i != d->current;
+}
+
+void set_note(Dlg *d, const std::string &text) { gtk_label_set_text(GTK_LABEL(d->url), text.c_str()); }
+
+// Saves the form as the selected server, or as a new one. False: nothing was saved, the reason is shown.
+bool do_save(Dlg *d) {
     Entry e = read_form(d);
-    if (e.host.empty()) return;
-    if (e.name.empty()) e.name = e.host;
-    // group names in an ini file must not hold brackets
-    for (char &c : e.name)
-        if (c == '[' || c == ']' || c == '\n') c = ' ';
-    int idx = -1;
-    for (size_t i = 0; i < d->items.size(); ++i)
-        if (d->items[i].name == e.name) idx = (int)i;
-    if (idx < 0 && d->current >= 0 && d->current < (int)d->items.size()) idx = d->current;   // renamed
+    if (e.host.empty()) { set_note(d, "Enter the host."); return false; }
+    int idx = d->current >= 0 && d->current < (int)d->items.size() ? d->current : -1;
+    if (name_taken(d, e.name)) {                               // never over another server
+        set_note(d, "Not saved: there is already a server named \"" + e.name + "\". Choose another name.");
+        return false;
+    }
     std::string old_name = idx >= 0 ? d->items[idx].name : "";
     bool was_saved = idx >= 0 && d->items[idx].pw_saved;
 
     // password: the keyring is the only place it is kept
     std::string pw = text_of(d->pass);
     bool want = kHaveKeyring && gtk_check_button_get_active(GTK_CHECK_BUTTON(d->savepw));
-    if (want) {
-        if (!pw.empty()) e.pw_saved = pw_store(e.name, pw);
-        else if (was_saved) {                                        // keep it, follow a rename
-            e.pw_saved = true;
-            if (old_name != e.name) {
-                std::string old = pw_lookup(old_name);
-                if (!old.empty()) { pw_store(e.name, old); pw_clear(old_name); }
-            }
-        }
-    } else if (was_saved) {
-        pw_clear(old_name);
+    bool renamed = was_saved && old_name != e.name;
+    bool pw_failed = false;
+    if (want && pw.empty() && was_saved && !renamed) {
+        e.pw_saved = true;                                           // nothing new: it stays as it is
+    } else if (want && (!pw.empty() || was_saved)) {
+        if (pw.empty()) pw = pw_lookup(old_name);                    // the saved one follows a rename
+        e.pw_saved = !pw.empty() && server_pw_store(e.name, pw);
+        pw_failed = !e.pw_saved;
     }
 
+    std::vector<Entry> before = d->items;
     if (idx >= 0) d->items[idx] = e;
     else d->items.push_back(e);
     sort_items(d);
-    for (size_t i = 0; i < d->items.size(); ++i)
-        if (d->items[i].name == e.name) d->current = (int)i;
-    save(d);
+    Saved s = save(d);
+    if (s == Saved::Failed) {
+        d->items = std::move(before);
+        set_note(d, save_note(d, s));
+        return false;
+    }
+    if (was_saved && (!want || (renamed && e.pw_saved))) pw_clear(old_name);   // only now: the new list is safe
+    d->current = find_name(d, e.name);
     d->loading = true;
     rebuild_list(d);
     d->loading = false;
+    set_note(d, pw_failed ? "Saved, but the keyring did not take the password." : save_note(d, s));
+    return true;
 }
 
 // ---- SMB through the kernel (mount.cifs) ----------------------------------------------------------------
@@ -465,18 +506,6 @@ bool user_fstab(const std::string &mp) {
     return found;
 }
 
-std::string askpass_program() {
-    if (gchar *p = g_find_program_in_path("opusfm-askpass")) { std::string s = p; g_free(p); return s; }
-    if (gchar *exe = g_file_read_link("/proc/self/exe", nullptr)) {
-        gchar *dir = g_path_get_dirname(exe);
-        std::string s = std::string(dir) + "/opusfm-askpass";
-        g_free(dir);
-        g_free(exe);
-        return s;
-    }
-    return "";
-}
-
 // Runs a command (mount / umount, maybe through sudo -A with the graphical password window) without blocking the
 // window; `fin` gets success and what the command wrote to stderr.
 struct RunCtx {
@@ -488,7 +517,7 @@ void run_cmd(const std::vector<std::string> &args, std::function<void(bool, cons
              const std::string &remove_after = "") {
     GSubprocessLauncher *l = g_subprocess_launcher_new(
         static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE));
-    std::string ap = askpass_program();
+    std::string ap = askpass::program();
     if (!ap.empty()) g_subprocess_launcher_setenv(l, "SUDO_ASKPASS", ap.c_str(), TRUE);
     std::vector<const char *> av;
     for (const auto &a : args) av.push_back(a.c_str());
@@ -574,13 +603,15 @@ void do_connect(Dlg *d) {
     if (e.host.empty()) return;
     std::string url = make_url(e);
     std::string pw = text_of(d->pass);
-    do_save(d);                                   // connecting also saves the entry (nothing is lost when Save is skipped)
+    GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(d->win));
+    if (name_taken(d, e.name)) { do_save(d); return; }       // it says why
+    if (!do_save(d))                              // connecting also saves the entry; without a keyring it connects anyway
+        fileops::show_message(parent, "Connections", gtk_label_get_text(GTK_LABEL(d->url)));
     if (pw.empty() && d->current >= 0 && d->current < (int)d->items.size() && d->items[d->current].pw_saved)
         pw = pw_lookup(d->items[d->current].name);
     auto cb = d->connect;
-    GtkWindow *parent = gtk_window_get_transient_for(GTK_WINDOW(d->win));
     gtk_window_destroy(GTK_WINDOW(d->win));
-    if (e.scheme == 2 && e.cifs) {                // SMB through the kernel: the panel goes to the mount point
+    if (e.scheme == kSmb && e.cifs) {              // SMB through the kernel: the panel goes to the mount point
         cifs_mount(e, pw, parent, [cb](const std::string &dir) { if (cb) cb("file://" + dir, ""); });
         return;
     }
@@ -597,12 +628,29 @@ void do_new(Dlg *d) {
 
 void do_delete(Dlg *d) {
     if (d->current < 0 || d->current >= (int)d->items.size()) return;
-    if (d->items[d->current].pw_saved) pw_clear(d->items[d->current].name);
+    Entry gone = d->items[d->current];
     d->items.erase(d->items.begin() + d->current);
+    Saved s = save(d);
+    if (s == Saved::Failed) {
+        d->items.insert(d->items.begin() + d->current, gone);
+        set_note(d, save_note(d, s));
+        return;
+    }
+    if (gone.pw_saved) pw_clear(gone.name);
     d->current = -1;
-    save(d);
     rebuild_list(d);
     do_new(d);
+    set_note(d, save_note(d, s));
+}
+
+// Saves and shows the servers an import added; returns what to tell the user.
+std::string finish_import(Dlg *d, const std::string &said) {
+    sort_items(d);
+    Saved s = save(d);
+    d->current = -1;
+    rebuild_list(d);
+    std::string note = save_note(d, s);
+    return note.empty() ? said : said + ". " + note;
 }
 
 // Hosts of ~/.ssh/config become SFTP entries named after the alias; ssh itself then applies the config of that host
@@ -637,7 +685,6 @@ void do_import_ssh(Dlg *d) {
                 e.name = first;
                 e.host = first;          // the alias: ssh resolves HostName, port and key from the config
                 e.group = "SSH config";
-                e.scheme = 0;
                 found.push_back(e);
                 open_host = true;
             }
@@ -648,20 +695,12 @@ void do_import_ssh(Dlg *d) {
     }
     int added = 0;
     for (Entry &e : found) {
-        bool exists = false;
-        for (const Entry &x : d->items) if (x.name == e.name) exists = true;
-        if (!exists) { d->items.push_back(e); ++added; }
+        e.name = ini_name(e.name);
+        if (find_name(d, e.name) < 0) { d->items.push_back(e); ++added; }
     }
-    if (added) {
-        sort_items(d);
-        save(d);
-        d->current = -1;
-        rebuild_list(d);
-    }
-    gtk_label_set_text(GTK_LABEL(d->url), added ? ("Imported " + std::to_string(added) + " host(s) from ~/.ssh/config").c_str()
-                                                : "Nothing new in ~/.ssh/config");
+    set_note(d, added ? finish_import(d, "Imported " + std::to_string(added) + " host(s) from ~/.ssh/config")
+                      : "Nothing new in ~/.ssh/config");
 }
-
 
 // ---- FileZilla: sitemanager.xml (~/.config/filezilla/ or an export) -------------------------------------------------
 struct FzParse {
@@ -732,7 +771,7 @@ void fz_end(GMarkupParseContext *, const gchar *name, gpointer p, GError **) {
             } else if (f->pw_enc.empty()) f->pw = v;       // "crypt" (master password): not readable
         } else if (n == "Server") {
             // FileZilla: 0 FTP, 1 SFTP, 3/4 FTPS / FTPES, 5/6 WebDAV (http / https)
-            f->cur.scheme = f->protocol == 1 ? 0 : (f->protocol == 5 ? 3 : (f->protocol == 6 ? 4 : 1));
+            f->cur.scheme = f->protocol == 1 ? kSftp : f->protocol == 5 ? kDav : f->protocol == 6 ? kDavs : kFtp;
             f->cur.folder = fz_remote_dir(f->remote_dir);
             std::string g;
             for (const std::string &x : f->folders) if (!x.empty()) g += (g.empty() ? "" : " / ") + x;
@@ -743,17 +782,16 @@ void fz_end(GMarkupParseContext *, const gchar *name, gpointer p, GError **) {
         }
     } else if (n == "Folder") {
         if (!f->folders.empty()) { f->folders.pop_back(); f->folder_named.pop_back(); }
-    } else if (!f->path.empty() && f->path.size() >= 2 && f->path[f->path.size() - 2] == "Folder" && n == "Name") {
-        // not used by all versions: <Folder><Name>..</Name> would be here
     }
     if (!f->path.empty()) f->path.pop_back();
     f->text.clear();
 }
 
-int import_filezilla_file(Dlg *d, const std::string &file) {
+// Returns what to tell the user.
+std::string import_filezilla_file(Dlg *d, const std::string &file) {
     gchar *data = nullptr;
     gsize len = 0;
-    if (!g_file_get_contents(file.c_str(), &data, &len, nullptr)) return -1;
+    if (!g_file_get_contents(file.c_str(), &data, &len, nullptr)) return "Cannot read that file";
     FzParse fp;
     // GMarkup gives the text of <Folder> in pieces between its children: take it when the first child starts
     GMarkupParser parser = {
@@ -770,26 +808,19 @@ int import_filezilla_file(Dlg *d, const std::string &file) {
     bool ok = g_markup_parse_context_parse(ctx, data, (gssize)len, nullptr) && g_markup_parse_context_end_parse(ctx, nullptr);
     g_markup_parse_context_free(ctx);
     g_free(data);
-    if (!ok && fp.out.empty()) return -1;
+    if (!ok && fp.out.empty()) return "Cannot read that file";
 
     int added = 0;
     for (size_t i = 0; i < fp.out.size(); ++i) {
         Entry e = fp.out[i];
-        for (char &c : e.name) if (c == '[' || c == ']' || c == '\n') c = ' ';
-        bool exists = false;
-        for (const Entry &x : d->items) if (x.name == e.name) exists = true;
-        if (exists) continue;
-        if (kHaveKeyring && !fp.pws[i].empty()) e.pw_saved = pw_store(e.name, fp.pws[i]);
+        e.name = ini_name(e.name);
+        if (find_name(d, e.name) >= 0) continue;
+        if (!fp.pws[i].empty()) e.pw_saved = server_pw_store(e.name, fp.pws[i]);
         d->items.push_back(e);
         ++added;
     }
-    if (added) {
-        sort_items(d);
-        save(d);
-        d->current = -1;
-        rebuild_list(d);
-    }
-    return added;
+    return added ? finish_import(d, "Imported " + std::to_string(added) + " server(s) from FileZilla")
+                 : "Nothing new in the FileZilla file";
 }
 
 void do_import_filezilla(Dlg *d) {
@@ -804,19 +835,14 @@ void do_import_filezilla(Dlg *d) {
     g_free(def);
     gtk_file_dialog_open(dlg, GTK_WINDOW(d->win), nullptr,
         +[](GObject *src, GAsyncResult *res, gpointer p) {
-            auto *dd = static_cast<Dlg *>(p);
+            auto *dd = static_cast<Dlg *>(g_object_get_data(G_OBJECT(p), "dlg"));   // null: the window was closed meanwhile
             GFile *f = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(src), res, nullptr);
-            if (!f) return;
-            char *path = g_file_get_path(f);
-            g_object_unref(f);
-            if (!path) return;
-            int n = import_filezilla_file(dd, path);
+            char *path = f ? g_file_get_path(f) : nullptr;
+            if (dd && path) set_note(dd, import_filezilla_file(dd, path));
             g_free(path);
-            gtk_label_set_text(GTK_LABEL(dd->url),
-                n < 0 ? "Cannot read that file" :
-                n == 0 ? "Nothing new in the FileZilla file" :
-                         ("Imported " + std::to_string(n) + " server(s) from FileZilla").c_str());
-        }, d);
+            g_clear_object(&f);
+            g_object_unref(p);
+        }, g_object_ref(d->win));
     g_object_unref(dlg);
 }
 
@@ -831,7 +857,11 @@ void open(GtkWindow *parent, std::function<void(const std::string &, const std::
     dlgframe::header(GTK_WINDOW(d->win), "Connections");
     gtk_window_set_default_size(GTK_WINDOW(d->win), 1190, 690);   // all the buttons fit in one row
     if (parent) { gtk_window_set_transient_for(GTK_WINDOW(d->win), parent); gtk_window_set_modal(GTK_WINDOW(d->win), TRUE); }
-    g_signal_connect(d->win, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer p) { delete static_cast<Dlg *>(p); }), d);
+    g_object_set_data(G_OBJECT(d->win), "dlg", d);
+    g_signal_connect(d->win, "destroy", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        g_object_set_data(G_OBJECT(w), "dlg", nullptr);
+        delete static_cast<Dlg *>(p);
+    }), d);
 
     GtkWidget *hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     gtk_widget_set_margin_start(hbox, 14);
@@ -930,7 +960,7 @@ void open(GtkWindow *parent, std::function<void(const std::string &, const std::
         return b;
     };
     button("New", do_new);
-    button("Save", do_save);
+    button("Save", [](Dlg *dd) { do_save(dd); });
     button("Delete", do_delete);
     button("Import ssh config", do_import_ssh);
     button("Import FileZilla", do_import_filezilla);
@@ -949,10 +979,7 @@ void open(GtkWindow *parent, std::function<void(const std::string &, const std::
         g_signal_connect_swapped(w, "changed", G_CALLBACK(+[](gpointer p) { update_url(static_cast<Dlg *>(p)); }), d);
     g_signal_connect_swapped(d->proto, "notify::selected", G_CALLBACK(+[](gpointer p) {
         Dlg *dd = static_cast<Dlg *>(p);
-        if (dd->loading) return;
-        int s = (int)gtk_drop_down_get_selected(GTK_DROP_DOWN(dd->proto));
-        if (s >= 0 && s < kSchemeCount && text_of(dd->port).empty() && kDefaultPorts[s] > 0) {}   // empty = protocol default
-        update_url(dd);
+        if (!dd->loading) update_url(dd);
     }), d);
     g_signal_connect(d->list, "row-selected", G_CALLBACK(+[](GtkListBox *, GtkListBoxRow *r, gpointer p) {
         Dlg *dd = static_cast<Dlg *>(p);
@@ -1020,35 +1047,14 @@ std::string saved_name(const std::string &scheme, const std::string &host, int p
     return "";
 }
 
-bool has_keyring() {
-#ifdef HAVE_LIBSECRET
-    return true;
-#else
-    return false;
-#endif
-}
+bool has_keyring() { return kHaveKeyring; }
 
 bool secret_store(const std::string &name, const std::string &password) {
-#ifdef HAVE_LIBSECRET
-    if (password.empty()) {
-        pw_clear(name);
-        return true;
-    }
-    return pw_store(name, password);
-#else
-    (void)name;
-    (void)password;
-    return false;
-#endif
+    if (!password.empty()) return pw_store(name, password);
+    pw_clear(name);
+    return kHaveKeyring;
 }
 
-std::string secret_lookup(const std::string &name) {
-#ifdef HAVE_LIBSECRET
-    return pw_lookup(name);
-#else
-    (void)name;
-    return "";
-#endif
-}
+std::string secret_lookup(const std::string &name) { return pw_lookup(name); }
 
 }  // namespace connections

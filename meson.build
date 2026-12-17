@@ -1,7 +1,7 @@
 project('OpusFM', 'cpp',
   version : '0.8.256',
   license : 'GPL-2.0-or-later',
-  default_options : ['cpp_std=c++17', 'warning_level=2'])
+  default_options : ['cpp_std=c++17', 'warning_level=2', 'b_lto=true'])
 
 # gdk-pixbuf animations and a few GTK calls are deprecated but work; they are not worth a page of warnings
 add_project_arguments('-Wno-deprecated-declarations', language : 'cpp')
@@ -111,7 +111,7 @@ endif
 executable('opusfm',
   ['src/main.cc',
    # src/core/: the file manager itself
-   'src/core/avfs.cc', 'src/core/buttoncfg.cc', 'src/core/connections.cc', 'src/core/debuglog.cc',
+   'src/core/askpass.cc', 'src/core/avfs.cc', 'src/core/buttoncfg.cc', 'src/core/connections.cc', 'src/core/debuglog.cc',
    'src/core/fileops.cc', 'src/core/filepanel.cc', 'src/core/filetypes.cc', 'src/core/gitops.cc',
    'src/core/lister.cc', 'src/core/mpris.cc', 'src/core/palette.cc', 'src/core/report.cc', 'src/core/shellcmd.cc',
    'src/core/state.cc', 'src/core/taskbar.cc', 'src/core/thumbs.cc', 'src/core/tray.cc', 'src/core/undo.cc',

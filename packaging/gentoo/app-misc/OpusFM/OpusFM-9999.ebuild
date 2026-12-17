@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif cdda cdr claude dseg fonts +gif +github heif jpegxl +keyring +mpv +share +sourceview +svg +taglib +torrent tox vte webkit +webp whisper +yt-dlp"
+IUSE="+avfs avif cdda cdr claude dseg fonts +gif +github heif jpegxl +keyring +lto +mpv +share +sourceview +svg +taglib +torrent tox vte webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4
@@ -80,7 +80,7 @@ RDEPEND+="
 BDEPEND="virtual/pkgconfig"
 
 src_configure() {
-	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature share) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) $(meson_feature vte) )
+	local emesonargs=( $(meson_feature keyring libsecret) $(meson_feature mpv) $(meson_feature share) $(meson_feature sourceview) $(meson_feature taglib) $(meson_feature tox) $(meson_feature torrent) $(meson_feature github) $(meson_feature claude) $(meson_feature webkit) $(meson_feature vte) $(meson_use lto b_lto) )
 	meson_src_configure
 }
 

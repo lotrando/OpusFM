@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "textedit.hh"
+#include "askpass.hh"
 #include "syntaxtheme.hh"
 #include "fileops.hh"
 #include "closebtn.hh"
@@ -93,18 +94,6 @@ std::string hex_dump(const char *data, gsize len) {
     return out;
 }
 
-std::string askpass_program() {
-    if (gchar *p = g_find_program_in_path("opusfm-askpass")) { std::string s = p; g_free(p); return s; }
-    if (gchar *exe = g_file_read_link("/proc/self/exe", nullptr)) {
-        gchar *dir = g_path_get_dirname(exe);
-        std::string s = std::string(dir) + "/opusfm-askpass";
-        g_free(dir);
-        g_free(exe);
-        return s;
-    }
-    return "";
-}
-
 // `sudo -A -- <args>` with the OpusFM password window (sudo remembers it for a while). `in` goes to its stdin,
 // its stdout to *out (when given). False and the reason in *err when it fails or the password was not given.
 bool run_sudo(const std::vector<const char *> &args, GBytes *in, GBytes **out, std::string *err) {
@@ -112,7 +101,7 @@ bool run_sudo(const std::vector<const char *> &args, GBytes *in, GBytes **out, s
                                                (in ? G_SUBPROCESS_FLAGS_STDIN_PIPE : 0) |
                                                (out ? G_SUBPROCESS_FLAGS_STDOUT_PIPE : G_SUBPROCESS_FLAGS_STDOUT_SILENCE));
     GSubprocessLauncher *l = g_subprocess_launcher_new(flags);
-    std::string ap = askpass_program();
+    std::string ap = askpass::program();
     if (!ap.empty()) g_subprocess_launcher_setenv(l, "SUDO_ASKPASS", ap.c_str(), TRUE);
     std::vector<const char *> av = {"sudo", "-A", "--"};
     av.insert(av.end(), args.begin(), args.end());

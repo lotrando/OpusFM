@@ -69,6 +69,7 @@ USE flagy:
 | `vte` | vypnuto | terminály v záložce listeru | `gui-libs/vte:2.91-gtk4` |
 | `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
 | `taglib` | zapnuto | Edit Tags: tagy a obaly hudby | `>=media-libs/taglib-2` |
+| `lto` | zapnuto | menší program (optimalizace při linkování), sestavení chce víc paměti | – |
 | `keyring` | zapnuto | hesla a tokeny v systémové klíčence | `app-crypt/libsecret` |
 | `whisper` | vypnuto | diktování mikrofonem, tlačítka Audio to Text / SRT | `app-accessibility/whisper-cpp` (GURU), `media-video/pipewire`, `net-misc/curl` |
 | `jpegxl` | vypnuto | obrázky JPEG XL | `media-libs/libjxl[gdk-pixbuf]` |
@@ -275,6 +276,8 @@ Seznam je v `~/.config/opusfm/connections.conf`.
 
 - **Hesla** se ukládají jen do systémové klíčenky (libsecret; USE flag `keyring`, potřebuje běžící službu
   klíčenky, např. gnome-keyring nebo KeePassXC), která je šifruje. Do `connections.conf` se nikdy nezapisují.
+- Server se nikdy neuloží přes jiný se stejným jménem a seznam z klíčenky se nikdy nezapíše zpátky jako čitelný
+  text; když klíčenka něco nevezme, okno to napíše.
 - **Seznam serverů** (adresy, jména, porty, složky) je v klíčence taky, zašifrovaný jako položka „OpusFM: saved servers“.
   V `connections.conf` je pak jen poznámka, že seznam je v klíčence; bez klíčenky tohoto uživatele ho nikdo nepřečte.
   Starý nešifrovaný soubor se do klíčenky přesune sám při prvním otevření. Bez libsecret zůstane soubor čitelný

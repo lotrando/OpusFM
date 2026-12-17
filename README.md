@@ -80,7 +80,7 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 ### Gentoo
 
 An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags: `avfs`, `mpv`, `sourceview`, `keyring`,
-`github`, `torrent` (on by default), `tox`, `claude`, `whisper` (dictation) and `jpegxl` (off by default).
+`github`, `torrent`, `lto` (a smaller program; on by default), `tox`, `claude`, `whisper` (dictation) and `jpegxl` (off by default).
 
 For SFTP, FTP and SMB you need `gnome-base/gvfs` with `USE=fuse` (and `sftp` / `samba`).
 
@@ -285,6 +285,8 @@ column of media (⏏ = unmount).
 user, start folder and **password**.
 - **Passwords** go only into the system keyring (libsecret; needs a running keyring service such as
   gnome-keyring or KeePassXC), never into a file.
+- A server is never saved over another one of the same name, and a list kept in the keyring is never written back
+  as plain text; when the keyring does not take something, the window says so.
 - **The list of servers** is in the keyring too, encrypted (“OpusFM: saved servers”); `connections.conf` only
   says so. Without libsecret the file stays readable only by you (0600).
 - **SSH keys:** *Import ssh config* turns `~/.ssh/config` into SFTP entries; `ssh` takes the key, port, user

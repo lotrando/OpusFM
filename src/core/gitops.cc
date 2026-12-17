@@ -3,6 +3,7 @@
 // gitops – see gitops.hh.
 #include "gitops.hh"
 
+#include "askpass.hh"
 #include "dlgframe.hh"
 #include "fileops.hh"
 
@@ -12,15 +13,6 @@
 namespace gitops {
 
 namespace {
-
-std::string askpass() {
-    if (gchar *p = g_find_program_in_path("opusfm-askpass")) {
-        std::string s = p;
-        g_free(p);
-        return s;
-    }
-    return "";
-}
 
 struct Run {
     std::function<void(int, const std::string &)> done;
@@ -35,7 +27,7 @@ void run_git(const std::string &dir, const std::vector<std::string> &args, std::
     g_subprocess_launcher_setenv(l, "LC_ALL", "C", TRUE);                     // English messages, like the rest
     // a server seen for the first time (github.com …) is taken without asking; a changed key is still refused
     if (!g_getenv("GIT_SSH_COMMAND")) g_subprocess_launcher_setenv(l, "GIT_SSH_COMMAND", "ssh -o StrictHostKeyChecking=accept-new", TRUE);
-    std::string ap = askpass();
+    std::string ap = askpass::program();
     if (!ap.empty()) {                                                         // the SSH key's passphrase in a window
         g_subprocess_launcher_setenv(l, "SSH_ASKPASS", ap.c_str(), TRUE);
         g_subprocess_launcher_setenv(l, "SSH_ASKPASS_REQUIRE", "prefer", TRUE);
@@ -292,7 +284,7 @@ Job clone(const std::string &url, const std::string &target, const std::string &
     g_subprocess_launcher_setenv(l, "GIT_TERMINAL_PROMPT", "0", TRUE);
     g_subprocess_launcher_setenv(l, "LC_ALL", "C", TRUE);
     if (!g_getenv("GIT_SSH_COMMAND")) g_subprocess_launcher_setenv(l, "GIT_SSH_COMMAND", "ssh -o StrictHostKeyChecking=accept-new", TRUE);
-    std::string ap = askpass();
+    std::string ap = askpass::program();
     if (!ap.empty()) {
         g_subprocess_launcher_setenv(l, "SSH_ASKPASS", ap.c_str(), TRUE);
         g_subprocess_launcher_setenv(l, "SSH_ASKPASS_REQUIRE", "prefer", TRUE);

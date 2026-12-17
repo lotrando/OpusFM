@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Miroslav Klika
 // writeimage – see writeimage.hh. The look follows the other tools (dlgframe variant B).
 #include "writeimage.hh"
+#include "askpass.hh"
 #include "dlgframe.hh"
 #include "fileops.hh"
 
@@ -146,18 +147,6 @@ std::string human(guint64 b) {
     std::string r = s;
     g_free(s);
     return r;
-}
-
-std::string askpass_program() {
-    if (gchar *p = g_find_program_in_path("opusfm-askpass")) { std::string s = p; g_free(p); return s; }
-    if (gchar *exe = g_file_read_link("/proc/self/exe", nullptr)) {
-        gchar *dir = g_path_get_dirname(exe);
-        std::string s = std::string(dir) + "/opusfm-askpass";
-        g_free(dir);
-        g_free(exe);
-        return s;
-    }
-    return "";
 }
 
 // Run as root: unmount the partitions, dd with progress. A line on stdin (or stdin closed: OpusFM is gone)
@@ -420,7 +409,7 @@ void start(Dlg *d, const Disk &k) {
     // dd writes its progress and errors to stderr (stdout is silent); stdin = the Stop line
     GSubprocessLauncher *l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
         G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE));
-    std::string ap = askpass_program();
+    std::string ap = askpass::program();
     if (!ap.empty()) g_subprocess_launcher_setenv(l, "SUDO_ASKPASS", ap.c_str(), TRUE);
     g_subprocess_launcher_setenv(l, "LC_ALL", "C", TRUE);     // dd's progress line in English (parsed)
     std::vector<std::string> args = {"sudo", "-A", "--", "sh", "-c", k.optical ? kBurnScript : kScript, "sh", d->image, k.path};
