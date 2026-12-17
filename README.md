@@ -557,7 +557,8 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   (Row spacing). The ring, the bar and the texts of the row are **green** when complete, **orange** while downloading and
   **red** on an error.
 - **Choose what to download:** a torrent being added shows its files and folders with check boxes (Space or a click;
-  a folder switches all its files; *All* / *None*); **Download** starts only the checked ones, **Cancel** takes the
+  a folder switches all its files; *All* / *None*); the folders are closed at first, a click on the arrow or the name
+  (or → / ←) opens and closes them; **Download** starts only the checked ones, **Cancel** takes the
   torrent away again. A magnet link first looks for its list of files (*Download all* does not wait for it). A torrent
   with one file starts at once. Later: right click → **Choose files…**
 - **Right click** on a torrent: a menu with Resume, Pause, **Choose files…**, **Verify local data** (Transmission reads the files

@@ -557,7 +557,8 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   na torrent, vysoký stejně jako řádek listeru (Row spacing). Prstenec, pruh i texty řádku jsou **zelené**, když je
   torrent stažený, **oranžové** při stahování a **červené** při chybě.
 - **Výběr, co stáhnout:** přidávaný torrent ukáže své soubory a složky se zaškrtávátky (mezerník nebo klik; složka
-  přepne všechny své soubory; *All* / *None*). **Download** stáhne jen zaškrtnuté, **Cancel** torrent zase odebere.
+  přepne všechny své soubory; *All* / *None*). Složky jsou nejdřív sbalené, klik na šipku nebo na název (nebo → / ←) je
+  rozbalí a sbalí. **Download** stáhne jen zaškrtnuté, **Cancel** torrent zase odebere.
   Magnet si seznam souborů nejdřív hledá (*Download all* na něj nečeká). Torrent s jedním souborem se spustí hned.
   Později: pravé tlačítko → **Choose files…**
 - **Pravé tlačítko** na torrentu: menu Resume, Pause, **Choose files…**, **Verify local data** (Transmission znovu přečte soubory

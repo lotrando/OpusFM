@@ -1487,6 +1487,7 @@ struct Node {
     double size = 0;
     bool want = true;                             // (files)
     size_t end = 0;                               // (folders) one past the last line of its content
+    bool open = false;                            // (folders) its content is shown
 };
 
 struct Chooser {
@@ -1501,7 +1502,9 @@ struct Chooser {
     bool over = false;                            // decided (or the window is gone)
     guint timer = 0;
     std::vector<Node> nodes;
-    std::set<GtkWidget *> checks;                 // the check boxes on the screen now
+    std::vector<size_t> shown;                    // the lines of the list: numbers in `nodes` (not those in closed folders)
+    GtkStringList *model = nullptr;               // of the list, as long as `shown`
+    std::set<GtkWidget *> rows;                   // the lines on the screen now (their data "node" = the number)
     bool setting = false;                         // they are being set by the program
     AddDone done;
     ~Chooser() { if (parent) g_object_unref(parent); }
@@ -1537,16 +1540,24 @@ int ch_state(const Chooser *c, size_t i) {
     return yes && no ? 2 : yes ? 1 : 0;
 }
 
-void ch_show(Chooser *c) {                        // the check boxes and the totals as `nodes` say
+// A line of the list: [arrow of a folder] [check box] [name] [size]
+size_t ch_node_of(gpointer row) { return GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(row), "node")); }
+
+void ch_show_row(Chooser *c, GtkWidget *row) {    // its arrow and its check box
+    size_t i = ch_node_of(row);
+    if (i >= c->nodes.size()) return;
+    GtkWidget *arrow = gtk_widget_get_first_child(row);
+    GtkWidget *check = gtk_widget_get_next_sibling(arrow);
+    gtk_image_set_from_icon_name(GTK_IMAGE(arrow), c->nodes[i].file >= 0 ? nullptr : c->nodes[i].open ? "pan-down-symbolic" : "pan-end-symbolic");
+    int st = ch_state(c, i);
     c->setting = true;
-    for (GtkWidget *w : c->checks) {
-        auto i = static_cast<size_t>(GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "node")));
-        if (i >= c->nodes.size()) continue;
-        int st = ch_state(c, i);
-        gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(w), st == 2);
-        gtk_check_button_set_active(GTK_CHECK_BUTTON(w), st == 1);
-    }
+    gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(check), st == 2);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), st == 1);
     c->setting = false;
+}
+
+void ch_show(Chooser *c) {                        // the lines on the screen and the totals as `nodes` say
+    for (GtkWidget *row : c->rows) ch_show_row(c, row);
     int n = 0, total = 0;
     double size = 0, whole = 0;
     for (const Node &k : c->nodes) {
@@ -1568,13 +1579,46 @@ void ch_toggle(Chooser *c, size_t i) {
     ch_show(c);
 }
 
+// The lines from `from` to `to` that are seen: without the content of the closed folders.
+void ch_seen(const Chooser *c, size_t from, size_t to, std::vector<size_t> &out) {
+    for (size_t k = from; k < to;) {
+        const Node &n = c->nodes[k];
+        out.push_back(k);
+        k = n.file < 0 && !n.open ? n.end : k + 1;
+    }
+}
+
+// Opens / closes a folder: its content comes into the list or goes out of it.
+void ch_fold(Chooser *c, size_t i) {
+    auto at = std::find(c->shown.begin(), c->shown.end(), i);
+    if (at == c->shown.end() || c->nodes[i].file >= 0) return;
+    Node &n = c->nodes[i];
+    n.open = !n.open;
+    std::vector<size_t> content;                  // the lines that come in / go out
+    ch_seen(c, i + 1, n.end, content);
+    auto pos = static_cast<guint>(at - c->shown.begin()) + 1;
+    if (n.open) {
+        c->shown.insert(c->shown.begin() + pos, content.begin(), content.end());
+        std::vector<const char *> lines(content.size(), "");
+        lines.push_back(nullptr);
+        gtk_string_list_splice(c->model, pos, 0, lines.data());
+    } else {
+        c->shown.erase(c->shown.begin() + pos, c->shown.begin() + pos + static_cast<long>(content.size()));
+        gtk_string_list_splice(c->model, pos, static_cast<guint>(content.size()), nullptr);
+    }
+    for (GtkWidget *row : c->rows)
+        if (ch_node_of(row) == i) ch_show_row(c, row);
+}
+
 void ch_item_setup(GtkSignalListItemFactory *, GObject *o, gpointer p) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *arrow = gtk_image_new();
+    gtk_widget_set_size_request(arrow, 16, -1);
     GtkWidget *check = gtk_check_button_new();
     gtk_widget_set_focusable(check, FALSE);
     g_signal_connect(check, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer p) {
         auto *c = static_cast<Chooser *>(p);
-        if (!c->setting) ch_toggle(c, GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "node")));
+        if (!c->setting) ch_toggle(c, ch_node_of(gtk_widget_get_parent(GTK_WIDGET(b))));
     }), p);
     GtkWidget *name = gtk_label_new("");
     gtk_label_set_xalign(GTK_LABEL(name), 0.0f);
@@ -1582,39 +1626,66 @@ void ch_item_setup(GtkSignalListItemFactory *, GObject *o, gpointer p) {
     gtk_widget_set_hexpand(name, TRUE);
     GtkWidget *size = gtk_label_new("");
     gtk_widget_add_css_class(size, "dim-label");
-    gtk_box_append(GTK_BOX(box), check);
-    gtk_box_append(GTK_BOX(box), name);
-    gtk_box_append(GTK_BOX(box), size);
-    gtk_widget_set_margin_start(box, 6);
-    gtk_widget_set_margin_end(box, 8);
-    gtk_list_item_set_child(GTK_LIST_ITEM(o), box);
+    for (GtkWidget *w : {arrow, check, name, size}) gtk_box_append(GTK_BOX(row), w);
+    gtk_widget_set_margin_start(row, 6);
+    gtk_widget_set_margin_end(row, 8);
+    // a click on the arrow or the name of a folder opens / closes it (a double click counts as one)
+    for (GtkWidget *w : {arrow, name}) {
+        GtkGesture *click = gtk_gesture_click_new();
+        g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick *g, int n, double, double, gpointer p) {
+            if (n == 1) ch_fold(static_cast<Chooser *>(p), ch_node_of(gtk_widget_get_parent(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g)))));
+        }), p);
+        gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(click));
+    }
+    gtk_list_item_set_child(GTK_LIST_ITEM(o), row);
 }
 
 void ch_item_bind(GtkSignalListItemFactory *, GObject *o, gpointer p) {
     auto *c = static_cast<Chooser *>(p);
-    guint i = gtk_list_item_get_position(GTK_LIST_ITEM(o));
-    if (i >= c->nodes.size()) return;
-    const Node &n = c->nodes[i];
-    GtkWidget *check = gtk_widget_get_first_child(gtk_list_item_get_child(GTK_LIST_ITEM(o)));
-    GtkWidget *name = gtk_widget_get_next_sibling(check);
-    gtk_widget_set_margin_start(check, n.depth * 24);
-    g_object_set_data(G_OBJECT(check), "node", GUINT_TO_POINTER(i));
+    guint pos = gtk_list_item_get_position(GTK_LIST_ITEM(o));
+    if (pos >= c->shown.size()) return;
+    const Node &n = c->nodes[c->shown[pos]];
+    GtkWidget *row = gtk_list_item_get_child(GTK_LIST_ITEM(o));
+    GtkWidget *arrow = gtk_widget_get_first_child(row);
+    GtkWidget *name = gtk_widget_get_next_sibling(gtk_widget_get_next_sibling(arrow));
+    g_object_set_data(G_OBJECT(row), "node", GUINT_TO_POINTER(c->shown[pos]));
+    gtk_widget_set_margin_start(arrow, n.depth * 24);
     gtk_label_set_text(GTK_LABEL(name), n.label.c_str());
     gtk_widget_set_tooltip_text(name, n.label.c_str());
     if (n.file < 0) gtk_widget_add_css_class(name, "heading");
     else gtk_widget_remove_css_class(name, "heading");
     gtk_label_set_text(GTK_LABEL(gtk_widget_get_next_sibling(name)), size_text(n.size).c_str());
-    c->checks.insert(check);
-    int st = ch_state(c, i);
-    c->setting = true;
-    gtk_check_button_set_inconsistent(GTK_CHECK_BUTTON(check), st == 2);
-    gtk_check_button_set_active(GTK_CHECK_BUTTON(check), st == 1);
-    c->setting = false;
+    c->rows.insert(row);
+    ch_show_row(c, row);
 }
 
 void ch_item_unbind(GtkSignalListItemFactory *, GObject *o, gpointer p) {
-    if (GtkWidget *box = gtk_list_item_get_child(GTK_LIST_ITEM(o)))
-        static_cast<Chooser *>(p)->checks.erase(gtk_widget_get_first_child(box));
+    static_cast<Chooser *>(p)->rows.erase(gtk_list_item_get_child(GTK_LIST_ITEM(o)));
+}
+
+// The keys of the list: Space = the check box, → opens a folder, ← closes it (from inside: goes to its folder).
+bool ch_key(Chooser *c, guint key) {
+    guint pos = c->sel ? gtk_single_selection_get_selected(c->sel) : GTK_INVALID_LIST_POSITION;
+    if (pos >= c->shown.size()) return false;
+    size_t i = c->shown[pos];
+    bool folder = c->nodes[i].file < 0;
+    if (key == GDK_KEY_space) {
+        ch_toggle(c, i);
+    } else if (key == GDK_KEY_Right) {
+        if (folder && !c->nodes[i].open) ch_fold(c, i);
+    } else if (key == GDK_KEY_Left) {
+        if (folder && c->nodes[i].open) {
+            ch_fold(c, i);
+        } else {
+            int depth = c->nodes[i].depth;
+            while (pos > 0 && c->nodes[c->shown[pos]].depth >= depth) --pos;
+            if (c->nodes[c->shown[pos]].depth < depth)
+                gtk_list_view_scroll_to(GTK_LIST_VIEW(c->list), pos, static_cast<GtkListScrollFlags>(GTK_LIST_SCROLL_FOCUS | GTK_LIST_SCROLL_SELECT), nullptr);
+        }
+    } else {
+        return false;
+    }
+    return true;
 }
 
 void ch_error(const Ch &c, const std::string &problem) {
@@ -1705,17 +1776,15 @@ void ch_window(const Ch &c) {
     g_signal_connect(f, "bind", G_CALLBACK(ch_item_bind), c.get());
     g_signal_connect(f, "unbind", G_CALLBACK(ch_item_unbind), c.get());
     c->list = gtk_list_view_new(nullptr, f);
-    g_signal_connect(c->list, "activate", G_CALLBACK(+[](GtkListView *, guint i, gpointer p) {   // a double click
-        ch_toggle(static_cast<Chooser *>(p), i);
+    g_signal_connect(c->list, "activate", G_CALLBACK(+[](GtkListView *, guint pos, gpointer p) {   // a double click on a file
+        auto *c = static_cast<Chooser *>(p);
+        if (pos < c->shown.size() && c->nodes[c->shown[pos]].file >= 0) ch_toggle(c, c->shown[pos]);
     }), c.get());
     GtkEventController *k = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(k, GTK_PHASE_CAPTURE);
     g_signal_connect(k, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint key, guint, GdkModifierType, gpointer p) -> gboolean {
         auto *c = static_cast<Chooser *>(p);
-        if (key == GDK_KEY_space) {
-            if (c->sel) ch_toggle(c, gtk_single_selection_get_selected(c->sel));
-            return TRUE;
-        }
+        if (ch_key(c, key)) return TRUE;
         if (key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) {
             if (gtk_widget_is_sensitive(c->ok)) g_signal_emit_by_name(c->ok, "clicked");
             return TRUE;
@@ -1854,9 +1923,10 @@ void ch_fill(const Ch &c, JsonObject *t) {
     gtk_widget_set_visible(c->spin, FALSE);
     for (GtkWidget *w : {c->scroll, c->all, c->none, c->ok}) gtk_widget_set_visible(w, TRUE);
     gtk_button_set_label(GTK_BUTTON(c->ok), c->fresh ? "Download" : "Apply");
-    GtkStringList *model = gtk_string_list_new(nullptr);                      // only as long as `nodes`: ch_item_bind
-    for (size_t i = 0; i < c->nodes.size(); ++i) gtk_string_list_append(model, "");
-    c->sel = gtk_single_selection_new(G_LIST_MODEL(model));
+    ch_seen(c.get(), 0, c->nodes.size(), c->shown);                           // the folders are closed at first
+    c->model = gtk_string_list_new(nullptr);                                  // only as long as `shown`: ch_item_bind
+    for (size_t i = 0; i < c->shown.size(); ++i) gtk_string_list_append(c->model, "");
+    c->sel = gtk_single_selection_new(G_LIST_MODEL(c->model));
     gtk_list_view_set_model(GTK_LIST_VIEW(c->list), GTK_SELECTION_MODEL(c->sel));
     g_object_unref(c->sel);                                                   // the list holds it
     ch_show(c.get());
