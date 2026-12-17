@@ -359,6 +359,10 @@ struct Ask {                                       // a permission card waiting 
 // An earlier conversation of the folder.
 struct Past { std::string id, title; gint64 mtime = 0; int asked = 0; };   // asked: the messages written in it
 
+// A message written while Claude works. In the queue (Enter): sent when Claude is done. Sent at once (Ctrl+Enter):
+// Claude reads it after the step it is at; the program then repeats it with its uuid (--replay-user-messages).
+struct Message { std::string text; std::vector<std::string> files; std::string uuid; };
+
 struct View {
     FilePanel *panel = nullptr;
     std::string dir, model, perm;                  // perm: the permission mode of this tab
@@ -371,6 +375,8 @@ struct View {
     GtkStringList *hist_items = nullptr;           // of the list: numbers in `past`
     std::vector<Past> past;
     std::vector<std::string> attach;               // files for the next message
+    std::vector<Message> unread, queue;            // sent at once but not read yet / waiting until Claude is done
+    GtkWidget *waiting = nullptr, *hint = nullptr; // their lines above the input; the hint in the empty input
 
     GSubprocess *proc = nullptr;
     GOutputStream *in = nullptr;
@@ -612,12 +618,16 @@ void arrange_status(View *v) {
     gtk_widget_set_margin_bottom(v->status, gtk_widget_get_next_sibling(v->status) ? 0 : 6);   // as the lister's
 }
 
+const char *const kHint = "Write to Claude…   (Enter sends, Shift+Enter new line)";
+const char *const kHintBusy = "Write to Claude…   (Enter: when it is done, Ctrl+Enter: at once)";
+
 void set_busy(View *v, bool on, const std::string &what = "Claude is working…") {
     v->busy_now = on;
     update_status(v, what);
     gtk_widget_set_visible(v->busy, on);
     gtk_label_set_text(GTK_LABEL(v->busy_label), what.c_str());
     gtk_widget_set_visible(v->stop, on);
+    if (v->hint) gtk_label_set_text(GTK_LABEL(v->hint), on ? kHintBusy : kHint);
     if (on && !v->turn_start) v->turn_start = g_get_monotonic_time();
     if (!on) v->turn_start = 0;
 }
@@ -645,6 +655,9 @@ void write_line(View *v, JsonNode *n) {
 void handle_line(View *v, const std::string &line);
 void update_chip(View *v);
 void stopped(View *v);
+void take_back(View *v);
+void send_next(View *v);
+void message_read(View *v, const char *uuid);
 
 void on_err_line(GObject *src, GAsyncResult *res, gpointer p) {
     auto *v = static_cast<View *>(p);
@@ -707,6 +720,7 @@ void stopped(View *v) {
         while (!tail.empty() && (tail.back() == '\n' || tail.back() == ' ')) tail.pop_back();
         add_row(v, note("Claude stopped." + (tail.empty() ? std::string() : "\n" + tail), "claude-error"));
     }
+    take_back(v);
     v->err_tail.clear();
 }
 
@@ -718,7 +732,7 @@ bool start(View *v) {
         return false;
     }
     std::vector<std::string> args = {prog, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                                     "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
+                                     "--verbose", "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio",
                                      "--append-system-prompt", kSystemNote};
     std::string model = v->model.empty() ? g_model : v->model;
     if (!model.empty() && model != "default") { args.push_back("--model"); args.push_back(model); }
@@ -1076,7 +1090,9 @@ void can_use_tool(View *v, const char *request_id, JsonObject *req) {
     v->asks.push_back(a);
     add_answer(v, a->card);
     set_busy(v, true, "Claude waits for your answer above");
-    if (gtk_widget_get_root(yes)) gtk_widget_grab_focus(yes);
+    // not while you write a message: the next Space or Enter would press Allow
+    if (gtk_widget_get_root(yes) && gtk_text_buffer_get_char_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input))) == 0)
+        gtk_widget_grab_focus(yes);
 }
 
 void control_request(View *v, JsonObject *o) {
@@ -1118,19 +1134,25 @@ void result(View *v, JsonObject *o) {
     set_busy(v, false);
     if (stopping) {
         add_answer(v, note("Stopped.", "claude-done"));
+        if (!v->unread.empty()) kill_program(v);   // it would go on with them now; the next message resumes
+        take_back(v);
         return;
     }
+    bool more = !v->unread.empty();                // sent at once, but the answer was already ending: read now
+    if (more) set_busy(v, true);
     const char *sub = jstr(o, "subtype");
     if (jbool(o, "is_error") || (sub && strcmp(sub, "success"))) {
         const char *r = jstr(o, "result");
         std::string why = r && *r ? r : (sub ? sub : "error");
         add_answer(v, note("Claude: " + why, "claude-error"));
+        if (!more) take_back(v);                   // the limit, the network …: nothing more is sent by itself
         return;
     }
     char buf[64];
     if (secs >= 60) g_snprintf(buf, sizeof buf, "✓  %d min %d s", static_cast<int>(secs) / 60, static_cast<int>(secs) % 60);
     else g_snprintf(buf, sizeof buf, "✓  %.0f s", secs);
     add_answer(v, note(buf, "claude-done"));
+    if (!more) send_next(v);
 }
 
 void handle_line(View *v, const std::string &line) {
@@ -1179,6 +1201,8 @@ void handle_line(View *v, const std::string &line) {
                 tool_use(v, b);
             }
         }
+    } else if (!strcmp(type, "user") && jbool(o, "isReplay")) {
+        message_read(v, jstr(o, "uuid"));
     } else if (!strcmp(type, "user")) {
         JsonArray *content = jarr(jobj(o, "message"), "content");
         for (guint i = 0; content && i < json_array_get_length(content); ++i) {
@@ -1233,35 +1257,91 @@ void show_chips(View *v) {
     gtk_widget_set_visible(v->chips, !v->attach.empty());
 }
 
-void send_message(View *v) {
-    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
-    GtkTextIter a, b;
-    gtk_text_buffer_get_bounds(buf, &a, &b);
-    gchar *raw = gtk_text_buffer_get_text(buf, &a, &b, FALSE);
-    std::string text = raw ? raw : "";
-    g_free(raw);
-    while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
-    if (text.empty() && v->attach.empty()) return;
-    if (!v->asks.empty()) return;                  // first the question above
+void back_to_input(View *v, const std::vector<Message> &list);
 
-    std::string content = text;
-    if (!v->attach.empty()) {
-        content += std::string(content.empty() ? "" : "\n\n") + "Files from OpusFM:";
-        for (const auto &f : v->attach) content += "\n- " + f;
+// The messages written while Claude works, above the input: the sent ones it has not read yet, then the queue.
+void show_waiting(View *v) {
+    while (GtkWidget *c = gtk_widget_get_first_child(v->waiting)) gtk_box_remove(GTK_BOX(v->waiting), c);
+    auto line = [](const char *what, const Message &m, const char *end) {
+        std::string t = m.text;
+        for (char &c : t)
+            if (c == '\n') c = ' ';
+        if (!m.files.empty())
+            t += (t.empty() ? "" : "  ") + std::string("📎 ") + std::to_string(m.files.size());
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        GtkWidget *l = gtk_label_new((std::string(what) + t).c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_widget_set_hexpand(l, TRUE);
+        gtk_box_append(GTK_BOX(row), l);
+        gtk_box_append(GTK_BOX(row), gtk_label_new(end));
+        return row;
+    };
+    for (const Message &m : v->unread) {
+        GtkWidget *row = line("Sent:  ", m, "");
+        gtk_widget_add_css_class(row, "claude-sent");
+        gtk_widget_set_tooltip_text(row, "Claude reads it after the step it is at");
+        gtk_box_append(GTK_BOX(v->waiting), row);
     }
-    if (!v->proc && !start(v)) return;
+    for (size_t i = 0; i < v->queue.size(); ++i) {
+        GtkWidget *b = gtk_button_new();
+        gtk_button_set_child(GTK_BUTTON(b), line("In the queue:  ", v->queue[i], "✕"));
+        gtk_widget_add_css_class(b, "claude-chip");
+        gtk_widget_set_focusable(b, FALSE);
+        gtk_widget_set_tooltip_text(b, "Sent when Claude is done\nClick: back into the input");
+        g_object_set_data(G_OBJECT(b), "index", GINT_TO_POINTER(static_cast<int>(i)));
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            size_t i = static_cast<size_t>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "index")));
+            if (i >= v->queue.size()) return;
+            Message m = v->queue[i];
+            v->queue.erase(v->queue.begin() + static_cast<long>(i));
+            back_to_input(v, {m});
+        }), v);
+        gtk_box_append(GTK_BOX(v->waiting), b);
+    }
+    gtk_widget_set_visible(v->waiting, !v->unread.empty() || !v->queue.empty());
+}
 
-    end_turn(v);
-    add_row(v, user_bubble(text, v->attach));
-    gtk_text_buffer_set_text(buf, "", 0);
-    v->attach.clear();
+// Messages not sent (or not read) go back into the input, before what is written there.
+void back_to_input(View *v, const std::vector<Message> &list) {
+    std::string text;
+    for (const Message &m : list) {
+        if (!m.text.empty()) text += m.text + "\n";
+        for (const auto &f : m.files)
+            if (std::find(v->attach.begin(), v->attach.end(), f) == v->attach.end()) v->attach.push_back(f);
+    }
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
+    if (gtk_text_buffer_get_char_count(buf) == 0 && !text.empty()) text.pop_back();
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(buf, &start);
+    gtk_text_buffer_insert(buf, &start, text.c_str(), -1);
     show_chips(v);
-    end_stream(v);
+    show_waiting(v);
+    if (gtk_widget_get_root(v->input)) gtk_widget_grab_focus(v->input);
+}
 
+void take_back(View *v) {
+    if (v->unread.empty() && v->queue.empty()) return;
+    std::vector<Message> all = std::move(v->unread);
+    all.insert(all.end(), v->queue.begin(), v->queue.end());
+    v->unread.clear();
+    v->queue.clear();
+    back_to_input(v, all);
+}
+
+void write_message(View *v, const Message &m) {
+    std::string content = m.text;
+    if (!m.files.empty()) {
+        content += std::string(content.empty() ? "" : "\n\n") + "Files from OpusFM:";
+        for (const auto &f : m.files) content += "\n- " + f;
+    }
     JsonBuilder *jb = json_builder_new();
     json_builder_begin_object(jb);
     json_builder_set_member_name(jb, "type");
     json_builder_add_string_value(jb, "user");
+    json_builder_set_member_name(jb, "uuid");
+    json_builder_add_string_value(jb, m.uuid.c_str());
     json_builder_set_member_name(jb, "message");
     json_builder_begin_object(jb);
     json_builder_set_member_name(jb, "role");
@@ -1274,6 +1354,64 @@ void send_message(View *v) {
     write_line(v, root);
     json_node_unref(root);
     g_object_unref(jb);
+}
+
+// The bubble of a message Claude reads now; what it says next is a new answer.
+void show_message(View *v, const Message &m) {
+    end_turn(v);
+    end_stream(v);
+    add_row(v, user_bubble(m.text, m.files));
+}
+
+// A message sent at once: now Claude has read it.
+void message_read(View *v, const char *uuid) {
+    auto it = std::find_if(v->unread.begin(), v->unread.end(), [&](const Message &m) { return uuid && m.uuid == uuid; });
+    if (it == v->unread.end()) return;             // one sent while Claude was free: shown already
+    show_message(v, *it);
+    v->unread.erase(it);
+    show_waiting(v);
+}
+
+// Claude is done: the first message of the queue.
+void send_next(View *v) {
+    if (v->queue.empty() || !v->proc) return;
+    Message m = v->queue.front();
+    v->queue.erase(v->queue.begin());
+    show_waiting(v);
+    show_message(v, m);
+    write_message(v, m);
+    set_busy(v, true);
+}
+
+// Enter / Send. While Claude works, the message waits in the queue, or (`at_once`, Ctrl+Enter) goes to it now.
+void send_message(View *v, bool at_once) {
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
+    GtkTextIter a, b;
+    gtk_text_buffer_get_bounds(buf, &a, &b);
+    gchar *raw = gtk_text_buffer_get_text(buf, &a, &b, FALSE);
+    Message m;
+    m.text = raw ? raw : "";
+    g_free(raw);
+    while (!m.text.empty() && (m.text.back() == '\n' || m.text.back() == ' ')) m.text.pop_back();
+    if (m.text.empty() && v->attach.empty()) return;
+    if (!v->busy_now && !v->proc && !start(v)) return;
+
+    m.files = std::move(v->attach);
+    v->attach.clear();
+    gchar *id = g_uuid_string_random();
+    m.uuid = id;
+    g_free(id);
+    gtk_text_buffer_set_text(buf, "", 0);
+    show_chips(v);
+    if (v->busy_now) {
+        bool now = at_once && v->proc && !v->stop_timer;       // being stopped: nothing is sent into that
+        (now ? v->unread : v->queue).push_back(m);
+        if (now) write_message(v, m);
+        show_waiting(v);
+        return;
+    }
+    show_message(v, m);
+    write_message(v, m);
     set_busy(v, true);
 }
 
@@ -1308,6 +1446,7 @@ void stop_turn(View *v) {
         set_busy(v, false);
         end_stream(v);
         add_row(v, note("Stopped.", "claude-done"));
+        take_back(v);
     }, v);
 }
 
@@ -1320,6 +1459,7 @@ void new_conversation(View *v) {
     v->always.clear();
     end_stream(v);
     set_busy(v, false);
+    take_back(v);
     while (GtkWidget *c = gtk_widget_get_first_child(v->list)) gtk_box_remove(GTK_BOX(v->list), c);
     end_turn(v);
     v->welcome = nullptr;                          // an empty conversation shows no text (he asked 2026-11-29)
@@ -1426,14 +1566,24 @@ void open_conversation(View *v, const std::string &id) {
         if (nl) *nl = 0;
         bool is_user = strstr(line, "\"type\":\"user\"") != nullptr;
         bool is_asst = strstr(line, "\"type\":\"assistant\"") != nullptr;
-        if (!is_user && !is_asst) continue;
+        bool is_queued = strstr(line, "\"queued_command\"") != nullptr;   // a message sent while Claude worked
+        if (!is_user && !is_asst && !is_queued) continue;
         JsonParser *jp = json_parser_new();
         if (json_parser_load_from_data(jp, line, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
             JsonObject *o = json_node_get_object(json_parser_get_root(jp));
             const char *type = jstr(o, "type");
             JsonObject *msg = jobj(o, "message");
             if (type && !jbool(o, "isSidechain") && !jbool(o, "isMeta")) {
-                if (!strcmp(type, "user")) {
+                if (!strcmp(type, "attachment")) {
+                    JsonObject *q = jobj(o, "attachment");
+                    const char *kind = jstr(q, "type"), *mode = jstr(q, "commandMode"), *t = jstr(q, "prompt");
+                    if (kind && !strcmp(kind, "queued_command") && mode && !strcmp(mode, "prompt") && t && *t) {
+                        Message m;
+                        m.text = split_files(t, m.files);
+                        show_message(v, m);
+                        ++shown;
+                    }
+                } else if (!strcmp(type, "user")) {
                     std::string t = user_text(msg);
                     if (!t.empty()) {
                         std::vector<std::string> files;
@@ -1498,6 +1648,7 @@ void history_close(View *v) {
     gtk_widget_set_visible(v->history, FALSE);
     for (GtkWidget *w : {v->strip, v->scroll, v->ibox}) gtk_widget_set_visible(w, TRUE);
     gtk_widget_set_visible(v->busy, v->busy_now);
+    show_waiting(v);
     gtk_widget_set_tooltip_text(v->hist_btn, "Earlier conversations in this folder");
     update_status(v);
     gtk_widget_grab_focus(v->input);
@@ -1654,7 +1805,7 @@ void show_history(View *v) {
     for (const auto &n : numbers) list.push_back(n.c_str());
     list.push_back(nullptr);
     gtk_string_list_splice(v->hist_items, 0, g_list_model_get_n_items(G_LIST_MODEL(v->hist_items)), list.data());
-    for (GtkWidget *w : {v->strip, v->scroll, v->ibox, v->busy}) gtk_widget_set_visible(w, FALSE);
+    for (GtkWidget *w : {v->strip, v->scroll, v->ibox, v->busy, v->waiting}) gtk_widget_set_visible(w, FALSE);
     gtk_widget_set_visible(v->history, TRUE);
     gtk_widget_set_tooltip_text(v->hist_btn, "Back to the chat (Esc)");
     history_status(v);
@@ -1663,8 +1814,8 @@ void show_history(View *v) {
 
 gboolean on_input_key(GtkEventControllerKey *, guint key, guint, GdkModifierType st, gpointer p) {
     auto *v = static_cast<View *>(p);
-    if ((key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) && !(st & (GDK_SHIFT_MASK | GDK_CONTROL_MASK))) {
-        if (!v->busy_now) send_message(v);
+    if ((key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) && !(st & GDK_SHIFT_MASK)) {
+        send_message(v, st & GDK_CONTROL_MASK);
         return TRUE;
     }
     if ((key == GDK_KEY_m || key == GDK_KEY_M) && (st & GDK_CONTROL_MASK) && v->mic) {
@@ -2006,6 +2157,7 @@ void ensure_css() {
         ".claude-busy { padding: 4px 14px; opacity: 0.7; }"
         ".claude-chips { padding: 4px 10px 0 10px; }"
         ".claude-chip { padding: 2px 8px; min-height: 0; font-size: 0.9em; }"
+        ".claude-sent { padding: 2px 8px; font-size: 0.9em; opacity: 0.7; }"
         ".claude-chip .claude-thumb { border-radius: 5px; }"
         /* the input like the Tox chat's: one line high (it grows with the text), the font of the lists */
         ".claude-inputbox { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
@@ -2149,6 +2301,11 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_visible(v->busy, FALSE);
     gtk_box_append(GTK_BOX(v->root), v->busy);
 
+    v->waiting = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class(v->waiting, "claude-chips");
+    gtk_widget_set_visible(v->waiting, FALSE);
+    gtk_box_append(GTK_BOX(v->root), v->waiting);
+
     v->chips = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_add_css_class(v->chips, "claude-chips");
     gtk_widget_set_visible(v->chips, FALSE);
@@ -2216,7 +2373,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     // the hint while it is empty (a text view has no placeholder of its own)
     GtkWidget *overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(overlay), isw);
-    GtkWidget *hint = gtk_label_new("Write to Claude…   (Enter sends, Shift+Enter new line)");
+    GtkWidget *hint = gtk_label_new(kHint);
+    v->hint = hint;
     gtk_widget_add_css_class(hint, "claude-placeholder");
     gtk_label_set_ellipsize(GTK_LABEL(hint), PANGO_ELLIPSIZE_END);
     gtk_label_set_xalign(GTK_LABEL(hint), 0.0f);
@@ -2237,12 +2395,11 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     g_signal_connect(k, "key-pressed", G_CALLBACK(on_input_key), v);
     gtk_widget_add_controller(v->input, k);
     v->send = gtk_button_new_from_icon_name("opusfm-send-symbolic");
-    gtk_widget_set_tooltip_text(v->send, "Send (Enter)");
+    gtk_widget_set_tooltip_text(v->send, "Send (Enter)\nWhile Claude works: into the queue, Ctrl+Enter sends at once");
     gtk_widget_set_valign(v->send, GTK_ALIGN_CENTER);
     gtk_widget_add_css_class(v->send, "claude-send");
     g_signal_connect(v->send, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-        auto *v = static_cast<View *>(p);
-        if (!v->busy_now) send_message(v);
+        send_message(static_cast<View *>(p), false);
     }), v);
     gtk_box_append(GTK_BOX(composer), overlay);
     // left: earlier conversations, the model, the permissions (files come with F5 from the other lister)

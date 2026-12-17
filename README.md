@@ -618,7 +618,10 @@ a file, runs a command) is folded into one line, e.g. *Read 2 files, ran 1 comma
 shown in a rounded frame with the colors of the editor (Settings → *Syntax colors*), coloured already while Claude
 writes it; two buttons on each block **copy** it or **save** it as a file in the folder of the tab (the name asked,
 the extension of its language filled in). Enter sends,
-Shift+Enter starts a new line, Esc (or the pause button) stops it. The head of the tab (as high as the path line
+Shift+Enter starts a new line, Esc (or the pause button) stops it. You can write while Claude works too: **Enter** puts
+the message into the queue (sent when Claude is done; a click on its line above the field takes it back), **Ctrl+Enter**
+sends it at once: Claude reads it after the step it is at, or after the answer it is just writing. Esc returns what was
+not read yet into the field. The head of the tab (as high as the path line
 of the lister, like the Tox and Torrents tabs) holds the clock that lists the earlier conversations, the model of the tab (a chip like `Opus 5.5 · High`: the list of the models with what each is good for, and the
 **effort**, how much Claude thinks: default / low / medium / high / extra high / max) and the permissions (ask before changes /
 edit files freely / only plan); what you choose there is kept in the settings (Settings → Services → Claude: Model,

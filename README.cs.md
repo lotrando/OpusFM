@@ -625,7 +625,10 @@ byl. Píšeš mu a on odpovídá průběžně (formátovaný Markdown), jako na 
 tab** (vždy v této záložce) nebo **Do not allow** (nepovolit). **Copy (F5)** souborů v druhém listeru je přidá
 k příští zprávě. Kód v odpovědi je v zaobleném rámečku s barvami editoru (Settings → *Syntax colors*), obarvený už
 při psaní; dvě tlačítka na každém bloku ho **zkopírují** nebo **uloží** jako soubor do složky záložky (zeptá se na
-jméno, přípona podle jazyka je předvyplněná). Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví. Hlavička záložky (vysoká jako řádek cesty v listeru, jako u Toxu a torrentů) má hodiny s dřívějšími konverzacemi, model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
+jméno, přípona podle jazyka je předvyplněná). Enter odešle, Shift+Enter nový řádek, Esc (nebo tlačítko pauzy) zastaví.
+Psát můžeš, i když Claude pracuje: **Enter** dá zprávu do fronty (odešle se, až Claude skončí; klik na její řádek nad
+polem ji vrátí), **Ctrl+Enter** ji pošle hned: Claude si ji přečte po kroku, který právě dělá, nebo po odpovědi, kterou
+právě píše. Esc vrátí do pole, co ještě nebylo přečtené. Hlavička záložky (vysoká jako řádek cesty v listeru, jako u Toxu a torrentů) má hodiny s dřívějšími konverzacemi, model záložky (štítek jako `Opus 5.5 · High`: seznam modelů s tím, na co se hodí, a **effort**, jak moc Claude
 přemýšlí: výchozí / low / medium / high / extra high / max) a povolení (ptát se před změnami / upravovat soubory
 volně / jen plánovat); co tam zvolíš, zůstane v nastavení (Nastavení → Služby → Claude: Model, Effort, Permissions)
 pro nové záložky. Pod konverzací je jen pole na psaní (jeden řádek, s textem roste, jako u Toxu) se smajlíkem
