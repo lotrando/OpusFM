@@ -4,6 +4,7 @@
 #include "core.hpp"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -846,14 +847,18 @@ void Core::on_file_recv(uint32_t fn, uint32_t file, uint32_t kind, uint64_t size
             const std::string stem = dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
             const std::string tail = dot == std::string::npos || dot == 0 ? "" : name.substr(dot);
             std::string p = dir + "/" + name;
-            for (int n = 2; std::filesystem::exists(p, ec) && n < 1000; ++n)
+            for (int n = 2; std::filesystem::exists(std::filesystem::symlink_status(p, ec)) && n < 1000; ++n)
                 p = dir + "/" + stem + " (" + std::to_string(n) + ")" + tail;
             x->t.path = p;
         }
     }
-    x->fp = std::fopen(x->t.path.c_str(), "wb");
-    if (!x->fp) return cancel();
-    ::fchmod(::fileno(x->fp), 0600);
+    // always a new file, never through a link: what is there already stays as it is
+    const int fd = ::open(x->t.path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    x->fp = fd >= 0 ? ::fdopen(fd, "wb") : nullptr;
+    if (!x->fp) {
+        if (fd >= 0) ::close(fd);
+        return cancel();
+    }
     Xfer* raw = x.get();
     xfers_.push_back(std::move(x));
     emit_progress(raw, true);
