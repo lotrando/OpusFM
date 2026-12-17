@@ -131,6 +131,13 @@ std::string last_line(GBytes *b) {
     return nl == std::string::npos ? s : s.substr(nl + 1);
 }
 
+// "sudo: 3 incorrect password attempts" (in any language: a number after "sudo: "). It also comes without any password
+// window when the system has locked the account after such attempts (pam_faillock; a cancelled window counts too).
+std::string explain(const std::string &why) {
+    if (why.rfind("sudo: ", 0) != 0 || why.size() < 7 || !g_ascii_isdigit(why[6])) return why;
+    return "password refused or cancelled 3 times, the system may have locked it for 10 minutes";
+}
+
 void sudo_next() {
     const SudoJob &job = g_sudo.front();
     GSubprocessLauncher *l = g_subprocess_launcher_new(static_cast<GSubprocessFlags>(
@@ -154,7 +161,7 @@ void sudo_next() {
         GBytes *out = nullptr, *errs = nullptr;
         GError *err = nullptr;
         bool ok = g_subprocess_communicate_finish(sp, res, &out, &errs, &err) && g_subprocess_get_successful(sp);
-        std::string why = ok ? "" : last_line(errs);
+        std::string why = ok ? "" : explain(last_line(errs));
         if (!ok && why.empty()) why = err ? err->message : "sudo failed";
         g_clear_error(&err);
         sudo_finished(ok, out, why);
