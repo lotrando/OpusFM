@@ -5028,6 +5028,14 @@ void apply_ui_css() {
             : "") +
         ".pane row:selected label { color: " + seltext + "; }\n"   /* selected rows: one text colour over the file types */
         ".pane.active { border-color: " + act + "; }\n"
+        // the tabs, the column titles and the ".." row in the same colour (they were a fixed blue)
+        "notebook > header > tabs > tab:hover { background: alpha(" + act + ", 0.12); }\n"
+        "notebook > header > tabs > tab:checked { background: alpha(" + act + ", 0.28); }\n"
+        ".pane columnview > header > button { background: alpha(" + act + ", 0.22); border-bottom: 2px solid alpha(" + act + ", 0.7); }\n"
+        ".pane columnview > header > button:hover { background: alpha(" + act + ", 0.4); }\n"
+        ".up-cell, .up-strip { background: alpha(" + act + ", 0.14); }\n"
+        ".up-cell:hover, .up-strip:hover { background: alpha(" + act + ", 0.5); }\n"
+        ".pane columnview row cell.dotdot-cell { background: alpha(" + act + ", 0.10); }\n"
         ".pane row:selected { background-color: " + sel + "; }\n"
         /* no "cursor row" colour: only the selected rows are coloured */
         ".pane row:focus { background-color: transparent; }\n"
@@ -5158,8 +5166,8 @@ void apply_ui_css() {
             all + " { padding: " + pad + "; min-height: 0; min-width: 0; margin: 0 " + g + " 0 0; border-radius: " + r + " " + r +
             " 0 0; border: 1px solid alpha(currentColor, 0.18); border-bottom-width: 0; box-shadow: none; outline: none; }\n" +
             N + ":last-child, " + N + ":only-child { margin-right: 0; }\n" +
-            N + ":hover { background: alpha(#3584e4, 0.12); }\n" +
-            N + ":checked { background: alpha(#3584e4, 0.28); }\n";
+            N + ":hover { background: alpha(" + act + ", 0.12); }\n" +
+            N + ":checked { background: alpha(" + act + ", 0.28); }\n";
         // Very compact (small screens): the close button and the "+" do not hold the tab high
         if (c.tab_height == "tight")
             tcss += "notebook.opusfm-tabs > header.top button.tab-close, " + N +
@@ -5281,25 +5289,18 @@ void load_css() {
     gtk_css_provider_load_from_string(css,
         ".pane { border: 2px solid transparent; padding: 2px; }"
 
-        "notebook > header > tabs > tab:hover { background: alpha(#3584e4, 0.12); }"
         "notebook > header > tabs > tab label { font-size: 110%; font-weight: 600; }"
-        "notebook > header > tabs > tab:checked { background: alpha(#3584e4, 0.28); }"
         "entry.archive { box-shadow: inset 0 0 0 2px #e5a50a; }"
         // no padding of its own: it stretches over its row; with padding it held every row taller than the row
         // spacing (Very compact looked like Normal)
-        ".up-cell { background: alpha(#3584e4, 0.14); padding: 0; min-width: 0; min-height: 0; }"
+        ".up-cell { padding: 0; min-width: 0; min-height: 0; }"
         /* the header of the ".." column: no side padding, so a narrow column does not push into Name */
         ".pane columnview.up-col-on > header > button:first-child { padding-left: 0; padding-right: 0; min-width: 0; }"
-        ".up-cell:hover { background: alpha(#3584e4, 0.5); }"
-        ".up-strip { background: alpha(#3584e4, 0.14); padding: 0; min-width: 0; border-right: 1px solid alpha(currentColor, 0.15); }"
-        ".up-strip:hover { background: alpha(#3584e4, 0.5); }"
-        ".pane columnview row cell.dotdot-cell { background: alpha(#3584e4, 0.10); }"   /* the ".." row */
+        ".up-strip { padding: 0; min-width: 0; border-right: 1px solid alpha(currentColor, 0.15); }"
         "cell.up-cellbox { padding: 0; border-right: 1px solid alpha(currentColor, 0.15); }"   // the same line as between the other columns
         ".statusbar { padding: 3px 8px; }"
         /* column headers (the sort buttons): as high as a row and clearly visible */
-        ".pane columnview > header > button { min-height: 30px; padding: 4px 8px; border-radius: 0; font-weight: 600;"
-        " background: alpha(#3584e4, 0.22); border-bottom: 2px solid alpha(#3584e4, 0.7); }"
-        ".pane columnview > header > button:hover { background: alpha(#3584e4, 0.4); }"
+        ".pane columnview > header > button { min-height: 30px; padding: 4px 8px; border-radius: 0; font-weight: 600; }"
         ".button-area { padding: 2px 0 0 0; }"   /* below: the status bar has its own 3 px: the same gap as above and at the sides */
         /* the control row of the player's own window: room around the buttons (docked: the strip has its own) */
         ".player-sheet { background-color: alpha(@theme_bg_color, 0.72); }"
