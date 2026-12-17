@@ -1123,6 +1123,13 @@ GtkWidget *build(const Host &host) {
     gtk_box_append(GTK_BOX(row), ed->undo_btn);
     gtk_box_append(GTK_BOX(row), ed->redo_btn);
     gtk_box_append(GTK_BOX(row), reset);
+    if (host.popout) {                           // in a lister tab: the same editor in a window of its own
+        GtkWidget *pw = gtk_button_new_with_label("Open in a window");
+        gtk_widget_set_tooltip_text(pw, "The editor in a window of its own (wider than the lister)");
+        g_signal_connect_swapped(pw, "clicked", G_CALLBACK(+[](gpointer p) { (*static_cast<std::function<void()> *>(p))(); }),
+                                 new std::function<void()>(host.popout));
+        gtk_box_append(GTK_BOX(row), pw);
+    }
     if (host.close) {                            // Close last (the forms are saved by themselves)
         GtkWidget *cl = gtk_button_new_with_label("Close");
         g_signal_connect_swapped(cl, "clicked", G_CALLBACK(+[](gpointer p) { (*static_cast<std::function<void()> *>(p))(); }),
@@ -1133,8 +1140,8 @@ GtkWidget *build(const Host &host) {
     // the window closes or another page is shown: the forms of the selected button are saved (still all alive here)
     g_signal_connect(root, "unmap", G_CALLBACK(+[](GtkWidget *, gpointer) { commit_form(); }), nullptr);
 
-    g_signal_connect(root, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
-        if (!ed) return;
+    g_signal_connect(root, "destroy", G_CALLBACK(+[](GtkWidget *w, gpointer) {
+        if (!ed || ed->root != w) return;        // an older editor going after a newer one was built: not ours
         gtk_style_context_remove_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(ed->css));
         g_object_unref(ed->css);
         delete ed;
@@ -1143,10 +1150,15 @@ GtkWidget *build(const Host &host) {
 
     select_slot(-1);
     GtkWidget *sw = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    // in a lister tab the page may be wider than the lister: it scrolls sideways there (a window takes its width)
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), host.popout ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,
+                                   GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), root);
     gtk_widget_set_hexpand(sw, TRUE);
-    gtk_widget_set_vexpand(sw, TRUE);
+    // as tall as the page (Undo … Close right under the forms, no hole); shorter only when the screen is too low:
+    // then the page scrolls and the row stays seen at the bottom
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_widget_set_vexpand(sw, FALSE);
     // Undo … Close below the scrolled page, always seen (on a small screen they were scrolled away)
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(page), sw);

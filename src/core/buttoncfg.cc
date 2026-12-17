@@ -1240,6 +1240,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.settings_desc = get(kf, "ui", "settings_desc");
     out.settings_tips = get(kf, "ui", "settings_tips");
     out.settings_tab = get(kf, "ui", "settings_tab");
+    out.settings_size = get(kf, "ui", "settings_size");
+    out.page_size = get(kf, "ui", "page_size");
     out.palette = get(kf, "ui", "palette");
     out.buttons_3d = get(kf, "ui", "buttons_3d");
     out.calc_font = get(kf, "ui", "calc_font");
@@ -1390,6 +1392,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.settings_desc.empty()) g_key_file_set_string(kf, "ui", "settings_desc", in.settings_desc.c_str());
     if (!in.settings_tips.empty()) g_key_file_set_string(kf, "ui", "settings_tips", in.settings_tips.c_str());
     if (!in.settings_tab.empty()) g_key_file_set_string(kf, "ui", "settings_tab", in.settings_tab.c_str());
+    if (!in.settings_size.empty()) g_key_file_set_string(kf, "ui", "settings_size", in.settings_size.c_str());
+    if (!in.page_size.empty()) g_key_file_set_string(kf, "ui", "page_size", in.page_size.c_str());
     if (!in.palette.empty()) g_key_file_set_string(kf, "ui", "palette", in.palette.c_str());
     if (!in.buttons_3d.empty()) g_key_file_set_string(kf, "ui", "buttons_3d", in.buttons_3d.c_str());
     if (!in.calc_font.empty()) g_key_file_set_string(kf, "ui", "calc_font", in.calc_font.c_str());

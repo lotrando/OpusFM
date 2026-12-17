@@ -866,8 +866,11 @@ Buttons, File types, Disks and media, Services and About. The cards stand below 
 it); the same help shows when the mouse rests on an option. Both can be switched off in General → Behavior
 (*Descriptions of options*, *Help on hover*). **Settings in a tab** (General → Behavior) opens them in a tab of
 the lister instead of a window: the pages are listed on the left, the cards stand below each other, and a change is
-seen at once in the other lister. File types are right in the tab; Buttons need the width of the button bar: there
-they are a button that opens them in a window of their own. The Settings tab is one only and is not kept for the next start.
+seen at once in the other lister. Its lister takes 70 % of the width while the Settings tab is shown; closed (or
+another tab chosen) the listers get back the widths they had. File types and Buttons are right in the tab (a page
+wider than the lister scrolls sideways); **Open in a window** beside Close moves the button editor into a window of
+its own. The Settings tab is one only and is not kept for the next start. The Settings window and the Buttons window
+remember the size you leave them in.
 
 **Palettes** (Settings → Look → Palette): the whole look in the five colors of one of 21 built-in palettes. Your colors are mapped onto it: grouped by their hue (the oranges together, the greens …), each
 group gets one color of the palette, a little lighter or darker inside the group, so what differed still differs.

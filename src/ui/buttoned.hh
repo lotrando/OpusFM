@@ -30,6 +30,7 @@ struct Host {
     bcfg::Config *config = nullptr;
     std::function<void()> make_owned;                           // the config file takes over the whole bar
     std::function<void()> close;                                // closes the settings window
+    std::function<void()> popout;                               // in a lister tab: "Open in a window" (else empty)
     std::function<bool(std::string *error)> apply;              // saves buttons.conf and rebuilds the bars
 };
 

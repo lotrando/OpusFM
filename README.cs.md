@@ -922,8 +922,10 @@ Buttons, File types, Disks and media, Services a About. Karty jsou pod sebou a v
 k čemu karta je a nápověda ke každé její volbě (tučně název, pod ním co dělá); stejná nápověda se ukáže i po najetí
 myší na volbu. Obojí se dá vypnout v General → Behavior (*Descriptions of options*, *Help on hover*). Volba **Settings in a tab** (General → Behavior) otevře Settings místo okna v záložce
 listeru: stránky jsou vlevo v seznamu, karty pod sebou a změnu hned vidíš ve druhém listeru. File types jsou
-přímo v záložce; Buttons potřebují šířku lišty tlačítek, takže jsou tam jen tlačítkem, které je otevře ve vlastním okně. Záložka Settings je
-jen jedna a po restartu se neobnoví.
+i Buttons jsou přímo v záložce (stránka širší než lister se posouvá do strany); **Open in a window** vedle Close
+přesune editor tlačítek do vlastního okna. Lister se záložkou Settings má po dobu jejího zobrazení 70 % šířky; po zavření
+(nebo přepnutí na jinou záložku) se šířky listerů vrátí, jak byly. Záložka Settings je jen jedna a po restartu se
+neobnoví. Okno Settings i okno Buttons si pamatují velikost, ve které je zavřeš.
 
 **Palety** (Settings → Look → Palette): celý vzhled v pěti barvách jedné z 21 vestavěných palet.
 Tvoje barvy se na ni převedou: rozdělí se podle tónu (oranžové spolu, zelené spolu …) a každá skupina dostane jednu

@@ -925,7 +925,7 @@ gboolean paned_event(GtkEventControllerLegacy *c, GdkEvent *ev, gpointer) {
     return l;
 }
 
-GtkWidget *build_buttons_page();
+GtkWidget *build_buttons_page(std::function<void()> popout = {});
 GtkWidget *build_filetypes_page();
 // Close of the Buttons / File types page: their own window (Settings in a tab), else the Settings window.
 void close_settings_page();
@@ -1828,6 +1828,7 @@ bool settings_tips_on() { return g_state.buttons.settings_tips != "0"; }
 
 GtkWidget *g_settings_tab = nullptr;   // Settings in a tab of the lister (Settings in a tab), while it is open
 GtkWidget *g_page_win = nullptr;       // then: the window of the Buttons / File types page
+GtkWidget *g_tab_buttons = nullptr;    // Settings in a tab: the box of its Buttons page (the editor or a launcher)
 // The open Settings: the window, or the tab.
 GtkWidget *settings_root() { return g_state.settings ? g_state.settings : g_settings_tab; }
 bool settings_desc_on() { return g_state.buttons.settings_desc != "0"; }
@@ -3105,7 +3106,9 @@ GtkWidget *card_page(int n, GtkWidget **cols) {
         gtk_box_append(GTK_BOX(page), one);
         for (int i = 0; i < n; ++i) cols[i] = one;
         GtkWidget *sw = gtk_scrolled_window_new();
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        // in a lister tab (narrow) a wide page scrolls sideways: it must not push the OpusFM window off the screen
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), g_settings_narrow ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,
+                                       GTK_POLICY_AUTOMATIC);
         gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sw), page);
         return sw;
     }
@@ -4593,6 +4596,19 @@ GtkWidget *settings_launcher(const char *title, const char *text, const char *pa
     return box;
 }
 
+// Settings in a tab: its Buttons page shows the editor, or a launcher while the editor is in a window of its own
+// (one editor at a time: the editor keeps one state).
+void tab_buttons_fill(bool editor) {
+    if (!g_tab_buttons) return;
+    while (GtkWidget *c = gtk_widget_get_first_child(g_tab_buttons)) gtk_box_remove(GTK_BOX(g_tab_buttons), c);
+    GtkWidget *pg = editor
+        ? build_buttons_page([] { g_idle_add_once([](gpointer) { show_settings_page("buttons"); }, nullptr); })
+        : settings_launcher("Buttons", "The button editor is open in a window of its own; closing that window "
+                                       "brings it back here.", "buttons");
+    gtk_widget_set_vexpand(pg, TRUE);
+    gtk_box_append(GTK_BOX(g_tab_buttons), pg);
+}
+
 GtkWidget *build_settings_stack(bool tab) {
     GtkWidget *stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
@@ -4607,9 +4623,15 @@ GtkWidget *build_settings_stack(bool tab) {
     gtk_stack_add_titled(GTK_STACK(stack), window_page, "window", "Tabs & Window");
     gtk_stack_add_titled(GTK_STACK(stack), player_page, "player", "Player & YouTube");
     if (tab) {
-        gtk_stack_add_titled(GTK_STACK(stack), settings_launcher("Buttons", "The buttons of the bar, their functions, "
-            "colors and keys. The editor needs the width of the button bar: it opens in a window of its own.", "buttons"),
-            "buttons", "Buttons");
+        // the editor right in the tab (it scrolls sideways in a narrow lister; "Open in a window" beside Close)
+        GtkWidget *holder = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_hexpand(holder, TRUE);
+        gtk_widget_set_vexpand(holder, TRUE);
+        g_tab_buttons = holder;
+        g_object_add_weak_pointer(G_OBJECT(holder), reinterpret_cast<gpointer *>(&g_tab_buttons));
+        tab_buttons_fill(!(g_page_win && g_strcmp0(static_cast<const char *>(g_object_get_data(G_OBJECT(g_page_win),
+                                                                                                "page")), "buttons") == 0));
+        gtk_stack_add_titled(GTK_STACK(stack), holder, "buttons", "Buttons");
         gtk_stack_add_titled(GTK_STACK(stack), build_filetypes_page(), "types", "File types");   // fits a lister
     } else {
         gtk_stack_add_titled(GTK_STACK(stack), build_buttons_page(), "buttons", "Buttons");
@@ -4620,6 +4642,43 @@ GtkWidget *build_settings_stack(bool tab) {
     gtk_stack_add_titled(GTK_STACK(stack), build_about_page(), "about", "About");
     g_settings_narrow = false;
     return stack;
+}
+
+// A window size remembered as "WxH" (the Settings window, the Buttons window): used when it is sensible, never
+// bigger than 95 % of the monitor of OpusFM. False: nothing usable, the size stays as computed.
+bool saved_size(const std::string &s, int *w, int *h) {
+    int a = 0, b = 0;
+    if (std::sscanf(s.c_str(), "%dx%d", &a, &b) != 2 || a < 400 || b < 300) return false;
+    if (GdkSurface *surf = gtk_native_get_surface(GTK_NATIVE(g_state.win)))
+        if (GdkMonitor *mon = gdk_display_get_monitor_at_surface(gdk_display_get_default(), surf)) {
+            GdkRectangle geo;
+            gdk_monitor_get_geometry(mon, &geo);
+            if (geo.width > 0) a = std::min(a, geo.width * 95 / 100);
+            if (geo.height > 0) b = std::min(b, geo.height * 95 / 100);
+        }
+    *w = a;
+    *h = b;
+    return true;
+}
+
+// When the window closes its size is kept in `slot` (buttons.conf [ui]); null = nothing kept. Not when maximized.
+void remember_size(GtkWidget *win, std::string *slot) {
+    if (!slot) return;
+    g_signal_connect(win, "close-request", G_CALLBACK(+[](GtkWindow *w, gpointer sp) -> gboolean {
+        int a = 0;
+        int b = 0;
+        gtk_window_get_default_size(w, &a, &b);
+        if (a > 0 && b > 0 && !gtk_window_is_maximized(w)) {
+            auto *s = static_cast<std::string *>(sp);
+            std::string v = std::to_string(a) + "x" + std::to_string(b);
+            if (*s != v) {
+                *s = v;
+                std::string err;
+                bcfg::save(g_state.buttons, &err);
+            }
+        }
+        return FALSE;
+    }), slot);
 }
 
 // The size of a Settings window: almost as wide as the OpusFM window (80 px less, the button bar fits) and as tall
@@ -4650,6 +4709,7 @@ void show_settings_page(const char *page, int width, int height) {
         gtk_window_destroy(GTK_WINDOW(g_page_win));      // the other page: one of them at a time
     }
     bool buttons = std::strcmp(page, "buttons") == 0;
+    if (buttons) tab_buttons_fill(false);                // the editor of the Settings tab gives way to this one
     GtkWidget *w = gtk_window_new();
     g_page_win = w;
     g_object_add_weak_pointer(G_OBJECT(w), reinterpret_cast<gpointer *>(&g_page_win));
@@ -4660,6 +4720,10 @@ void show_settings_page(const char *page, int width, int height) {
     gtk_window_set_destroy_with_parent(GTK_WINDOW(w), TRUE);
     int sw = 0, sh = 0;
     settings_window_size(&sw, &sh);
+    if (width <= 0 || height <= 0) {                     // no size given by the button: as the user left it
+        saved_size(g_state.buttons.page_size, &sw, &sh);
+        remember_size(w, &g_state.buttons.page_size);
+    }
     if (width > 0 && height > 0) {                       // the size given to the button (e.g. 1400x1000) …
         sw = width;
         sh = height;
@@ -4680,9 +4744,10 @@ void show_settings_page(const char *page, int width, int height) {
     gtk_widget_set_vexpand(pg, TRUE);
     gtk_box_append(GTK_BOX(content), pg);
     gtk_window_set_child(GTK_WINDOW(w), content);
-    g_signal_connect(w, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer) {
+    g_signal_connect(w, "destroy", G_CALLBACK(+[](GtkWidget *, gpointer b) {
         g_idle_add_once([](gpointer) { if (g_state.lister[0]) refocus(); }, nullptr);
-    }), nullptr);
+        if (b) g_idle_add_once([](gpointer) { tab_buttons_fill(true); }, nullptr);   // the editor back in the tab
+    }), GINT_TO_POINTER(buttons));
     gtk_window_present(GTK_WINDOW(w));
 }
 
@@ -4758,6 +4823,20 @@ GtkWidget *settings_tab(FilePanel *p) {
     }), nullptr);
     // Settings need a wide lister: GTK moves the divider of the listers while they are shown. Once they go out of
     // sight (the tab closed, another tab chosen), the listers get back the width they had (the ratio of the user).
+    // shown: its lister gets 70 % of the width (the pages fit, the Buttons editor too); the user's ratio comes back
+    // when it goes out of sight (below)
+    g_signal_connect(root, "map", G_CALLBACK(+[](GtkWidget *r, gpointer) {
+        g_idle_add_once([](gpointer rp) {
+            if (!g_state.paned || g_settings_tab != rp) return;
+            int w = gtk_widget_get_width(g_state.paned);
+            if (w <= 0) return;
+            GtkWidget *start = gtk_paned_get_start_child(GTK_PANED(g_state.paned));
+            bool left = start && gtk_widget_is_ancestor(static_cast<GtkWidget *>(rp), start);
+            g_pratio.setting = true;
+            gtk_paned_set_position(GTK_PANED(g_state.paned), left ? w * 70 / 100 : w * 30 / 100);
+            g_pratio.setting = false;
+        }, r);
+    }), nullptr);
     g_signal_connect(root, "unmap", G_CALLBACK(+[](GtkWidget *, gpointer) {
         g_idle_add_once([](gpointer) {
             if (!g_state.paned) return;
@@ -4789,6 +4868,8 @@ void show_settings() {
     // Almost as wide as the OpusFM window is now (80 px less) and as tall as it fits (settings_window_size)
     int sw = 0, sh = 0;
     settings_window_size(&sw, &sh);
+    saved_size(g_state.buttons.settings_size, &sw, &sh);   // the size the user left it in
+    remember_size(w, &g_state.buttons.settings_size);
     gtk_window_set_default_size(GTK_WINDOW(w), sw, sh);
 
     GtkWidget *stack = build_settings_stack(false);
@@ -7424,8 +7505,9 @@ void update_status_bar() {
     gtk_label_set_text(GTK_LABEL(g_state.status_label), text.c_str());
 }
 
-GtkWidget *build_buttons_page() {
+GtkWidget *build_buttons_page(std::function<void()> popout) {
     buttoned::Host h;
+    h.popout = std::move(popout);
     h.banks = bar_banks;
     h.rows = bar_rows;
     h.cols = bar_cols;
