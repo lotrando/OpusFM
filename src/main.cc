@@ -5001,11 +5001,13 @@ gboolean on_key(GtkEventControllerKey *c, guint keyval, guint, GdkModifierType s
 
 GtkCssProvider *g_ui_css = nullptr;
 GtkCssProvider *g_tab_css = nullptr;      // the tabs (see apply_ui_css)
+GtkCssProvider *g_head_css = nullptr;     // the heads of the module tabs (see apply_ui_css)
 
 // Colours of the selected rows, the cursor row and the frame of the active panel (Settings → General).
 void apply_ui_css() {
     if (!g_ui_css) return;
     const bcfg::Config &c = g_state.buttons;
+    std::string heads;                       // the heads of the module tabs as low as the path line (compact rows)
     std::string sel = c.ui_selected.empty() ? "rgba(53,132,228,0.35)" : c.ui_selected;
     std::string act = c.ui_active.empty() ? "#3584e4" : c.ui_active;
     if (geteuid() == 0) {                            // as root: its own colours (red), so it is clear at a glance
@@ -5060,10 +5062,10 @@ void apply_ui_css() {
             // the heads of the module tabs stand in its place: their buttons, fields and drop-downs as low as its own
             for (const char *row : {".pane .path-row", ".pane .torrent-head", ".pane .gh-head", ".pane .tox-head",
                                     ".pane .apps-head", ".pane .claude-head"})
-                css += std::string(row) + " button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n" +
-                       row + " entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
-            css += ".pane .tox-head { padding-top: 0; padding-bottom: 0; }\n"
-                   ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn { padding: 0 10px; }\n";
+                heads += std::string(row) + " button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n" +
+                         row + " entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
+            heads += ".pane .tox-head { padding-top: 0; padding-bottom: 0; }\n"
+                     ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn { padding: 0 10px; }\n";
             // the title bar of the dialogs (dlgframe: Settings, Copy, Rename …) lower too; its round ✕ held it high
             if (pad == 1)
                 css += "headerbar.dlg-header { min-height: 26px; }\n"
@@ -5166,6 +5168,13 @@ void apply_ui_css() {
         gtk_css_provider_load_from_string(g_tab_css, tcss.c_str());
     }
     gtk_css_provider_load_from_string(g_ui_css, css.c_str());
+    // own provider with USER priority: the modules load their own styles later, which would win at the same priority
+    if (!g_head_css) {
+        g_head_css = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(g_head_css),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_USER);
+    }
+    gtk_css_provider_load_from_string(g_head_css, heads.c_str());
     for (auto &l : g_state.lister)
         if (l) { Lister::tabs_expand_ = c.tab_expand != "0"; l->apply_tabs_expand(); }
     FilePanel::set_up_mode(up_mode_from(c.up_mode));
