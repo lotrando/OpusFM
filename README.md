@@ -563,7 +563,10 @@ itself; it shows and controls what Transmission does (its RPC over HTTP).
   with one file starts at once. Later: right click → **Choose files…**
 - **Right click** on a torrent: a menu with Resume, Pause, **Choose files…**, **Verify local data** (Transmission reads the files
   again and compares them with the torrent; damaged or missing parts download again, the row shows
-  "Checking … %"), **Priority: High / Normal / Low** (the higher ones get more of the line), Open folder and Remove.
+  "Checking … %"), **Priority: High / Normal / Low** (the higher ones get more of the line), **Seed ratio…**
+  (when the selected torrents stop seeding: like Transmission's own setting, at a ratio you type, or never),
+  Open folder and Remove. The **Ratio** column (after Size) shows sent / downloaded; with one torrent selected the
+  status line says its ratio and when it stops.
 - **Space** pauses / resumes, **Delete / F8** removes (with or without the data), **Enter** opens the torrent's
   folder in the other lister. **+** adds a magnet link.
 - **F5 into the Torrents tab** adds the `.torrent` files selected in the other lister (also to a daemon on
@@ -865,6 +868,10 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 **Row spacing** of the listers (Settings → Listers → Lists: Normal, Compact, Very compact; `row_spacing=`
 in `[ui]`): closer rows show more files at once. The ".." segments always fill the whole height of their row.
 
+**Coloured address line of the active lister** (Settings → Listers → Lists, `active_bar=1` in `[ui]`, off by
+default): the path line of the active lister, or the head of a module tab (Claude, Torrents, Tox …), gets the colour
+of the column titles, so the active lister is seen at once. Nothing moves when it is switched on.
+
 **Settings** has the pages General (behavior, modules, bottom bar), Listers (lists, start folders, columns,
 thumbnails), Look (fonts, colors), Tabs & Window (tabs, *3D buttons* of the tabs and the path or flat, button bar, path column, window sizes), Player & YouTube,
 Buttons, File types, Disks and media, Services and About. The cards stand below each other; beside each card is an
@@ -926,6 +933,9 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 - **WebP pictures do not open:** the gdk-pixbuf loader for WebP is missing (restart OpusFM after installing it).
 - **Videos open in an external mpv:** OpusFM was built without libmpv.
 - **No syntax highlighting:** built without GtkSourceView 5.
+- **Welcome and what's new:** the first start opens a welcome window (a thank you, help, links); after every update
+  it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ). Again
+  any time: Settings → About → *Welcome and what's new…* or the function `welcome`.
 - **Something does not work, or OpusFM crashed:** **Report a problem** (the function `report`, a button in
   Settings → About; after a crash OpusFM offers it by itself at the next start). Write or dictate what you were
   doing; the version, the end of the log and a picture of the OpusFM window (only the window) go with it to the

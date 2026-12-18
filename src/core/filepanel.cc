@@ -2795,11 +2795,17 @@ int FilePanel::path_row_height() {
     // a hidden widget measures 0: shown for the moment of measuring (no frame is drawn meanwhile)
     bool vis = gtk_widget_get_visible(path_row_);
     if (!vis) gtk_widget_set_visible(path_row_, TRUE);
-    int min = 0, nat = 0;
-    gtk_widget_measure(path_row_, GTK_ORIENTATION_VERTICAL, -1, &min, &nat, nullptr, nullptr);
+    // the height of its contents (the tallest of the field and the buttons), without its own gaps from the frame and
+    // the titles: a module head has the same gaps of its own (main.cc), so both stand exactly alike
+    int h = 0;
+    for (GtkWidget *c = gtk_widget_get_first_child(path_row_); c; c = gtk_widget_get_next_sibling(c)) {
+        if (!gtk_widget_get_visible(c)) continue;
+        int min = 0, nat = 0;
+        gtk_widget_measure(c, GTK_ORIENTATION_VERTICAL, -1, &min, &nat, nullptr, nullptr);
+        h = std::max(h, nat);
+    }
     if (!vis) gtk_widget_set_visible(path_row_, FALSE);
-    // without its gap from the frame (kPathGap, on the frame's side only): a module head gets a gap of its own
-    return std::max(0, nat - kPathGap);
+    return h;
 }
 
 void FilePanel::set_chat_title(const std::string &t) {

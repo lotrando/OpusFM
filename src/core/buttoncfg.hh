@@ -69,6 +69,8 @@ struct Config {
     std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
     std::string status_pos;                         // "top" / "bottom": the status line of each panel (default bottom, above the address line)
     std::string path_pos;                           // "top" / "bottom": the address line of each panel (default bottom)
+    std::string active_bar;                         // "1" = the address line of the active lister (and the head of a
+                                                    // module tab) in the colour of the column titles
     std::string chip_width;                         // px, the smallest width of the chips of minimised windows ("" = 250; 150 … 900)
     std::string button_height;                      // px added to the height of the bar's buttons ("" = 0; -6 … +10)
     std::string row_spacing;                        // the rows of the listers: "" normal, "compact", "tight"

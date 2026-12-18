@@ -16,6 +16,7 @@
 #include "githubpane.hh"
 #include "claudepane.hh"
 #include "report.hh"
+#include "welcome.hh"
 #include "calc.hh"
 #include "gitops.hh"
 #include "appspane.hh"
@@ -3409,6 +3410,13 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
             std::string err;
             bcfg::save(g_state.buttons, &err);
         })}));
+    gen_add(lists, tip(check("Coloured address line of the active lister", g_state.buttons.active_bar == "1", [](bool on) {
+        g_state.buttons.active_bar = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+        apply_ui_css();
+    }), "The line with the path of the active lister (or the head of a module tab) in the colour of the column titles: "
+        "you see at once which lister is active"));
 
     GenCard starts = card(L, "Start folders");
     const char *start_help = "The first tab of the lister opens here; the other tabs are saved and restored as before. "
@@ -4375,6 +4383,20 @@ GtkWidget *build_disks_page() {
     return box;
 }
 
+// What the welcome window opens (Settings → Buttons, Report a problem) and the user's buttons for its band.
+welcome::Hooks welcome_hooks() {
+    welcome::Hooks h;
+    h.buttons = [] { show_settings_page("buttons"); };
+    h.report = [] { report::open(GTK_WINDOW(g_state.win), false); };
+    // the buttons of the banks (left click: label and colours, already in the palette in use), in their order
+    for (const auto &[key, o] : g_state.buttons.slots) {
+        const bcfg::Side &sd = o.side[0];
+        if (key.first == bcfg::kPathBank || !sd.has_label || sd.label.empty()) continue;
+        h.chips.push_back({sd.label, sd.has_bg ? sd.bg : "", sd.has_fg ? sd.fg : ""});
+    }
+    return h;
+}
+
 GtkWidget *build_about_page() {
     GtkWidget *page = page_box();
     gtk_box_set_spacing(GTK_BOX(page), 12);
@@ -4400,6 +4422,13 @@ GtkWidget *build_about_page() {
             report::open(GTK_WINDOW(g_state.win), false);
         }), nullptr);
         gtk_box_append(GTK_BOX(box), rep);
+        GtkWidget *wel = gtk_button_new_with_label("Welcome and what's new…");
+        gtk_widget_set_halign(wel, GTK_ALIGN_START);
+        gtk_widget_set_tooltip_text(wel, "The window of the first start: a thank you, what is new in this version, help");
+        g_signal_connect(wel, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) {
+            welcome::open(GTK_WINDOW(g_state.win), "news", welcome_hooks());
+        }), nullptr);
+        gtk_box_append(GTK_BOX(box), wel);
     }
     box = settingsui::card("License");
     gtk_box_append(GTK_BOX(page), box);
@@ -5031,7 +5060,10 @@ void apply_ui_css() {
         // the tabs, the column titles and the ".." row in the same colour (they were a fixed blue)
         "notebook > header > tabs > tab:hover { background: alpha(" + act + ", 0.12); }\n"
         "notebook > header > tabs > tab:checked { background: alpha(" + act + ", 0.28); }\n"
-        ".pane columnview > header > button { background: alpha(" + act + ", 0.22); border-bottom: 2px solid alpha(" + act + ", 0.7); }\n"
+        // the line under the titles: one line under the whole header, not a piece under each title (the dividers
+        // of the columns cut a pixel out of every piece's top row)
+        ".pane columnview > header > button { background: alpha(" + act + ", 0.22); border-bottom: none; }\n"
+        ".pane columnview > header { border-bottom: 2px solid alpha(" + act + ", 0.7); }\n"
         ".pane columnview > header > button:hover { background: alpha(" + act + ", 0.4); }\n"
         ".up-cell, .up-strip { background: alpha(" + act + ", 0.14); }\n"
         ".up-cell:hover, .up-strip:hover { background: alpha(" + act + ", 0.5); }\n"
@@ -5073,11 +5105,12 @@ void apply_ui_css() {
             std::string ph = std::to_string(pad == 1 ? 22 : 26);
             // the heads of the module tabs stand in its place: their buttons, fields and drop-downs as low as its own
             for (const char *row : {".pane .path-row", ".pane .torrent-head", ".pane .gh-head", ".pane .tox-head",
-                                    ".pane .apps-head", ".pane .claude-head"})
+                                    ".pane .apps-head", ".pane .claude-head"})   // (the Settings head has no controls)
                 heads += std::string(row) + " button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n" +
                          row + " entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
             heads += ".pane .tox-head { padding-top: 0; padding-bottom: 0; }\n"
-                     ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn { padding: 0 10px; }\n";
+                     ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn, "
+                     ".pane .torrent-head dropdown > button { padding: 0 10px; }\n";   // a label: not the icons' 2 px
             // the title bar of the dialogs (dlgframe: Settings, Copy, Rename …) lower too; its round ✕ held it high
             if (pad == 1)
                 css += "headerbar.dlg-header { min-height: 26px; }\n"
@@ -5097,12 +5130,32 @@ void apply_ui_css() {
         // the ".." segments fill the whole height of their row at every spacing (the spacing above would shrink them
         // to a smaller box): no padding of their cell, the segment stretches
         css += ".pane columnview > listview > row > cell.up-cellbox { padding-top: 0; padding-bottom: 0; }\n";
-        // the path line: its gap only towards the frame of the lister (above it at the top, below it at the bottom);
-        // towards the list the column titles follow, no gap needed there
+        // the path line: 6 px from the frame of the lister (its 2 px padding + 4) and 6 px from the column titles too
+        // (2 + the 4 px the titles keep themselves): the same room on every side (his wish 2026-12-18)
         // (the heads of the modules stand there in their place: the same gap, so they stay as high as the path line)
-        css += std::string(".pane .path-row, .pane .torrent-head, .pane .gh-head, .pane .tox-head, .pane .apps-head, "
-                           ".pane .claude-head, .pane .settings-head { margin: ") +
-               (c.path_pos == "top" ? "4px 4px 0 4px" : "0 4px 4px 4px") + "; }\n";
+        // the heads of the module tabs (in the path line's place), once for the rules below: "<pre> .torrent-head, …"
+        auto mod_heads = [](const char *pre) {
+            std::string s;
+            for (const char *h : {"torrent", "gh", "tox", "apps", "claude", "settings"})
+                s += std::string(s.empty() ? "" : ", ") + pre + " ." + h + "-head";
+            return s;
+        };
+        css += ".pane .path-row, " + mod_heads(".pane") + " { margin: " +
+               (c.path_pos == "top" ? "4px 4px 2px 4px" : "2px 4px 4px 4px") + "; }\n";
+        // Settings → Lists → Coloured address line of the active lister. EVERYTHING STAYS WHERE IT IS WITHOUT IT (his
+        // wish): the field, the arrows and the column titles keep their places to the pixel, only the colour comes. The
+        // strip reaches the frame (the lister's 2 px padding taken back by -2 px, given back inside: -2 + 6 = the 4 px
+        // margin above); towards the column titles it ends 2 px before them (-2 + 4 = the 2 px margin above). No line
+        // (his decision). Both listers get the shape, only the active one the colour. The heads of the module tabs
+        // (Claude, Torrents, Tox …) stand in its place and get the same strip: their own 10 px at the sides + the 6 px of the gap (in
+        // `heads`, the user priority: it sets the Tox head's padding with compact rows).
+        if (c.active_bar == "1") {
+            const char *tb = c.path_pos == "top" ? "6px" : "4px", *bb = c.path_pos == "top" ? "4px" : "6px";
+            css += std::string(".pane .path-row { margin: -2px; padding: ") + tb + " 6px " + bb + " 6px; }\n"
+                   ".pane.active .path-row { background: alpha(" + act + ", 0.22); }\n";
+            heads += mod_heads(".pane") + " { margin: -2px; padding: " + tb + " 16px " + bb + " 16px; border-bottom: none; }\n" +
+                     mod_heads(".pane.active") + " { background: alpha(" + act + ", 0.22); }\n";
+        }
         // the one-line list of the Torrents tab: the same spacing as the cells (8 px = the theme's cells at Normal)
         int tpad = pad >= 0 ? pad : 8;
         css += "list > row > .torrent-row.compact, list > row > .tox-lrow, list > row > .gh-lrow { padding-top: " + std::to_string(tpad) +
@@ -5565,6 +5618,7 @@ const Cmd kCommands[] = {
     {"settings",       "Settings window",                   nullptr},
     {"buttons_editor", "Button editor (the Buttons page of Settings in its own window)", "Window size, e.g. 1400x1000 (empty = 2100x1310, smaller on a small screen)"},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
+    {"welcome",        "Welcome and what's new (the window of the first start and of a new version)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
     {"notes",          "Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched)", nullptr},
     {"terminal",       "Terminal in the current folder",    nullptr},
@@ -5607,7 +5661,7 @@ int cmd_group(const std::string &id) {
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "share_web", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "notes", "as_root"},
-            {"settings", "buttons_editor", "documentation", "shortcuts", "report", "quit"},
+            {"settings", "buttons_editor", "documentation", "shortcuts", "welcome", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
             for (const char *id : ids[i]) g[id] = static_cast<int>(i);
@@ -6645,6 +6699,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "lister_copy")      return [] { g_state.lister[1 - g_state.active]->copy_from(*g_state.lister[g_state.active]); refocus(); };
     if (id == "lister_copy_back") return [] { g_state.lister[g_state.active]->copy_from(*g_state.lister[1 - g_state.active]); refocus(); };
     if (id == "documentation") return [] { open_documentation(); };
+    if (id == "welcome")   return [] { welcome::open(GTK_WINDOW(g_state.win), "", welcome_hooks()); };
     if (id == "shortcuts")     return [] { open_shortcuts(); };
     if (id == "edit")      return [] { open_in_textedit(true); };
     if (id == "image")     return [] { open_in_imageview(); };
@@ -7924,7 +7979,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
                               return i < 0 ? std::string() : g_state.rules[static_cast<size_t>(i)].fg;
                           },
                           [] { return ftypes::generation() * 31u + static_cast<unsigned>(std::hash<std::string>()(g_state.buttons.ui_active)); });
-    if (bcfg::ensure_default() && calc::digital_font_installed()) {   // first start: the default layout becomes buttons.conf
+    const bool new_user = bcfg::ensure_default();                     // the first start: the welcome window (below)
+    if (new_user && calc::digital_font_installed()) {                 // first start: the default layout becomes buttons.conf
         bcfg::Config fresh;                                             // (before anything reads it); the calculator in
         if (bcfg::load(fresh)) { fresh.calc_font = "digital"; bcfg::save(fresh); }   // DSEG when it is there
     }
@@ -8460,8 +8516,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
 
     gtk_window_present(GTK_WINDOW(win));
     start_tray();                                    // the icon in the panel's tray (Waybar …), if there is a tray
+    // a new user: the welcome; a new version: what is new (once each; not after a crash: the report comes first)
     if (dbg::previous_crashed())                     // the last run did not end normally: offer a report
         g_timeout_add_once(1500, [](gpointer) { report::open(GTK_WINDOW(g_state.win), true); }, nullptr);
+    else
+        g_timeout_add_once(800, [](gpointer p) { welcome::maybe_show(GTK_WINDOW(g_state.win), p != nullptr, welcome_hooks()); },
+                           new_user ? GINT_TO_POINTER(1) : nullptr);
     g_timeout_add_seconds_once(20, [](gpointer) { report::send_pending(); }, nullptr);   // reports saved offline
     // Focus the list once the window is mapped; otherwise GTK picks the first
     // focusable widget (the path entry).

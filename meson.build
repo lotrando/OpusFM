@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.259',
+  version : '0.8.260',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2', 'b_lto=true'])
 
@@ -117,7 +117,7 @@ executable('opusfm',
    'src/core/state.cc', 'src/core/taskbar.cc', 'src/core/thumbs.cc', 'src/core/tray.cc', 'src/core/undo.cc',
    'src/core/version.cc',
    # src/ui/: shared parts of the look
-   'src/ui/buttonbar.cc', 'src/ui/buttoned.cc', 'src/ui/ftedit.cc',
+   'src/ui/buttonbar.cc', 'src/ui/buttoned.cc', 'src/ui/ftedit.cc', 'src/ui/welcome.cc',
    # src/tools/: built-in tools
    'src/tools/audiocd.cc', 'src/tools/audioinfo.cc', 'src/tools/batchrename.cc', 'src/tools/calc.cc', 'src/tools/checksum.cc', 'src/tools/diffview.cc',
    'src/tools/dircompare.cc', 'src/tools/dirsize.cc', 'src/tools/findfiles.cc', 'src/tools/imageview.cc',

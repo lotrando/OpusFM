@@ -563,7 +563,10 @@ OpusFM nic nestahuje sám, jen ukazuje a ovládá to, co dělá Transmission (je
   Později: pravé tlačítko → **Choose files…**
 - **Pravé tlačítko** na torrentu: menu Resume, Pause, **Choose files…**, **Verify local data** (Transmission znovu přečte soubory
   a porovná je s torrentem; poškozené nebo chybějící části se stáhnou znovu, řádek ukazuje „Checking … %“),
-  **Priority: High / Normal / Low** (vyšší dostanou víc z rychlosti linky), Open folder a Remove.
+  **Priority: High / Normal / Low** (vyšší dostanou víc z rychlosti linky), **Seed ratio…** (kdy vybrané torrenty
+  přestanou seedovat: podle nastavení Transmission, při zadaném poměru, nebo nikdy), Open folder a Remove. Sloupec
+  **Ratio** (za Size) ukazuje odesláno / staženo; u jednoho vybraného torrentu řekne stavový řádek jeho poměr a kdy
+  přestane.
 - **Mezerník** pozastaví / spustí vybrané, **Delete** je odebere (s daty, nebo bez nich), **Enter / dvojklik** otevře
   složku torrentu ve druhém listeru (torrent s jedním souborem ukáže v jeho složce; v Settings → Services jde
   přepnout na „jen ukázat“). Tlačítka v hlavičce dělají totéž, **+** přidá magnet odkaz.
@@ -1021,7 +1024,7 @@ Dále **Dirsize** (`dirsize`: velikosti složek přímo ve sloupci Size, rostou 
 do druhého panelu), **Fit columns** (`columns_fit` / `columns_reset`: sloupce na nejdelší text, nebo výchozí šířky; co se sloupci stane při otevření složky nebo nové záložky, se volí v Settings → Listers → Columns → *When another folder opens in a tab*: přizpůsobí se textům (výchozí), vrátí se na výchozí šířky (`fit_auto=reset`), **moje uložené šířky** (`fit_auto=3`: šířky, které si nastavíš, uložené pravým klikem na záhlaví sloupců → *Save these widths for every folder* nebo tažením, když je tohle zvolené; každé okno se otevře s nimi; drží se v `columns.conf`), nebo zůstanou, jak jsou (`fit_auto=0`); **Fit Columns** udělá každý sloupec přesně tak široký jako jeho obsah (jako dvojklik na okraj sloupce), **Columns: reset** rozloží sloupce na celou šířku; šířky upravené myší zůstanou ve své složce (i po restartu), dokud se v záložce neotevře jiná, a platí pro každou později otevřenou záložku; stejně tak řazení zvolené kliknutím na nadpis sloupce (obojí i po restartu); Fit nikdy nevytlačí sloupce z okna: dlouhé jméno se zkrátí „…“, ať Type, Git … zůstanou vidět), **sloupce pro jednu záložku** (pravý klik na záhlaví sloupců: seznam všech sloupců se zaškrtávátky, změna platí jen pro tuhle záložku; *As in Settings* ji vrátí na Settings → Listers → Columns; záložka si své sloupce drží, dokud ji nezavřeš, i po restartu, a pozdější změna v Settings ji nepřepíše), pamatované
 zalamování řádků (`text_wrap`) ve vieweru a editoru. **Adresní řádek** panelu je ve výchozím stavu **pod seznamem**, těsně nad
 tlačítky; přepíná se v Settings → Listers (*Address line*), případně v `[ui]` souboru `buttons.conf` řádkem `path_pos=top` nebo `bottom`. **Stavový řádek** (počty souborů, výběr, volné místo) je ve výchozím stavu **pod seznamem, těsně nad adresním řádkem**; nahoru nad seznam ho vrátí Settings → Listers (*Status line*) nebo `status_pos=top`. **Výška tlačítek** lišty (Settings → Tabs & Window → Button bar: −6 … +10 px, 0 = podle tématu; `button_height=`
-v `[ui]`): nižší tlačítka nechají víc místa listerům. **Rozestup řádků** listeru (Settings → Listers → *Row spacing*: Normal, Compact, Very
+v `[ui]`): nižší tlačítka nechají víc místa listerům. **Barevný adresní řádek aktivního listeru** (Settings → Listers → Lists → *Coloured address line of the active lister*, `active_bar=1` v `[ui]`, výchozí vypnuto): řádek s cestou aktivního listeru nebo hlavička záložky modulu (Claude, Torrents, Tox …) dostane barvu nadpisů sloupců, takže je hned vidět, který lister je aktivní; po zapnutí se nic neposune. **Rozestup řádků** listeru (Settings → Listers → *Row spacing*: Normal, Compact, Very
 compact; `row_spacing=` v `[ui]`): hustší řádky ukážou víc souborů najednou; „..“ segmenty vždy vyplní celou výšku řádku. **Šipky ◀ ▶** u adresního řádku (zpět / vpřed po složkách záložky, také Alt+← / Alt+→) můžou stát vlevo od cesty, vpravo od ní, kolem ní (◀ vlevo, ▶ vpravo), nebo být skryté; nastavuje se to **pro každý lister zvlášť** v Settings → General (*History arrows, left / right lister*), případně `nav_left=` / `nav_right=` (`left`, `right`, `around`, `hidden`) v `[ui]`. Změřené velikosti složek
 se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 
@@ -1050,6 +1053,9 @@ se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 - **WebP obrázky se neotevřou:** chybí loader pro gdk-pixbuf (`gui-libs/gdk-pixbuf-loader-webp`) a po jeho instalaci restart programu.
 - **Video se otevírá v externím mpv:** OpusFM je bez USE `mpv` nebo chybí `media-video/mpv[libmpv]`.
 - **Zvýrazňování syntaxe chybí:** chybí USE `sourceview` nebo `gui-libs/gtksourceview:5`.
+- **Uvítání a co je nového:** první spuštění otevře uvítací okno (poděkování, pomoc, odkazy); po každé aktualizaci
+  jednou ukáže, co je v té verzi nového (`welcome.conf` si pamatuje verzi a jazyk EN / CZ). Kdykoli znovu:
+  Settings → About → *Welcome and what's new…* nebo funkce `welcome`.
 - **Něco nefunguje, nebo OpusFM spadl:** **Report a problem** (funkce `report`, tlačítko v Settings → About; po
   pádu ho OpusFM nabídne sám při dalším spuštění). Napiš nebo nadiktuj, co jsi dělal; s hlášením odejde verze,
   konec záznamu a obrázek okna OpusFM (jen okna) vývojáři na opusfm.works, kde dostane číslo (#42), které pak

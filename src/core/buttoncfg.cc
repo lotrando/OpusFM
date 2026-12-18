@@ -1263,6 +1263,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.name_underscores = get(kf, "ui", "name_underscores");
     out.img_wheel = get(kf, "ui", "img_wheel");
     out.path_pos = get(kf, "ui", "path_pos");
+    out.active_bar = get(kf, "ui", "active_bar");
     out.nav_left = get(kf, "ui", "nav_left");
     out.fit_auto = get(kf, "ui", "fit_auto");
     out.col_saved = get(kf, "ui", "col_saved");
@@ -1417,6 +1418,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.img_wheel.empty())    g_key_file_set_string(kf, "ui", "img_wheel", in.img_wheel.c_str());
     if (!in.text_wrap.empty())    g_key_file_set_string(kf, "ui", "text_wrap", in.text_wrap.c_str());
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
+    if (!in.active_bar.empty())   g_key_file_set_string(kf, "ui", "active_bar", in.active_bar.c_str());
     if (!in.fit_auto.empty())     g_key_file_set_string(kf, "ui", "fit_auto", in.fit_auto.c_str());
     if (!in.col_saved.empty())    g_key_file_set_string(kf, "ui", "col_saved", in.col_saved.c_str());
     if (!in.row_spacing.empty())  g_key_file_set_string(kf, "ui", "row_spacing", in.row_spacing.c_str());

@@ -179,7 +179,6 @@ public:
     const std::string &chat_pk() const { return chat_pk_; }
     void set_chat_title(const std::string &t);    // the title of the tab
     int path_row_height();                        // the height of the path line (also while a chat hides it)
-    static constexpr int kPathGap = 4;            // the path line and the module heads keep it from the frame of the lister
 
     void grab_list_focus();
     bool list_has_focus() const;
