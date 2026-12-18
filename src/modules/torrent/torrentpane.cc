@@ -40,10 +40,13 @@ std::function<void(const std::string &)> g_cols_save;
 
 void set_columns(const std::string &widths, std::function<void(const std::string &)> save) {
     g_cols_save = std::move(save);
-    // widths saved for another set of columns (an older OpusFM): the defaults
-    if (!widths.empty() && std::count(widths.begin(), widths.end(), ',') != 5) return;   // 6 widths: the columns after Name
+    // 7 widths: the columns after Name. 6 = saved before Ratio came (after Size): Priority and Status move one
+    // to the right, Ratio gets its default. Another count (an older OpusFM): the defaults.
+    long commas = std::count(widths.begin(), widths.end(), ',');
+    if (!widths.empty() && commas != 6 && commas != 5) return;
     int i = 1;                                     // column 0 (Name) takes the rest
     for (const char *s = widths.c_str(); *s && i < 8; ++i) {
+        if (commas == 5 && i == 5) ++i;            // the old list had no Ratio
         g_col_w[i] = std::max(0, std::atoi(s));
         const char *c = std::strchr(s, ',');
         if (!c) break;
@@ -119,8 +122,12 @@ const char *tone_colour(int tone) {
 struct Row {
     GtkWidget *row = nullptr, *name = nullptr, *bar = nullptr;
     GtkWidget *added_l = nullptr, *prog_l = nullptr, *speed_l = nullptr, *state_l = nullptr;   // the cells of the columns
-    GtkWidget *prio_l = nullptr, *size_l = nullptr;
-    int prio = 0;                                 // Transmission's bandwidthPriority: -1 low, 0 normal, 1 high
+    GtkWidget *prio_l = nullptr, *size_l = nullptr, *ratio_l = nullptr;
+    // the seed ratio: sent / downloaded (Transmission's uploadRatio: -1 none yet, -2 endless); when seeding stops:
+    // ratio_mode 0 = Transmission's own setting, 1 = at ratio_limit, 2 = never
+    double ratio = -1, ratio_limit = 2.0;
+    int ratio_mode = 0;
+    int prio = 0;                               // Transmission's bandwidthPriority: -1 low, 0 normal, 1 high
     GtkWidget *pie = nullptr;                     // the ring (Progress: circle) before the name, in the Name column
     GtkWidget *cells[8] = {nullptr};              // the labels under the columns 1 … (index = the column)
     int64_t added = 0;                            // when it was added (unix time)
@@ -152,6 +159,8 @@ struct View {
     bool turtle_setting = false;              // the button is being set from Transmission's state (no request)
     bool alt_on = false;                      // the snail is on, with these limits (kB/s)
     int64_t alt_down = 0, alt_up = 0;
+    bool seed_ratio_on = false;               // Transmission's own seed ratio (Seed ratio… "Like Transmission")
+    double seed_ratio = 2.0;
     GdkRectangle menu_at{0, 0, 1, 1};         // where the menu of the right click was, in `body` (Speed limit… opens there)
     std::map<int64_t, Row> rows;
     double keep_scroll = -1;                  // where the list was before an update (put back after the layout)
@@ -398,6 +407,7 @@ int row_order(GtkListBoxRow *ra, GtkListBoxRow *rb, gpointer) {
     if (k == "progress") return cmp(a->pct, b->pct);
     if (k == "speed") return cmp(a->speed, b->speed);
     if (k == "size") return cmp(a->size, b->size);
+    if (k == "ratio") return cmp(a->ratio, b->ratio);
     return dir * by_name();
 }
 
@@ -413,6 +423,7 @@ const Column kColumns[] = {
     {"Added", "added", 140, "2026-12-30 20:58"},
     {"Progress", "progress", 90, "100 %"},
     {"Size", "size", 110, "999.9 MB"},       // sortable: which torrent takes the most of the disk
+    {"Ratio", "ratio", 70, "99.99"},         // sent / downloaded: how much it has given back
     {"Priority", "priority", 90, "Normal"},
     {"Status", "status", 130, "Waiting to check"},
 };
@@ -581,8 +592,9 @@ void make_row(View *v, Row &r, int64_t id) {
     r.added_l = cell(2, true);
     r.prog_l = cell(3, true);
     r.size_l = cell(4, true);
-    r.prio_l = cell(5, true);
-    r.state_l = cell(6, false);
+    r.ratio_l = cell(5, true);
+    r.prio_l = cell(6, true);
+    r.state_l = cell(7, false);
     r.bar = gtk_progress_bar_new();
     gtk_widget_set_margin_start(r.bar, kCellStart);
     gtk_widget_set_margin_end(r.bar, kCellEnd);
@@ -608,6 +620,21 @@ gboolean put_scroll_back(gpointer p) {
     return G_SOURCE_REMOVE;
 }
 
+// The seed ratio as a text: 1.52; "∞" when it sent something with nothing downloaded; "" none yet.
+std::string ratio_text(double ratio) {
+    if (ratio < -1.5) return "∞";
+    if (ratio < 0) return "";
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.2f", ratio);
+    return buf;
+}
+
+// When it stops seeding (its own setting, or Transmission's): "stops at ratio 2.00", "seeds forever", "" unknown.
+std::string ratio_stop_text(const View *v, const Row &r) {
+    if (r.ratio_mode == 2 || (r.ratio_mode == 0 && !v->seed_ratio_on)) return "seeds forever";
+    return "stops at ratio " + ratio_text(r.ratio_mode == 1 ? r.ratio_limit : v->seed_ratio);
+}
+
 // The status line (like the lister's): all the torrents (how many, what they do, the speeds); one selected: its
 // name and details; more selected: how many, their size and speeds.
 void update_status(View *v) {
@@ -625,6 +652,8 @@ void update_status(View *v) {
     std::string s;
     if (sel.size() == 1) {
         s = sel[0]->title + "  ·  " + sel[0]->info_text;
+        if (sel[0]->ratio >= 0 || sel[0]->ratio < -1.5) s += "  ·  ratio " + ratio_text(sel[0]->ratio);
+        if (std::string stop = ratio_stop_text(v, *sel[0]); !stop.empty()) s += "  ·  " + stop;
         if (sel[0]->dl_limited || sel[0]->ul_limited)           // its own speed limit (Speed limit…)
             s += "  ·  limit" + (sel[0]->dl_limited ? " ↓ " + std::to_string(sel[0]->dl_limit) + " kB/s" : std::string()) +
                  (sel[0]->ul_limited ? " ↑ " + std::to_string(sel[0]->ul_limit) + " kB/s" : std::string());
@@ -794,12 +823,70 @@ void limits_popover(GtkWidget *parent, const GdkRectangle *at, const char *title
     gtk_widget_grab_focus(sd);
 }
 
+// A small popover: when the torrents stop seeding. Three choices (Transmission's seedRatioMode: 0 its own setting,
+// 1 at this ratio, 2 never) and the ratio; Apply gives `apply(mode, ratio)`. At `at` of `parent`.
+void ratio_popover(GtkWidget *parent, const GdkRectangle *at, const char *title, const std::string &global, int mode,
+                   double ratio, std::function<void(int, double)> apply) {
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start,
+                     gtk_widget_set_margin_end})
+        set(grid, 6);
+    GtkWidget *t = gtk_label_new(title);
+    gtk_widget_add_css_class(t, "heading");
+    gtk_label_set_xalign(GTK_LABEL(t), 0.0f);
+    gtk_grid_attach(GTK_GRID(grid), t, 0, 0, 2, 1);
+    GtkWidget *like = gtk_check_button_new_with_label(("Like Transmission (" + global + ")").c_str());
+    GtkWidget *at_ratio = gtk_check_button_new_with_label("Stop at ratio");
+    GtkWidget *never = gtk_check_button_new_with_label("Seed forever");
+    gtk_check_button_set_group(GTK_CHECK_BUTTON(at_ratio), GTK_CHECK_BUTTON(like));
+    gtk_check_button_set_group(GTK_CHECK_BUTTON(never), GTK_CHECK_BUTTON(like));
+    GtkWidget *spin = gtk_spin_button_new_with_range(0.1, 100, 0.1);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(spin), 2);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), ratio > 0 ? ratio : 2.0);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(mode == 1 ? at_ratio : mode == 2 ? never : like), TRUE);
+    gtk_widget_set_sensitive(spin, mode == 1);
+    g_signal_connect(at_ratio, "toggled", G_CALLBACK(+[](GtkCheckButton *b, gpointer s) {
+        gtk_widget_set_sensitive(GTK_WIDGET(s), gtk_check_button_get_active(b));
+    }), spin);
+    gtk_grid_attach(GTK_GRID(grid), like, 0, 1, 2, 1);
+    gtk_grid_attach(GTK_GRID(grid), at_ratio, 0, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), spin, 1, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), never, 0, 3, 2, 1);
+    GtkWidget *n = gtk_label_new("Ratio = sent / downloaded");
+    gtk_widget_add_css_class(n, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(n), 0.0f);
+    gtk_grid_attach(GTK_GRID(grid), n, 0, 4, 2, 1);
+    GtkWidget *ok = gtk_button_new_with_label("Apply");
+    gtk_widget_add_css_class(ok, "suggested-action");
+    gtk_widget_set_halign(ok, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(grid), ok, 0, 5, 2, 1);
+    GtkWidget *pop = gtk_popover_new();
+    gtk_popover_set_child(GTK_POPOVER(pop), grid);
+    gtk_widget_set_parent(pop, parent);
+    if (at) gtk_popover_set_pointing_to(GTK_POPOVER(pop), at);
+    struct Ctx { GtkWidget *pop, *at_ratio, *never, *spin; std::function<void(int, double)> apply; };
+    auto *c = new Ctx{pop, at_ratio, never, spin, std::move(apply)};
+    g_signal_connect_data(ok, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *c = static_cast<Ctx *>(p);
+        int m = gtk_check_button_get_active(GTK_CHECK_BUTTON(c->at_ratio)) ? 1
+              : gtk_check_button_get_active(GTK_CHECK_BUTTON(c->never))    ? 2 : 0;
+        c->apply(m, gtk_spin_button_get_value(GTK_SPIN_BUTTON(c->spin)));
+        gtk_popover_popdown(GTK_POPOVER(c->pop));
+    }), c, +[](gpointer p, GClosure *) { delete static_cast<Ctx *>(p); }, GConnectFlags(0));
+    unparent_when_closed(pop);
+    gtk_popover_popup(GTK_POPOVER(pop));
+    gtk_widget_grab_focus(ok);
+}
+
 // The snail (alternative speed limits of Transmission): its state and limits from session-get.
 void read_turtle(View *v) {
     std::string body = request("session-get", [](JsonBuilder *b) {
         json_builder_set_member_name(b, "fields");
         json_builder_begin_array(b);
-        for (const char *f : {"alt-speed-enabled", "alt-speed-down", "alt-speed-up"}) json_builder_add_string_value(b, f);
+        for (const char *f : {"alt-speed-enabled", "alt-speed-down", "alt-speed-up", "seedRatioLimited", "seedRatioLimit"})
+            json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
     call(v, body, [](View *w, JsonObject *args) {
@@ -813,6 +900,8 @@ void read_turtle(View *v) {
         w->alt_on = on;
         w->alt_down = down;
         w->alt_up = up;
+        w->seed_ratio_on = json_object_get_boolean_member_with_default(args, "seedRatioLimited", FALSE);
+        w->seed_ratio = json_object_get_double_member_with_default(args, "seedRatioLimit", 2.0);
         if (on) gtk_widget_add_css_class(w->turtle, "turtle-on");     // clearly orange while it slows down
         else gtk_widget_remove_css_class(w->turtle, "turtle-on");
         update_status(w);
@@ -872,6 +961,9 @@ void update(View *v, JsonObject *args) {
         r.dl_limited = json_object_get_boolean_member_with_default(t, "downloadLimited", FALSE);
         r.ul_limited = json_object_get_boolean_member_with_default(t, "uploadLimited", FALSE);
         r.prio = static_cast<int>(json_object_get_int_member_with_default(t, "bandwidthPriority", 0));
+        r.ratio = json_object_get_double_member_with_default(t, "uploadRatio", -1.0);
+        r.ratio_limit = json_object_get_double_member_with_default(t, "seedRatioLimit", 2.0);
+        r.ratio_mode = static_cast<int>(json_object_get_int_member_with_default(t, "seedRatioMode", 0));
 
         gtk_label_set_text(GTK_LABEL(r.name), r.title.c_str());
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(r.bar), pct < 0 ? 0 : pct > 1 ? 1 : pct);
@@ -900,6 +992,7 @@ void update(View *v, JsonObject *args) {
         gtk_label_set_text(GTK_LABEL(r.added_l), r.added > 0 ? added_text(r.added).c_str() : "");
         gtk_label_set_text(GTK_LABEL(r.prog_l), percent(pct).c_str());
         gtk_label_set_text(GTK_LABEL(r.size_l), size_text(size).c_str());
+        gtk_label_set_text(GTK_LABEL(r.ratio_l), ratio_text(r.ratio).c_str());
         std::string sp;
         if (rd > 0) sp = "↓ " + size_text(rd) + "/s";
         if (ru > 0) sp += (sp.empty() ? "" : " ") + std::string("↑ ") + size_text(ru) + "/s";
@@ -954,7 +1047,8 @@ void refresh(View *v) {
         json_builder_begin_array(b);
         for (const char *f : {"id", "hashString", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta",
                               "sizeWhenDone", "downloadDir", "error", "errorString", "recheckProgress", "addedDate", "bandwidthPriority", "trackers",
-                              "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited"})
+                              "downloadLimit", "downloadLimited", "uploadLimit", "uploadLimited", "uploadRatio",
+                              "seedRatioLimit", "seedRatioMode"})
             json_builder_add_string_value(b, f);
         json_builder_end_array(b);
     });
@@ -1145,6 +1239,27 @@ const MenuItem kMenu[] = {
                 json_builder_add_boolean_value(b, u > 0);
                 json_builder_set_member_name(b, "uploadLimit");
                 json_builder_add_int_value(b, u);
+            });
+        });
+    }},
+    // when the selected torrents stop seeding (Transmission keeps it): its own setting, at a ratio, never
+    {"Seed ratio…", [](View *v) {
+        std::vector<int64_t> ids = selected_ids(v);
+        if (ids.empty()) return;
+        const Row &r = v->rows[ids[0]];
+        std::string title = ids.size() == 1 ? "Seed ratio of this torrent"
+                                            : "Seed ratio of " + std::to_string(ids.size()) + " torrents";
+        std::string global = v->seed_ratio_on ? "stops at " + ratio_text(v->seed_ratio) : "seeds forever";
+        ratio_popover(v->body, &v->menu_at, title.c_str(), global, r.ratio_mode,
+                      r.ratio_mode == 1 ? r.ratio_limit : v->seed_ratio, [v, ids](int mode, double ratio) {
+            if (v->dead) return;
+            change(v, "torrent-set", ids, [mode, ratio](JsonBuilder *b) {
+                json_builder_set_member_name(b, "seedRatioMode");
+                json_builder_add_int_value(b, mode);
+                if (mode == 1) {
+                    json_builder_set_member_name(b, "seedRatioLimit");
+                    json_builder_add_double_value(b, ratio);
+                }
             });
         });
     }},
