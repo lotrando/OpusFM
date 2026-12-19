@@ -23,9 +23,11 @@ struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
     {"0.8.263", {
         {false, {"File types: 42 short rules out of the box: program code, scripts, web, data, texts, build files and "
-                 "dotfiles open in the editor. Apply puts the extensions of a rule in A–Z order.",
+                 "dotfiles open in the editor. Apply puts the extensions of a rule in A–Z order; “Open with” lists "
+                 "OpusFM's own viewers by name.",
                  "Typy souborů: hned 42 krátkých pravidel: zdrojový kód, skripty, web, data, texty, soubory pro "
-                 "sestavení a tečkové soubory se otevřou v editoru. Apply seřadí přípony pravidla podle abecedy."}},
+                 "sestavení a tečkové soubory se otevřou v editoru. Apply seřadí přípony pravidla podle abecedy; "
+                 "„Open with“ nabízí vestavěné prohlížeče OpusFM jménem."}},
         {false, {"Software installers (GNOME Software …) show the OpusFM icon, name and description.",
                  "Instalátory programů (GNOME Software …) ukážou ikonu, jméno a popis OpusFM."}},
     }},

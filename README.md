@@ -826,7 +826,7 @@ executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask 
 The default set has 42 short rules: program code, scripts, web, data and config files, texts, build files
 (Makefile, meson.build, Dockerfile …) and dotfiles (`.bashrc`, `.gitignore` …) open in the built-in editor.
 **Apply** puts the extensions of a rule in A–Z order and keeps a doubled one once, so a newly added one finds its
-place:
+place. **Open with** offers these by name (OpusFM editor, image viewer, player …); in the file they are saved as:
 
 | `open` | Opens |
 |---|---|

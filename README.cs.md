@@ -882,7 +882,8 @@ spustitelný soubor, symlink, skrytou položku, příponu (`jpg png webp`), mask
 MIME typ (`video/*`). Nastavuje **barvu textu a pozadí celého řádku** a to, **čím se soubor otevře**.
 Výchozí sada má 42 krátkých pravidel: zdrojový kód, skripty, web, data a konfigurace, texty, soubory pro sestavení
 (Makefile, meson.build, Dockerfile …) a tečkové soubory (`.bashrc`, `.gitignore` …) se otevřou ve vestavěném editoru.
-**Apply** seřadí přípony pravidla podle abecedy a zdvojenou nechá jen jednou, takže nově přidaná najde své místo:
+**Apply** seřadí přípony pravidla podle abecedy a zdvojenou nechá jen jednou, takže nově přidaná najde své místo. **Open with** je nabízí jménem (OpusFM editor, image viewer, player …); do souboru se
+uloží jako:
 
 | Hodnota `open` | Otevře |
 |---|---|
