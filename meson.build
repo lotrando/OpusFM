@@ -150,6 +150,8 @@ install_data('README.md', 'README.cs.md', 'docs/MANUAL.md', 'docs/CONFIG.md', in
 install_subdir('data/icons', install_dir : datadir / 'opusfm')
 install_subdir('data/styles', install_dir : datadir / 'opusfm')   # One Dark for the code views
 install_data('data/opusfm.svg', install_dir : datadir / 'icons' / 'hicolor' / 'scalable' / 'apps')
+# icon, name and text for software installers (GNOME Software, KDE Discover …)
+install_data('data/org.example.OpusFM.metainfo.xml', install_dir : datadir / 'metainfo')
 
 desktop_validate = find_program('desktop-file-validate', required : false)
 if desktop_validate.found()

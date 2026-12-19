@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<!-- AppStream data: what software installers (GNOME Software, KDE Discover …) show of OpusFM: icon, name, text. -->
+<component type="desktop-application">
+  <id>org.example.OpusFM</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>OpusFM</name>
+  <summary>Dual-pane file manager inspired by Directory Opus</summary>
+  <summary xml:lang="cs">Dvoupanelový správce souborů inspirovaný Directory Opus</summary>
+  <developer id="works.opusfm">
+    <name>Miroslav Klika</name>
+  </developer>
+  <description>
+    <p>
+      OpusFM is a dual-pane file manager for GTK 4: two listers side by side, a bar of buttons you configure
+      completely, and F5 copies from one to the other, everywhere.
+    </p>
+    <p xml:lang="cs">
+      OpusFM je dvoupanelový správce souborů pro GTK 4: dva listery vedle sebe, lišta tlačítek, kterou si
+      nastavíš celou, a F5 kopíruje z jednoho do druhého, všude.
+    </p>
+    <p>
+      Built in: text viewer and editor, picture viewer, video and music player, archives as folders, servers
+      (SFTP, FTP, SMB, WebDAV), batch rename, terminals in tabs, torrents, Git and more.
+    </p>
+    <p xml:lang="cs">
+      Uvnitř: prohlížeč a editor textu, prohlížeč obrázků, přehrávač videa a hudby, archivy jako složky, servery
+      (SFTP, FTP, SMB, WebDAV), hromadné přejmenování, terminály v záložkách, torrenty, Git a další.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.example.OpusFM.desktop</launchable>
+  <icon type="stock">opusfm</icon>
+  <url type="homepage">https://opusfm.works</url>
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+    <category>FileManager</category>
+  </categories>
+  <provides>
+    <binary>opusfm</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.8.262" date="2026-12-19"/>
+  </releases>
+</component>
