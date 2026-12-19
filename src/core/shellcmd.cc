@@ -46,14 +46,13 @@ using CtxP = std::shared_ptr<Ctx>;
 // helpers
 // ---------------------------------------------------------------------------
 
-struct Entry { std::string name, path; bool is_dir; };
+struct Entry { std::string name, path; };
 
 std::vector<Entry> entries_of(FilePanel &p) {
     std::vector<Entry> out;
     for (GFile *f : p.selected_files()) {
         char *n = g_file_get_basename(f), *pa = g_file_get_path(f);
-        out.push_back({n ? n : "", pa ? pa : "",
-                       g_file_query_file_type(f, G_FILE_QUERY_INFO_NONE, nullptr) == G_FILE_TYPE_DIRECTORY});
+        out.push_back({n ? n : "", pa ? pa : ""});
         g_free(n);
         g_free(pa);
         g_object_unref(f);
@@ -556,21 +555,19 @@ void spawn_shell(const CtxP &ctx, const std::string &cmd, std::string workdir, s
     }, new Watch{ctx, cmd, name});
 }
 
-Sides make_sides(const CtxP &ctx, bool need_other_entries, bool takedirs) {
+// Selected folders are handed over too (like Total Commander): zip -r, tar, 7z … need them; a program that cannot
+// take a folder reports it itself.
+Sides make_sides(const CtxP &ctx, bool need_other_entries) {
     Sides sd;
     FilePanel &a = ctx->env.active();
     FilePanel &o = ctx->env.other();
-    auto drop_dirs = [takedirs](std::vector<Entry> &v) {
-        if (!takedirs) v.erase(std::remove_if(v.begin(), v.end(), [](const Entry &e) { return e.is_dir; }), v.end());
-    };
     sd.act = entries_of(a);
     if (!ctx->forced_file.empty()) {
         gchar *b = g_path_get_basename(ctx->forced_file.c_str());
-        sd.act = {{b, ctx->forced_file, false}};
+        sd.act = {{b, ctx->forced_file}};
         g_free(b);
     }
-    drop_dirs(sd.act);
-    if (need_other_entries) { sd.oth = entries_of(o); drop_dirs(sd.oth); }
+    if (need_other_entries) sd.oth = entries_of(o);
     sd.cur = dir_path(a);
     sd.other = dir_path(o);
     sd.left = dir_path(ctx->env.side(0));
@@ -702,11 +699,11 @@ void ask_choices(GtkWindow *parent, const std::vector<Prompt> &ps, std::function
     });
 }
 
-void run_own(const CtxP &ctx, const std::string &com, bool separate, bool takedirs, bool dontcd,
+void run_own(const CtxP &ctx, const std::string &com, bool separate, bool dontcd,
              const std::string &start) {
     dlog("run_own: %s", com.c_str());
     FlagUse use = flag_use(com);
-    Sides sd = make_sides(ctx, use.oth, takedirs);
+    Sides sd = make_sides(ctx, use.oth);
 
     if ((use.act && sd.act.empty()) || (use.oth && sd.oth.empty())) {
         dlog("run_own: nothing selected (act=%zu oth=%zu)", sd.act.size(), sd.oth.size());
@@ -802,7 +799,7 @@ std::function<void()> shell_action(const Env &env, const std::string &command_in
     ctx->env = env;
     ctx->terminal = terminal;
     ctx->scripts = std::string(g_get_user_config_dir()) + "/opusfm/scripts";
-    return [ctx, command, start] { run_own(ctx, command, false, false, false, start); };
+    return [ctx, command, start] { run_own(ctx, command, false, false, start); };
 }
 
 void run_progress(const Env &env, const std::string &cmd, const std::string &workdir, const std::string &name,
@@ -825,7 +822,7 @@ std::function<void()> shell_action_on(const Env &env, const std::string &command
     ctx->terminal = terminal;
     ctx->scripts = std::string(g_get_user_config_dir()) + "/opusfm/scripts";
     ctx->forced_file = file;
-    return [ctx, command] { run_own(ctx, command, false, false, false, "normal"); };
+    return [ctx, command] { run_own(ctx, command, false, false, "normal"); };
 }
 
 } // namespace shellcmd
