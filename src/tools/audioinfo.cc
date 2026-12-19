@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "audioinfo.hh"
+#include "textutil.hh"
 
 #include <gio/gio.h>
 
@@ -119,13 +120,8 @@ Info read(const std::string &path) {
 
     if (ch > 0) sound += (sound.empty() ? "" : ", ") + (ch == 1 ? std::string("mono") : ch == 2 ? "stereo" : std::to_string(ch) + " channels");
     std::string len;
-    if (double d = g_ascii_strtod(v["f:duration"].c_str(), nullptr); d > 0) {
-        long s = std::lround(d);
-        char t[32];
-        if (s >= 3600) std::snprintf(t, sizeof t, "%ld:%02ld:%02ld", s / 3600, s / 60 % 60, s % 60);
-        else std::snprintf(t, sizeof t, "%ld:%02ld", s / 60, s % 60);
-        len = t;
-    }
+    if (double d = g_ascii_strtod(v["f:duration"].c_str(), nullptr); d > 0)
+        len = textutil::clock_text(std::llround(d) * G_USEC_PER_SEC);
     r.lines = row("Format:", name) +
               row("Quality:", lossless ? "lossless" : variable ? "variable bit rate" : c == "mp3" ? "constant bit rate" : "") +
               row("Bit rate:", rate.empty() ? "" : (variable || lossless ? "about " + rate : rate)) +
