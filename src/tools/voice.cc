@@ -27,51 +27,6 @@ struct Mic {
     bool dead = false;                             // the button is gone
 };
 
-std::string language() {
-    const char *const *langs = g_get_language_names();
-    for (int i = 0; langs && langs[i]; ++i) {
-        std::string l = langs[i];
-        if (l.size() == 2 && l != "C") return l;
-    }
-    return "auto";
-}
-
-// the RMS of the 16-bit samples: silence (or a click) is not written down (whisper "hears" sentences in silence)
-bool made_up(const std::string &sentence) {
-    static const char *const phrases[] = {"titulky vytvořil", "titulky:", "děkuji za pozornost", "děkuji za sledování",
-                                          "subtitles by", "thanks for watching", "thank you for watching",
-                                          "amara.org", "www.", "sledujte nás"};
-    gchar *low = g_utf8_strdown(sentence.c_str(), -1);
-    bool hit = false;
-    for (const char *p : phrases)
-        if (strstr(low, p)) hit = true;
-    g_free(low);
-    return hit;
-}
-
-std::string clean(const std::string &text) {
-    std::string kept, cur;
-    for (char c : text) {
-        cur += c;
-        if (c == '.' || c == '!' || c == '?' || c == '\n') {
-            if (!made_up(cur)) kept += cur;
-            cur.clear();
-        }
-    }
-    if (!made_up(cur)) kept += cur;
-    std::string out;
-    bool skip = false;
-    for (char c : kept) {
-        if (c == '[' || c == '(') { skip = true; continue; }
-        if (c == ']' || c == ')') { skip = false; continue; }
-        if (!skip) out += c == '\n' ? ' ' : c;
-    }
-    gchar *t = g_strstrip(g_strdup(out.c_str()));
-    out = t;
-    g_free(t);
-    return out;
-}
-
 void state(Mic *m) {
     bool rec = listen::recording(m->listen), writing = listen::writing(m->listen);
     gtk_widget_remove_css_class(m->button, "recording");
@@ -83,7 +38,7 @@ void state(Mic *m) {
 }
 
 void insert(Mic *m, const std::string &raw) {
-    std::string text = clean(raw);
+    std::string text = listen::clean(raw);
     if (text.empty()) return;
     if (GTK_IS_TEXT_VIEW(m->target)) {
         GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(m->target));
@@ -110,7 +65,7 @@ void click(Mic *m) {
     }
     std::string model = claudepane::voice_model();
     if (model.empty()) return;
-    m->listen = listen::start(model, language(), [m](const std::string &text) { insert(m, text); },
+    m->listen = listen::start(model, claudepane::voice_language(), [m](const std::string &text) { insert(m, text); },
                               [m](bool done) {
                                   if (done) m->listen = nullptr;   // the session is gone after this call
                                   state(m);

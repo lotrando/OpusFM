@@ -27,4 +27,8 @@ void abandon(Session *s);         // the owner is gone: no more calls, the recor
 bool recording(const Session *s);
 bool writing(const Session *s);   // whisper is writing a piece down (or one waits for it)
 
+// What whisper wrote, ready to insert: the sentences it makes up in silence (learnt from subtitles: "Titulky
+// vytvořil …", "Thanks for watching") and its marks of no speech ("[BLANK_AUDIO]", "(music)") left out, one line.
+std::string clean(const std::string &raw);
+
 }  // namespace listen

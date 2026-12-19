@@ -40,6 +40,7 @@ void on_file_saved(std::function<void(const std::string &dir)> f);
 // ~/.local/share/whisper) and the language ("" = that of the system, "auto", "cs", "en" …).
 void set_voice(const std::string &model, const std::string &language);
 std::string voice_model();                        // the model that will be used ("" = none found)
+std::string voice_language();                     // the language that will be used (set, else the system's, "auto")
 void set_voice_enabled(bool on);                   // Settings → Services → Speech: dictation on / off
 bool voice_available();                           // whisper-cli and a recorder (pw-record / parecord) are there
 

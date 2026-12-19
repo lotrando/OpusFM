@@ -11,6 +11,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <vector>
 
@@ -281,5 +282,44 @@ void abandon(Session *s) {
 
 bool recording(const Session *s) { return s && s->recording; }
 bool writing(const Session *s) { return s && (s->whisper || !s->queue.empty()); }
+
+namespace {
+
+bool made_up(const std::string &sentence) {
+    static const char *const phrases[] = {"titulky vytvořil", "titulky:", "děkuji za pozornost", "děkuji za sledování",
+                                          "subtitles by", "thanks for watching", "thank you for watching",
+                                          "amara.org", "www.", "sledujte nás"};
+    gchar *low = g_utf8_strdown(sentence.c_str(), -1);
+    bool hit = false;
+    for (const char *p : phrases)
+        if (strstr(low, p)) hit = true;
+    g_free(low);
+    return hit;
+}
+
+}  // namespace
+
+std::string clean(const std::string &raw) {
+    std::string kept, cur;                        // sentence by sentence, without the made-up ones
+    for (char c : raw) {
+        cur += c;
+        if (c == '.' || c == '!' || c == '?' || c == '\n') {
+            if (!made_up(cur)) kept += cur;
+            cur.clear();
+        }
+    }
+    if (!made_up(cur)) kept += cur;
+    std::string out;
+    bool skip = false;
+    for (char c : kept) {
+        if (c == '[' || c == '(') { skip = true; continue; }
+        if (c == ']' || c == ')') { skip = false; continue; }
+        if (!skip) out += c == '\n' ? ' ' : c;
+    }
+    gchar *t = g_strstrip(g_strdup(out.c_str()));
+    out = t;
+    g_free(t);
+    return out;
+}
 
 }  // namespace listen

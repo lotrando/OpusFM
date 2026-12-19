@@ -1883,6 +1883,8 @@ gboolean on_input_key(GtkEventControllerKey *, guint key, guint, GdkModifierType
 
 // ---- dictation: the microphone records (PipeWire), whisper.cpp writes it down into the input ----
 
+}  // namespace
+
 std::string voice_language() {
     if (!g_voice_lang.empty()) return g_voice_lang;
     const char *const *langs = g_get_language_names();      // e.g. cs_CZ.UTF-8, cs_CZ, cs, C
@@ -1892,6 +1894,8 @@ std::string voice_language() {
     }
     return "auto";
 }
+
+namespace {
 
 void mic_state(View *v) {
     if (!v->mic) return;
@@ -1907,44 +1911,9 @@ void mic_state(View *v) {
     gtk_widget_set_sensitive(v->mic, rec || !v->listen);   // after the stop: until the last piece is written
 }
 
-// Sentences whisper makes up when it hears no speech (it learnt from subtitles): left out.
-bool made_up(const std::string &sentence) {
-    static const char *const phrases[] = {"titulky vytvořil", "titulky:", "děkuji za pozornost", "děkuji za sledování",
-                                          "subtitles by", "thanks for watching", "thank you for watching",
-                                          "amara.org", "www.", "sledujte nás"};
-    gchar *low = g_utf8_strdown(sentence.c_str(), -1);
-    bool hit = false;
-    for (const char *ph : phrases)
-        if (strstr(low, ph)) hit = true;
-    g_free(low);
-    return hit;
-}
-
 // true when something was written into the input
-bool insert_dictation(View *v, std::string text) {
-    {   // sentence by sentence, without the made-up ones
-        std::string kept, cur;
-        for (char c : text) {
-            cur += c;
-            if (c == '.' || c == '!' || c == '?' || c == '\n') {
-                if (!made_up(cur)) kept += cur;
-                cur.clear();
-            }
-        }
-        if (!made_up(cur)) kept += cur;
-        text = kept;
-    }
-    // whisper's marks of no speech ("[BLANK_AUDIO]", "(music)" …) out; the lines become one text
-    std::string clean;
-    bool skip = false;
-    for (char c : text) {
-        if (c == '[' || c == '(') { skip = true; continue; }
-        if (c == ']' || c == ')') { skip = false; continue; }
-        if (!skip) clean += c == '\n' ? ' ' : c;
-    }
-    gchar *t = g_strstrip(g_strdup(clean.c_str()));
-    std::string out = t;
-    g_free(t);
+bool insert_dictation(View *v, const std::string &text) {
+    std::string out = listen::clean(text);
     if (out.empty()) return false;
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->input));
     GtkTextIter end;
