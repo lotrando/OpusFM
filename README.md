@@ -201,7 +201,8 @@ a little bar and the percentage; several chips share the width equally (one: the
 name gets as much room as it needs, the bar the rest; a click on one brings its window back. Their smallest width:
 Settings → Button bar (`chip_width=`). A question (overwrite?) brings the window back by itself; when the job ends its
 chip goes away. The speed and the time left are smoothed and change twice a second.
-On a conflict you are asked (Overwrite / Skip / Overwrite all / Skip all / Cancel). Folders are copied
+On a conflict you are asked (Overwrite / Skip / Overwrite all / Overwrite all older / Skip all / Cancel; *older* replaces only targets
+older than the copied file). Folders are copied
 recursively, symlinks stay symlinks, attributes are kept. Afterwards the listers read their folders again and
 the cursor stays where it was. A right click on an operation's button does the opposite direction.
 
@@ -770,7 +771,7 @@ Names are quoted automatically, so spaces and accents are fine.
 | Placeholder | Value |
 |---|---|
 | `{f}` / `{F}` | name / full path of the first selected file |
-| `{a}` / `{A}` | names / full paths of **all** selected files |
+| `{a}` / `{A}` | names / full paths of **all** selected files and folders |
 | `{p}` | folder of the active lister |
 | `{op}` | folder of the **other** lister (the target) |
 | `{lp}` / `{rp}` | folder of the left / right lister |

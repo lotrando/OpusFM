@@ -21,6 +21,16 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.261", {
+        {false, {"Copy / Move: “Overwrite all older” in the “File exists” question: only targets older than the "
+                 "copied file are replaced.",
+                 "Copy / Move: „Overwrite all older“ v otázce „File exists“: přepíšou se jen cíle starší než "
+                 "kopírovaný soubor."}},
+        {true, {"Buttons with their own commands (Create ZIP Recursive, TAR, 7z …) get the selected folders too; "
+                "before, a selected folder alone said “Nothing to do”.",
+                "Tlačítka s vlastním příkazem (Create ZIP Recursive, TAR, 7z …) dostanou i vybrané složky; dřív "
+                "samotná vybraná složka hlásila „Nothing to do“."}},
+    }},
     {"0.8.260", {
         {false, {"Torrents: the Ratio column (sent / downloaded) and “Seed ratio…” in the right-click menu: when the "
                  "selected torrents stop seeding (like Transmission, at a ratio, never).",

@@ -196,7 +196,8 @@ okně (tam, kde je zadokovaný přehrávač): malý čip s názvem, proužkem a 
 dílem (jeden: levá polovina, dva: každý polovina), název dostane tolik místa, kolik potřebuje, proužek zbytek; klik
 na čip okno vrátí. Nejmenší šířku čipu nastavíš v Settings → Button bar (`chip_width=`). Rychlost a zbývající čas
 jsou vyhlazené a mění se dvakrát za sekundu. Když se kopírování na něco ptá (přepsat?), okno se vrátí samo; po skončení čip zmizí. Při konfliktu se program zeptá
-(Overwrite / Skip / Overwrite all / Skip all / Cancel). Složky se kopírují rekurzivně, symlinky zůstávají
+(Overwrite / Skip / Overwrite all / Overwrite all older / Skip all / Cancel; *older* přepíše jen cíle starší
+než kopírovaný soubor). Složky se kopírují rekurzivně, symlinky zůstávají
 symlinky, atributy se zachovají. Po dokončení se oba panely hned znovu načtou a kurzor zůstane, kde byl.
 Pravý klik na tlačítko operace dělá opačný směr (druhý panel → aktivní).
 
@@ -800,7 +801,7 @@ OpusFM je nahradí skutečnými hodnotami. Jména se samy dají do uvozovek, tak
 | Placeholder | Hodnota |
 |---|---|
 | `{f}` / `{F}` | jméno / celá cesta prvního vybraného souboru |
-| `{a}` / `{A}` | jména / celé cesty **všech** vybraných souborů |
+| `{a}` / `{A}` | jména / celé cesty **všech** vybraných souborů a složek |
 | `{p}` | složka aktivního listeru |
 | `{op}` | složka **druhého** listeru (cíl) |
 | `{lp}` / `{rp}` | složka levého / pravého listeru |
