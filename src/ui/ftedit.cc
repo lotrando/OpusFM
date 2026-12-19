@@ -10,7 +10,25 @@
 namespace ftedit {
 namespace {
 
-enum OpenType { SystemDefault = 0, CustomCommand = 1 };
+// The choices of "Open with": what is saved in the rule (open=) and what the drop-down shows. After them comes
+// "Custom command" (any other text: the user's own program).
+struct Opener { const char *value, *title; };
+const Opener kOpeners[] = {
+    {"",          "System default program"},
+    {"@edit",     "OpusFM editor"},
+    {"@view",     "OpusFM text viewer"},
+    {"@image",    "OpusFM image viewer"},
+    {"@play",     "OpusFM player"},
+    {"@markdown", "OpusFM Markdown viewer"},
+    {"@html",     "OpusFM web page viewer"},
+};
+constexpr guint kCustomCommand = G_N_ELEMENTS(kOpeners);
+
+guint opener_index(const std::string &open) {
+    for (guint i = 0; i < kCustomCommand; ++i)
+        if (open == kOpeners[i].value) return i;
+    return kCustomCommand;
+}
 
 struct Editor {
     Host host;
@@ -85,7 +103,7 @@ std::string row_pattern(const ftypes::Rule &r) {
 void update_state() {
     auto m = static_cast<ftypes::Match>(gtk_drop_down_get_selected(GTK_DROP_DOWN(ed->match)));
     gtk_widget_set_sensitive(ed->pattern, ftypes::needs_pattern(m));
-    gtk_widget_set_sensitive(ed->open_cmd, gtk_drop_down_get_selected(GTK_DROP_DOWN(ed->open_type)) == CustomCommand);
+    gtk_widget_set_sensitive(ed->open_cmd, gtk_drop_down_get_selected(GTK_DROP_DOWN(ed->open_type)) == kCustomCommand);
 }
 
 void load_form(int idx) {
@@ -96,8 +114,9 @@ void load_form(int idx) {
     gtk_editable_set_text(GTK_EDITABLE(ed->pattern), r.pattern.c_str());
     set_color(ed->fg_check, ed->fg_btn, r.fg);
     set_color(ed->bg_check, ed->bg_btn, r.bg);
-    gtk_drop_down_set_selected(GTK_DROP_DOWN(ed->open_type), r.open.empty() ? SystemDefault : CustomCommand);
-    gtk_editable_set_text(GTK_EDITABLE(ed->open_cmd), r.open.c_str());
+    guint opener = opener_index(r.open);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(ed->open_type), opener);
+    gtk_editable_set_text(GTK_EDITABLE(ed->open_cmd), opener == kCustomCommand ? r.open.c_str() : "");
     update_state();
 }
 
@@ -193,7 +212,9 @@ void on_apply(GtkButton *apply_btn, gpointer) {
     if (ftypes::needs_pattern(r.match)) r.pattern = sorted_pattern(r.pattern, twice);
     if (gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->fg_check))) r.fg = color_of(ed->fg_btn);
     if (gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->bg_check))) r.bg = color_of(ed->bg_btn);
-    if (gtk_drop_down_get_selected(GTK_DROP_DOWN(ed->open_type)) == CustomCommand) {
+    guint opener = gtk_drop_down_get_selected(GTK_DROP_DOWN(ed->open_type));
+    if (opener < kCustomCommand) r.open = kOpeners[opener].value;
+    if (opener == kCustomCommand) {
         r.open = gtk_editable_get_text(GTK_EDITABLE(ed->open_cmd));
         if (r.open.find_first_not_of(" \t") == std::string::npos) {
             say("Custom command: enter the program and its parameters, e.g. mpv {F}");
@@ -307,8 +328,11 @@ GtkWidget *build(const Host &host) {
     captioned(form, 3, "Text color", colour_box(&ed->fg_check, &ed->fg_btn));
     captioned(form, 4, "Background", colour_box(&ed->bg_check, &ed->bg_btn));
 
-    const char *opens[] = {"System default program", "Custom command", nullptr};
-    ed->open_type = captioned(form, 5, "Open with", gtk_drop_down_new_from_strings(opens));
+    std::vector<const char *> opens;
+    for (const Opener &o : kOpeners) opens.push_back(o.title);
+    opens.push_back("Custom command");
+    opens.push_back(nullptr);
+    ed->open_type = captioned(form, 5, "Open with", gtk_drop_down_new_from_strings(opens.data()));
     g_signal_connect(ed->open_type, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer) { if (ed) update_state(); }), nullptr);
 
     ed->open_cmd = gtk_entry_new();
