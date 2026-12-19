@@ -3,6 +3,7 @@
 
 #include "ftedit.hh"
 #include "settingsui.hh"
+#include "textutil.hh"
 
 #include <algorithm>
 
@@ -40,6 +41,39 @@ std::string color_of(GtkWidget *btn) {
     std::string r = s;
     g_free(s);
     return r;
+}
+
+// The pattern in A–Z order, each entry once ("zip, 7z rar zip" → "7z rar zip"), so a newly added extension finds
+// its place and a doubled one is seen. "*.log" / ".bashrc" sort by their letters; case does not matter.
+// The entries that were there twice go to `twice`.
+std::string sorted_pattern(const std::string &pattern, std::string &twice) {
+    std::vector<std::string> items;
+    std::string cur;
+    for (char c : pattern + " ") {
+        if (c == ' ' || c == ',' || c == ';' || c == '\t') {
+            if (!cur.empty()) items.push_back(cur);
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    auto key = [](const std::string &s) {
+        std::string k = textutil::lower_ascii(s);
+        return k.substr(std::min(k.find_first_not_of(".*"), k.size()));
+    };
+    std::sort(items.begin(), items.end(), [&](const std::string &a, const std::string &b) {
+        std::string ka = key(a), kb = key(b);
+        return ka != kb ? ka < kb : a < b;
+    });
+    std::string out;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i > 0 && textutil::lower_ascii(items[i]) == textutil::lower_ascii(items[i - 1])) {
+            twice += (twice.empty() ? "" : " ") + items[i];
+            continue;
+        }
+        out += (out.empty() ? "" : " ") + items[i];
+    }
+    return out;
 }
 
 std::string row_name(const ftypes::Rule &r) { return r.name.empty() ? "(unnamed)" : r.name; }
@@ -155,6 +189,8 @@ void on_apply(GtkButton *apply_btn, gpointer) {
         say(std::string(ftypes::match_title(r.match)) + ": enter what it should match (e.g. jpg png).");
         return;
     }
+    std::string twice;
+    if (ftypes::needs_pattern(r.match)) r.pattern = sorted_pattern(r.pattern, twice);
     if (gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->fg_check))) r.fg = color_of(ed->fg_btn);
     if (gtk_check_button_get_active(GTK_CHECK_BUTTON(ed->bg_check))) r.bg = color_of(ed->bg_btn);
     if (gtk_drop_down_get_selected(GTK_DROP_DOWN(ed->open_type)) == CustomCommand) {
@@ -167,7 +203,8 @@ void on_apply(GtkButton *apply_btn, gpointer) {
     rules()[ed->sel] = r;
     int keep = ed->sel;
     refresh_list(keep);
-    if (commit("Saved.")) settingsui::flash_saved(GTK_WIDGET(apply_btn));
+    if (commit(twice.empty() ? "Saved." : "Saved. Was there twice, kept once: " + twice))
+        settingsui::flash_saved(GTK_WIDGET(apply_btn));
 }
 
 GtkWidget *captioned(GtkWidget *grid, int row, const char *caption, GtkWidget *w) {
