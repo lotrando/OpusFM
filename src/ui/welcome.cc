@@ -21,6 +21,12 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.262", {
+        {false, {"New users start with a ready setup: the palette Ash Gray / Dark Slate / Dark Sea Green, compact rows "
+                 "and buttons for small screens, terminals in a tab of the lister.",
+                 "Noví uživatelé začínají s hotovým nastavením: paleta Ash Gray / Dark Slate / Dark Sea Green, "
+                 "úsporné řádky a tlačítka i pro malé obrazovky, terminály v záložce listeru."}},
+    }},
     {"0.8.261", {
         {false, {"Copy / Move: “Overwrite all older” in the “File exists” question: only targets older than the "
                  "copied file are replaced.",
