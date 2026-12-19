@@ -6,6 +6,8 @@ configure completely. Built in: text viewer and editor, picture viewer, video an
 Markdown viewer, preview window, archives as folders, servers (SFTP, FTP, SMB, WebDAV), batch rename,
 Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 
+> *OpusFM is a symphony led by a conductor who plays no instrument, but perfectly leads a philharmonic of free programs that play theirs brilliantly.*
+
 *Česká dokumentace: [README.cs.md](README.cs.md).*
 
 ![Two listers, the path line, the status lines and the bank of coloured buttons](docs/screenshots/lists.webp)

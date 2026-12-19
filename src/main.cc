@@ -4412,6 +4412,14 @@ GtkWidget *build_about_page() {
     };
     line(std::string("Version ") + OPUSFM_VERSION, nullptr);
     line("Modern GTK dual-panel file manager inspired by Directory Opus.", nullptr);
+    line("OpusFM is a symphony led by a conductor who plays no instrument, but perfectly leads a philharmonic of free "
+         "programs that play theirs brilliantly.", nullptr);   // his motto (2026-12-18)
+    if (GtkWidget *motto = gtk_widget_get_last_child(box)) {     // in italics
+        PangoAttrList *at = pango_attr_list_new();
+        pango_attr_list_insert(at, pango_attr_style_new(PANGO_STYLE_ITALIC));
+        gtk_label_set_attributes(GTK_LABEL(motto), at);
+        pango_attr_list_unref(at);
+    }
     line("Author: Klika Miroslav", nullptr);
     line("Copyright (C) 2026 Klika Designs", nullptr);
     {

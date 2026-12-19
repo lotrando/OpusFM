@@ -34,10 +34,6 @@ const std::vector<Release> kNews = {
                  "of a module tab) of the active lister in the colour of the column titles.",
                  "Settings → Listers → Lists → „Coloured address line of the active lister“: řádek s cestou (nebo "
                  "hlavička záložky modulu) aktivního listeru v barvě nadpisů sloupců."}},
-        {true, {"The path line has the same room on every side, the line under the column titles is whole, and the "
-                "tracker list of Torrents is no longer squeezed.",
-                "Řádek s cestou má ze všech stran stejný odstup, čára pod nadpisy sloupců je celá a seznam trackerů "
-                "v Torrentech už není natlačený."}},
     }},
 };
 
@@ -227,9 +223,18 @@ GtkWidget *page_news(Win *w) {
     if (!any) gtk_box_append(GTK_BOX(b), para(tr(w, {"Nothing written for this version yet.", "K této verzi zatím nic napsáno není."})));
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    // as tall as the news (the window fits its content); many versions: it scrolls from this height on
+    // as tall as the news (the window fits its content, no scroll bar); only when every version is shown and they do
+    // not fit on the screen any more, it scrolls from half the screen's height on
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
-    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 320);
+    int cap = 600;
+    GListModel *mons = gdk_display_get_monitors(gdk_display_get_default());
+    if (GdkMonitor *m = mons ? GDK_MONITOR(g_list_model_get_item(mons, 0)) : nullptr) {
+        GdkRectangle g;
+        gdk_monitor_get_geometry(m, &g);
+        cap = std::max(300, g.height / 2);
+        g_object_unref(m);
+    }
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), cap);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), b);
     gtk_widget_set_vexpand(scroll, TRUE);
     return scroll;

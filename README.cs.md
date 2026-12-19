@@ -8,6 +8,8 @@ s tlačítky se dá celá nastavit. K tomu má vestavěný prohlížeč a editor
 přehrávač (mpv), Markdown viewer, náhledové okno, terminál, připojení k serverům (SFTP, FTP, SMB,
 WebDAV) a hromadné přejmenování.
 
+> *OpusFM je symfonie dirigenta, který neovládá žádný nástroj, ale dokonale řídí filharmonii svobodných programů, které své nástroje ovládají skvěle.*
+
 ![Dva listery, řádek cesty, stavové řádky a banka barevných tlačítek](docs/screenshots/lists.webp)
 
 | | |

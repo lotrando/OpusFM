@@ -864,7 +864,7 @@ struct Job {
     std::string current;
     std::vector<std::string> errors;
     unsigned skipped = 0;          // items not (fully) processed; worker thread only
-    int overwrite_policy = 0;      // 0 ask, 1 overwrite all, 2 skip all
+    int overwrite_policy = 0;      // 0 ask, 1 overwrite all, 2 skip all, 3 overwrite all older (the rest skipped)
     bool skip_all_errors = false;
 
     bool prompt_pending = false, prompt_showing = false;   // guarded by mu
@@ -909,7 +909,7 @@ struct Job {
     void set_current(GFile *f);
 
     int  ask(const std::string &title, const std::string &msg, std::vector<std::string> choices);
-    int  resolve_conflict(GFile *dst);        // 0 overwrite, 1 skip, 2 cancel
+    int  resolve_conflict(GFile *src, GFile *dst);   // 0 overwrite, 1 skip, 2 cancel
     bool handle_error(GFile *f, GError *err); // consumes err; true = continue
     bool fail(GFile *f, const char *msg);
 };
@@ -948,17 +948,36 @@ int Job::ask(const std::string &title, const std::string &msg, std::vector<std::
     return a;
 }
 
-int Job::resolve_conflict(GFile *dst) {
+// The time a file was last changed, in microseconds (0 = unknown)
+static gint64 modified_us(GFile *f) {
+    GFileInfo *i = g_file_query_info(f, G_FILE_ATTRIBUTE_TIME_MODIFIED "," G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC,
+                                     G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, nullptr);
+    if (!i) return 0;
+    gint64 t = static_cast<gint64>(g_file_info_get_attribute_uint64(i, G_FILE_ATTRIBUTE_TIME_MODIFIED)) * 1000000 +
+               g_file_info_get_attribute_uint32(i, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
+    g_object_unref(i);
+    return t;
+}
+
+int Job::resolve_conflict(GFile *src, GFile *dst) {
+    // "Overwrite all older": the target is replaced only when it is older than the one copied (the same age or newer
+    // stays; an unknown time too)
+    auto older = [&] {
+        gint64 s = modified_us(src), d = modified_us(dst);
+        return s && d && d < s;
+    };
     if (overwrite_policy == 1) return 0;
     if (overwrite_policy == 2) return 1;
+    if (overwrite_policy == 3) return older() ? 0 : 1;
     char *name = g_file_get_parse_name(dst);
     std::string msg = std::string(name) + "\nalready exists.";
     g_free(name);
-    switch (ask("File exists", msg, {"Overwrite", "Skip", "Overwrite all", "Skip all", "Cancel"})) {
+    switch (ask("File exists", msg, {"Overwrite", "Skip", "Overwrite all", "Overwrite all older", "Skip all", "Cancel"})) {
     case 0: return 0;
     case 1: return 1;
     case 2: overwrite_policy = 1; return 0;
-    case 3: overwrite_policy = 2; return 1;
+    case 3: overwrite_policy = 3; return older() ? 0 : 1;
+    case 4: overwrite_policy = 2; return 1;
     default: request_cancel(); return 2;
     }
 }
@@ -1107,7 +1126,7 @@ bool Job::copy_item(GFile *src, GFile *dst) {
     int flags = G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NOFOLLOW_SYMLINKS;
     guint64 base = done;
     if (g_file_query_file_type(dst, kNoFollow, nullptr) != G_FILE_TYPE_UNKNOWN) {
-        int r = resolve_conflict(dst);
+        int r = resolve_conflict(src, dst);
         if (r == 2) return false;
         if (r == 1) { ++skipped; done = base + size; return true; }
         flags |= G_FILE_COPY_OVERWRITE;
@@ -1216,7 +1235,7 @@ void Job::process_one(GFile *src, GFile *dst) {
 
     int flags = G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NOFOLLOW_SYMLINKS;
     if (dt != G_FILE_TYPE_UNKNOWN) {
-        int r = resolve_conflict(dst);
+        int r = resolve_conflict(src, dst);
         if (r == 2) return;
         if (r == 1) { ++skipped; return; }
         flags |= G_FILE_COPY_OVERWRITE;
