@@ -6,7 +6,7 @@ Natáčí se na čisté ploše s ukázkovými soubory, skript předvádí sám, 
 V závorce: funkce tlačítek / klávesy, které video ukazuje.
 
 Soubory: ~/Videa/OpusFM/NN-nazev.mp4 + NN-nazev.md (text cs + en); natáčí ~/Videa/OpusFM/skripty/natoc.py NN.
-Natočeno (s titulky): 01–33, 35, 37, 39–51, 54, 56–63, 65–72 (odloženo 38; čekají 34, 36, 52, 53, 55, 64).
+Natočeno (s titulky): 01–35, 37, 39–52, 54, 56–63, 65–72, 74, 75 (přetočeno 2026-12-19: 59, 62, 66; odloženo 38; čekají 36, 64; GitHub 53 a 55 se netočí, jen text u 54).
 
 ## A. Úvod
 1. Trailer – OpusFM za minutu (výběr toho nejlepšího)
@@ -80,9 +80,7 @@ Natočeno (s titulky): 01–33, 35, 37, 39–51, 54, 56–63, 65–72 (odloženo
 ## J. Moduly (záložky, které nejsou složky)
 51. Aplikace (apps)
 52. Torrenty (torrents)
-53. GitHub – repozitáře, klonování (github)
 54. Git tlačítka – pull, push, commit, log, status, diff (git_*)
-55. Zveřejnit složku na GitHubu (git_publish)
 56. Claude – asistent ve složce (claude)
 57. Tox – chat, soubory, hovory (tox)
 58. Web (web, web_clear)
@@ -104,6 +102,8 @@ Natočeno (s titulky): 01–33, 35, 37, 39–51, 54, 56–63, 65–72 (odloženo
 70. Nastavení – Typy souborů
 71. Nastavení – Služby (Claude, GitHub, torrenty, řeč)
 72. Klávesové zkratky a dokumentace (shortcuts, documentation; Ctrl+?, F1)
+74. Uvítání a novinky (welcome; Nastavení → About)
+75. Sdílení složky přes web (share_web: okno, QR kód, proužek, stránka)
 
 ## M. Když se něco pokazí
 73. Nahlásit problém – napsat nebo nadiktovat (report)

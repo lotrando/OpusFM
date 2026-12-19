@@ -244,8 +244,8 @@ GtkWidget *page_help(Win *w) {
     GtkWidget *b = page_box();
     gtk_widget_set_margin_top(b, 16);
     gtk_box_append(GTK_BOX(b), bullet(tr(w, {
-        "<b>The manual and the videos</b> (one video = one function) are on <a href=\"https://opusfm.works/\">opusfm.works</a>.",
-        "<b>Návod a videa</b> (jedno video = jedna funkce) jsou na <a href=\"https://opusfm.works/cs/\">opusfm.works</a>."})));
+        "<b>The manual</b> is on <a href=\"https://opusfm.works/\">opusfm.works</a>, <b>the videos</b> (one video = one function) on <a href=\"https://opusfm.works/videos/\">opusfm.works/videos</a>.",
+        "<b>Návod</b> je na <a href=\"https://opusfm.works/cs/\">opusfm.works</a>, <b>videa</b> (jedno video = jedna funkce) na <a href=\"https://opusfm.works/cs/videa/\">opusfm.works/cs/videa</a>."})));
     gtk_box_append(GTK_BOX(b), bullet(tr(w, {
         "<b>F1</b> opens the documentation, <b>Ctrl+F1</b> lists every key of OpusFM.",
         "<b>F1</b> otevře dokumentaci, <b>Ctrl+F1</b> ukáže všechny klávesy OpusFM."})));
