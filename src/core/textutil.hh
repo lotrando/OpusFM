@@ -24,6 +24,23 @@ inline std::string lower_ascii(const std::string &s) {
     return r;
 }
 
+// "~" and "~/…" → the home folder; anything else (also "~name") stays as it is
+inline std::string expand_home(const std::string &p) {
+    if (p == "~") return g_get_home_dir();
+    if (p.rfind("~/", 0) == 0) return std::string(g_get_home_dir()) + p.substr(1);
+    return p;
+}
+
+// the extension of a file in lower case ("Song.FLAC" → "flac"); only the name after the last "/" counts,
+// and a name starting with a dot (".bashrc") has none
+inline std::string lower_ext(const std::string &path) {
+    size_t slash = path.rfind('/');
+    size_t start = slash == std::string::npos ? 0 : slash + 1;
+    size_t dot = path.rfind('.');
+    if (dot == std::string::npos || dot <= start) return "";
+    return lower_ascii(path.substr(dot + 1));
+}
+
 // a size as text: "512 B", "1.2 MB" (see sizefmt.hh); a negative number counts as 0
 inline std::string size_text(double bytes) {
     char *s = fmt_size(static_cast<guint64>(bytes < 0 ? 0 : bytes));

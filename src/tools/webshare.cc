@@ -137,14 +137,6 @@ std::string json_str(const std::string &s) {
     return o + "\"";
 }
 
-std::string lower_ext(const std::string &name) {
-    size_t dot = name.rfind('.');
-    if (dot == std::string::npos || dot == 0) return "";
-    std::string e = name.substr(dot + 1);
-    for (char &c : e) c = static_cast<char>(g_ascii_tolower(c));
-    return e;
-}
-
 bool ext_in(const std::string &e, std::initializer_list<const char *> list) {
     for (const char *x : list)
         if (e == x) return true;
@@ -153,7 +145,7 @@ bool ext_in(const std::string &e, std::initializer_list<const char *> list) {
 
 // the kind of a file for its icon and the Type column
 const char *kind_of(const std::string &name) {
-    std::string e = lower_ext(name);
+    std::string e = textutil::lower_ext(name);
     if (ext_in(e, {"jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif", "ico", "heic", "heif", "jxl", "tif", "tiff"})) return "image";
     if (ext_in(e, {"mp3", "flac", "ogg", "opus", "m4a", "wav", "aac", "ape", "wv", "wma", "mka"})) return "audio";
     if (ext_in(e, {"mp4", "mkv", "webm", "avi", "mov", "m4v", "wmv", "mpg", "mpeg", "ts", "flv"})) return "video";
@@ -169,7 +161,7 @@ const char *kind_of(const std::string &name) {
 
 // pictures a browser shows by itself: they get a thumbnail
 bool web_picture(const std::string &name) {
-    return ext_in(lower_ext(name), {"jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif", "ico"});
+    return ext_in(textutil::lower_ext(name), {"jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif", "ico"});
 }
 
 bool inside(const Share &s, const std::string &real) {

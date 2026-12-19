@@ -7,6 +7,7 @@
 #include "debuglog.hh"
 #include "dlgframe.hh"
 #include "fileops.hh"
+#include "textutil.hh"
 
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -457,11 +458,6 @@ bool do_save(Dlg *d) {
 
 // ---- SMB through the kernel (mount.cifs) ----------------------------------------------------------------
 
-std::string expand_home(const std::string &p) {
-    if (!p.empty() && p[0] == '~') return std::string(g_get_home_dir()) + p.substr(1);
-    return p;
-}
-
 std::string unescape_mount_field(std::string s) {        // /proc/mounts and fstab write a space as \040
     for (size_t i; (i = s.find("\\040")) != std::string::npos;) s.replace(i, 4, " ");
     return s;
@@ -551,7 +547,7 @@ void run_cmd(const std::vector<std::string> &args, std::function<void(bool, cons
 
 void cifs_mount(const Entry &e, const std::string &pw, GtkWindow *parent, std::function<void(const std::string &)> done) {
     std::string mp = e.mountpoint.empty() ? std::string(g_get_home_dir()) + "/Network/" + (e.name.empty() ? e.host : e.name)
-                                          : expand_home(e.mountpoint);
+                                          : textutil::expand_home(e.mountpoint);
     while (mp.size() > 1 && mp.back() == '/') mp.pop_back();
     if (!mounted_type(mp).empty()) { done(mp); return; }          // already mounted: just go there
     std::string share = e.folder;

@@ -6,6 +6,7 @@
 #include "audiocd.hh"
 #include "avfs.hh"
 #include "sizefmt.hh"
+#include "textutil.hh"
 #include "version.hh"
 #include "checksum.hh"
 #include "sshwin.hh"
@@ -5691,12 +5692,6 @@ const Cmd *find_cmd(const std::string &id) {
     return nullptr;
 }
 
-std::string expand_home(const std::string &p) {
-    if (p == "~") return g_get_home_dir();
-    if (p.rfind("~/", 0) == 0) return std::string(g_get_home_dir()) + p.substr(1);
-    return p;
-}
-
 // Built-in viewer / editor on the selected files (or the cursor file) of the active panel.
 void open_in_textedit(bool edit) {
     std::vector<GFile *> files = active_panel().selected_files();
@@ -6756,7 +6751,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         if (arg.empty()) { if (why) *why = "no directory given"; return {}; }
         bool other = id == "goto_other";
         return [arg, other] {
-            std::string p = expand_home(arg);
+            std::string p = textutil::expand_home(arg);
             FilePanel &panel = other ? other_panel() : active_panel();
             // a local folder that is not there (a button set for another computer, a renamed folder): say so,
             // instead of showing an empty list of a folder that does not exist
@@ -8071,8 +8066,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
                 if (auto *st = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(r), "stack")))
                     gtk_stack_set_visible_child_name(GTK_STACK(st), "services");
         });
-        start_dir[0] = expand_home(early.start_left);
-        start_dir[1] = expand_home(early.start_right);
+        start_dir[0] = textutil::expand_home(early.start_left);
+        start_dir[1] = textutil::expand_home(early.start_right);
         FilePanel::path_at_bottom_ = early.path_pos != "top";
         FilePanel::status_at_bottom_ = early.status_pos != "top";
         apply_fit_auto(early);

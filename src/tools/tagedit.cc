@@ -3,6 +3,7 @@
 
 #include "tagedit.hh"
 #include "fileops.hh"
+#include "textutil.hh"
 
 #ifndef HAVE_TAGLIB
 
@@ -76,17 +77,10 @@ struct Dlg {
     std::function<void()> done;
 };
 
-std::string lower_ext(const std::string &p) {
-    size_t dot = p.rfind('.');
-    std::string e = dot == std::string::npos ? "" : p.substr(dot + 1);
-    for (char &c : e) c = g_ascii_tolower(c);
-    return e;
-}
-
 bool is_music(const std::string &p) {
     static const std::set<std::string> k{"mp3", "flac", "m4a", "m4b", "mp4a", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff",
                                          "wma", "ape", "wv", "mpc", "spx", "tta", "dsf"};
-    return k.count(lower_ext(p)) > 0;
+    return k.count(textutil::lower_ext(p)) > 0;
 }
 
 std::string utf8(const TagLib::String &s) {
