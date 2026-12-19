@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "filetypes.hh"
+#include "textutil.hh"
 
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -44,17 +45,6 @@ std::vector<std::string> tokens(const std::string &pattern) {
     }
     if (!cur.empty()) out.push_back(cur);
     return out;
-}
-
-std::string lower(const std::string &s) {
-    char *l = g_ascii_strdown(s.c_str(), -1);
-    std::string r = l;
-    g_free(l);
-    return r;
-}
-
-bool ends_with(const std::string &s, const std::string &suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
 unsigned g_generation = 1;
@@ -112,20 +102,20 @@ bool matches(const Rule &r, const Info &i) {
     case Match::Symlink:    return i.is_link;
     case Match::Hidden:     return i.is_hidden;
     case Match::Extension: {
-        std::string name = lower(i.name);
+        std::string name = textutil::lower_ascii(i.name);
         if (i.is_dir) return false;
         for (std::string t : tokens(r.pattern)) {
-            t = lower(t);
+            t = textutil::lower_ascii(t);
             if (t.rfind("*.", 0) == 0) t = t.substr(2);
             else if (!t.empty() && t[0] == '.') t = t.substr(1);
-            if (!t.empty() && name.size() > t.size() + 1 && ends_with(name, "." + t)) return true;
+            if (!t.empty() && name.size() > t.size() + 1 && textutil::ends_with(name, "." + t)) return true;
         }
         return false;
     }
     case Match::Glob: {
-        std::string name = lower(i.name);
+        std::string name = textutil::lower_ascii(i.name);
         for (const auto &t : tokens(r.pattern)) {
-            GPatternSpec *ps = g_pattern_spec_new(lower(t).c_str());
+            GPatternSpec *ps = g_pattern_spec_new(textutil::lower_ascii(t).c_str());
             bool ok = g_pattern_spec_match_string(ps, name.c_str());
             g_pattern_spec_free(ps);
             if (ok) return true;
@@ -135,7 +125,7 @@ bool matches(const Rule &r, const Info &i) {
     case Match::Mime: {
         if (i.content_type.empty()) return false;
         for (const auto &t : tokens(r.pattern)) {
-            if (ends_with(t, "/*")) {
+            if (textutil::ends_with(t, "/*")) {
                 if (i.content_type.compare(0, t.size() - 1, t, 0, t.size() - 1) == 0) return true;
             } else if (i.content_type == t || g_content_type_is_a(i.content_type.c_str(), t.c_str())) {
                 return true;

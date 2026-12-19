@@ -3,6 +3,7 @@
 
 #include "findfiles.hh"
 #include "sizefmt.hh"
+#include "textutil.hh"
 #include "dlgframe.hh"
 
 #include <atomic>
@@ -119,13 +120,6 @@ struct Dlg {
     Actions act;
 };
 
-std::string size_text(uintmax_t b) {
-    gchar *s = fmt_size(static_cast<guint64>(b));
-    std::string o = s;
-    g_free(s);
-    return o;
-}
-
 void add_hits(Dlg *d, std::vector<Hit> &hits) {
     for (const auto &h : hits) {
         std::string rel = h.path;
@@ -140,7 +134,7 @@ void add_hits(Dlg *d, std::vector<Hit> &hits) {
         gtk_widget_set_hexpand(l, TRUE);
         gtk_widget_set_margin_start(l, 6);
         gtk_box_append(GTK_BOX(row), l);
-        GtkWidget *sz = gtk_label_new(h.dir ? "<DIR>" : size_text(h.size).c_str());
+        GtkWidget *sz = gtk_label_new(h.dir ? "<DIR>" : textutil::size_text(h.size).c_str());
         gtk_widget_set_margin_end(sz, 6);
         gtk_widget_add_css_class(sz, "dim-label");
         gtk_box_append(GTK_BOX(row), sz);

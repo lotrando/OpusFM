@@ -2,12 +2,11 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "avfs.hh"
+#include "textutil.hh"
 
 #include <glib.h>
 #include <glib/gstdio.h>
 
-#include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -15,15 +14,6 @@
 namespace avfs {
 
 namespace {
-
-std::string lower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
-    return s;
-}
-
-bool ends_with(const std::string &s, const std::string &suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
 
 // /proc/mounts escapes space, tab, newline and backslash as \040 \011 \012 \134
 std::string unescape_mount(const std::string &s) {
@@ -65,9 +55,9 @@ bool is_archive_name(const std::string &name) {
         ".rar", ".gz", ".bz2", ".xz", ".zst", ".lz", ".ar", ".a",
         ".deb", ".rpm", ".cpio", ".lha", ".lzh", ".zoo", ".7z", ".iso",
     };
-    std::string n = lower(name);
+    std::string n = textutil::lower_ascii(name);
     for (const char *s : kSuffixes)
-        if (ends_with(n, s) && n.size() > std::char_traits<char>::length(s)) return true;
+        if (textutil::ends_with(n, s) && n.size() > std::char_traits<char>::length(s)) return true;
     return false;
 }
 

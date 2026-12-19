@@ -25,6 +25,7 @@ void setup(Hooks) {}
 
 #include "debuglog.hh"
 #include "filepanel.hh"
+#include "textutil.hh"
 
 #include <vte/vte.h>
 
@@ -240,21 +241,13 @@ void packages(pid_t p, std::vector<std::string> &out, int depth, int &left) {
     for (pid_t c : children_of(p)) packages(c, out, depth + 1, left);
 }
 
-std::string clock_text(gint64 us) {
-    int t = static_cast<int>(us / G_USEC_PER_SEC);
-    char b[32];
-    if (t >= 3600) g_snprintf(b, sizeof b, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
-    else g_snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
-    return b;
-}
-
 // The blue line: what runs in the terminal (emerge also: which package), how long.
 void show_doing(View *v) {
     if (!running(v)) {
         if (v->busy) {
             v->busy = false;
             gtk_label_set_text(GTK_LABEL(v->doing), ("Finished: " + v->cmd).c_str());
-            gtk_label_set_text(GTK_LABEL(v->took), clock_text(g_get_monotonic_time() - v->since).c_str());
+            gtk_label_set_text(GTK_LABEL(v->took), textutil::clock_text(g_get_monotonic_time() - v->since).c_str());
         } else if (v->cmd.empty()) {
             gtk_label_set_text(GTK_LABEL(v->doing), "Ready");
         }
@@ -295,7 +288,7 @@ void show_doing(View *v) {
     for (size_t i = 0; i < pk.size(); ++i) text += (i ? ", " : "   ·   ") + valid(pk[i]);
     gtk_label_set_text(GTK_LABEL(v->doing), text.c_str());
     gtk_widget_set_tooltip_text(v->doing, text.c_str());
-    gtk_label_set_text(GTK_LABEL(v->took), clock_text(g_get_monotonic_time() - v->since).c_str());
+    gtk_label_set_text(GTK_LABEL(v->took), textutil::clock_text(g_get_monotonic_time() - v->since).c_str());
 }
 
 void refresh(View *v) {

@@ -5,6 +5,7 @@
 #include "webshare.hh"
 #include "dlgframe.hh"
 #include "taskbar.hh"
+#include "textutil.hh"
 
 #ifdef HAVE_SHARE
 #include <libsoup/soup.h>
@@ -910,14 +911,6 @@ bool port_ours(int port, const Share *except) {
     return false;
 }
 
-std::string clock_text(gint64 us) {
-    long sec = static_cast<long>(std::max<gint64>(0, us) / G_USEC_PER_SEC);
-    char b[32];
-    if (sec >= 3600) std::snprintf(b, sizeof b, "%ld:%02ld:%02ld", sec / 3600, sec / 60 % 60, sec % 60);
-    else std::snprintf(b, sizeof b, "%ld:%02ld", sec / 60, sec % 60);
-    return b;
-}
-
 std::string short_addr(const Share &s) {
     std::string a = s.url;
     if (a.rfind("http://", 0) == 0) a = a.substr(7);
@@ -1015,8 +1008,8 @@ gboolean tick(gpointer p) {
         gtk_window_destroy(GTK_WINDOW(s->win));                     // stops the sharing (destroy)
         return G_SOURCE_REMOVE;
     }
-    std::string run = s->started ? clock_text(now - s->started) : "–";
-    std::string left = s->stop_at ? clock_text(s->stop_at - now) : "";
+    std::string run = s->started ? textutil::clock_text(now - s->started) : "–";
+    std::string left = s->stop_at ? textutil::clock_text(s->stop_at - now) : "";
     std::string st = "Running " + run + (s->stop_at ? "  ·  stops in " + left : "");
     gtk_label_set_text(GTK_LABEL(s->status), st.c_str());
     if (s->face_time) gtk_label_set_text(GTK_LABEL(s->face_time), run.c_str());

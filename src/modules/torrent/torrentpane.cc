@@ -8,6 +8,7 @@
 #include "sizefmt.hh"
 
 #include "fileops.hh"
+#include "textutil.hh"
 #include "filepanel.hh"
 
 #ifdef HAVE_TORRENT
@@ -328,15 +329,6 @@ std::string request(const char *method, const std::function<void(JsonBuilder *)>
     return s;
 }
 
-std::string size_text(double bytes) {
-    // under 1 kB GLib writes the word of the system language ("bajtů"); the rest of the tab is English: "B"
-    if (bytes < 1000) return std::to_string(static_cast<int>(bytes < 0 ? 0 : bytes)) + " B";
-    char *s = fmt_size(static_cast<guint64>(bytes < 0 ? 0 : bytes));
-    std::string r = s;
-    g_free(s);
-    return r;
-}
-
 std::string eta_text(int64_t sec) {
     if (sec < 0) return "";
     if (sec < 60) return std::to_string(sec) + " s left";
@@ -648,7 +640,7 @@ void update_status(View *v) {
     for (GList *l = rows; l; l = l->next)
         if (auto *r = static_cast<const Row *>(g_object_get_data(G_OBJECT(l->data), "trow"))) sel.push_back(r);
     g_list_free(rows);
-    auto speeds = [](double d, double u) { return "↓ " + size_text(d) + "/s  ↑ " + size_text(u) + "/s"; };
+    auto speeds = [](double d, double u) { return "↓ " + textutil::size_text(d) + "/s  ↑ " + textutil::size_text(u) + "/s"; };
     std::string s;
     if (sel.size() == 1) {
         s = sel[0]->title + "  ·  " + sel[0]->info_text;
@@ -664,7 +656,7 @@ void update_status(View *v) {
             d += r->down;
             u += r->up;
         }
-        s = std::to_string(sel.size()) + " of " + std::to_string(v->rows.size()) + " selected  ·  " + size_text(size) +
+        s = std::to_string(sel.size()) + " of " + std::to_string(v->rows.size()) + " selected  ·  " + textutil::size_text(size) +
             "  ·  " + speeds(d, u);
     } else {
         int down = 0, seed = 0, paused = 0;
@@ -675,7 +667,7 @@ void update_status(View *v) {
             else if (r.status == 6) ++seed;
             else if (r.status == 0) ++paused;
         }
-        s = std::to_string(v->rows.size()) + (v->rows.size() == 1 ? " torrent" : " torrents") + "  ·  " + size_text(size);
+        s = std::to_string(v->rows.size()) + (v->rows.size() == 1 ? " torrent" : " torrents") + "  ·  " + textutil::size_text(size);
         if (down) s += "  ·  " + std::to_string(down) + " downloading";
         if (seed) s += "  ·  " + std::to_string(seed) + " seeding";
         if (paused) s += "  ·  " + std::to_string(paused) + " paused";
@@ -971,9 +963,9 @@ void update(View *v, JsonObject *args) {
         // what it does: checking the data (Verify) says how far
         std::string st = error ? std::string("Error: ") + json_object_get_string_member_with_default(t, "errorString", "") : status_text(r.status);
         if (r.status == 2 && !error) st += " " + percent(json_object_get_double_member_with_default(t, "recheckProgress", 0.0));
-        std::string info = percent(pct) + " of " + size_text(size);
-        if (rd > 0) info += "  ·  ↓ " + size_text(rd) + "/s";
-        if (ru > 0) info += "  ·  ↑ " + size_text(ru) + "/s";
+        std::string info = percent(pct) + " of " + textutil::size_text(size);
+        if (rd > 0) info += "  ·  ↓ " + textutil::size_text(rd) + "/s";
+        if (ru > 0) info += "  ·  ↑ " + textutil::size_text(ru) + "/s";
         if (r.status == 4 && eta >= 0) info += "  ·  " + eta_text(eta);
         info += "  ·  " + st;
         int tone = error ? kFailed : pct >= 1.0 && r.status != 2 ? kDone : r.status == 4 ? kLoading : 0;
@@ -991,11 +983,11 @@ void update(View *v, JsonObject *args) {
         // the cells of the columns
         gtk_label_set_text(GTK_LABEL(r.added_l), r.added > 0 ? added_text(r.added).c_str() : "");
         gtk_label_set_text(GTK_LABEL(r.prog_l), percent(pct).c_str());
-        gtk_label_set_text(GTK_LABEL(r.size_l), size_text(size).c_str());
+        gtk_label_set_text(GTK_LABEL(r.size_l), textutil::size_text(size).c_str());
         gtk_label_set_text(GTK_LABEL(r.ratio_l), ratio_text(r.ratio).c_str());
         std::string sp;
-        if (rd > 0) sp = "↓ " + size_text(rd) + "/s";
-        if (ru > 0) sp += (sp.empty() ? "" : " ") + std::string("↑ ") + size_text(ru) + "/s";
+        if (rd > 0) sp = "↓ " + textutil::size_text(rd) + "/s";
+        if (ru > 0) sp += (sp.empty() ? "" : " ") + std::string("↑ ") + textutil::size_text(ru) + "/s";
         if (r.status == 4 && eta >= 0 && !error) {   // with the speed: the time left, short ("left" is in the status line)
             std::string e = eta_text(eta);
             if (e.size() > 5 && e.compare(e.size() - 5, 5, " left") == 0) e.resize(e.size() - 5);
@@ -1682,7 +1674,7 @@ void ch_show(Chooser *c) {                        // the lines on the screen and
         if (k.want) { ++n; size += k.size; }
     }
     gtk_label_set_text(GTK_LABEL(c->info), (std::to_string(n) + " of " + std::to_string(total) + (total == 1 ? " file" : " files") +
-                                            "  ·  " + size_text(size) + " of " + size_text(whole)).c_str());
+                                            "  ·  " + textutil::size_text(size) + " of " + textutil::size_text(whole)).c_str());
     gtk_widget_set_sensitive(c->ok, n > 0);       // nothing at all: that is Cancel
 }
 
@@ -1769,7 +1761,7 @@ void ch_item_bind(GtkSignalListItemFactory *, GObject *o, gpointer p) {
     gtk_widget_set_tooltip_text(name, n.label.c_str());
     if (n.file < 0) gtk_widget_add_css_class(name, "heading");
     else gtk_widget_remove_css_class(name, "heading");
-    gtk_label_set_text(GTK_LABEL(gtk_widget_get_next_sibling(name)), size_text(n.size).c_str());
+    gtk_label_set_text(GTK_LABEL(gtk_widget_get_next_sibling(name)), textutil::size_text(n.size).c_str());
     c->rows.insert(row);
     ch_show_row(c, row);
 }
