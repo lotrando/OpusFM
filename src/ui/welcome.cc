@@ -21,6 +21,14 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.263", {
+        {false, {"File types: 42 short rules out of the box: program code, scripts, web, data, texts, build files and "
+                 "dotfiles open in the editor. Apply puts the extensions of a rule in A–Z order.",
+                 "Typy souborů: hned 42 krátkých pravidel: zdrojový kód, skripty, web, data, texty, soubory pro "
+                 "sestavení a tečkové soubory se otevřou v editoru. Apply seřadí přípony pravidla podle abecedy."}},
+        {false, {"Software installers (GNOME Software …) show the OpusFM icon, name and description.",
+                 "Instalátory programů (GNOME Software …) ukážou ikonu, jméno a popis OpusFM."}},
+    }},
     {"0.8.262", {
         {false, {"New users start with a ready setup: the palette Ash Gray / Dark Slate / Dark Sea Green, compact rows "
                  "and buttons for small screens, terminals in a tab of the lister.",

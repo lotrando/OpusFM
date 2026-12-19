@@ -879,7 +879,10 @@ Ctrl+Esc, Ctrl+← / →, Ctrl+mezerník, Ctrl+U a Ctrl+P, když hraje hudba (Se
 
 **Settings → Edit file types…** je seznam pravidel; první shoda vyhrává. Pravidlo pozná adresář, soubor,
 spustitelný soubor, symlink, skrytou položku, příponu (`jpg png webp`), masku jména (`*.log`) nebo
-MIME typ (`video/*`). Nastavuje **barvu textu a pozadí celého řádku** a to, **čím se soubor otevře**:
+MIME typ (`video/*`). Nastavuje **barvu textu a pozadí celého řádku** a to, **čím se soubor otevře**.
+Výchozí sada má 42 krátkých pravidel: zdrojový kód, skripty, web, data a konfigurace, texty, soubory pro sestavení
+(Makefile, meson.build, Dockerfile …) a tečkové soubory (`.bashrc`, `.gitignore` …) se otevřou ve vestavěném editoru.
+**Apply** seřadí přípony pravidla podle abecedy a zdvojenou nechá jen jednou, takže nově přidaná najde své místo:
 
 | Hodnota `open` | Otevře |
 |---|---|

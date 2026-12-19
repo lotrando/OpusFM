@@ -822,7 +822,11 @@ An older `buttons.conf` with the column inside moves it there by itself.
 
 **Settings → File types** is a list of rules; the first match wins. A rule matches a folder, a file, an
 executable, a symlink, a hidden entry, extensions (`jpg png webp`), a name mask (`*.log`) or a MIME type
-(`video/*`). It sets the **text and background color** of the row and **what opens the file**:
+(`video/*`). It sets the **text and background color** of the row and **what opens the file**.
+The default set has 42 short rules: program code, scripts, web, data and config files, texts, build files
+(Makefile, meson.build, Dockerfile …) and dotfiles (`.bashrc`, `.gitignore` …) open in the built-in editor.
+**Apply** puts the extensions of a rule in A–Z order and keeps a doubled one once, so a newly added one finds its
+place:
 
 | `open` | Opens |
 |---|---|
