@@ -140,6 +140,23 @@ GtkWidget *command_dropdown() {
     }), nullptr);
     gtk_drop_down_set_list_factory(GTK_DROP_DOWN(dd), rows);
     g_object_unref(rows);
+    // the chosen command on the closed button: cut with "…" (a long name such as "Checksums of the selected files
+    // (MD5, SHA-1 …)" widened the whole Settings page past the window's edge)
+    GtkListItemFactory *shown = gtk_signal_list_item_factory_new();
+    g_signal_connect(shown, "setup", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer) {
+        GtkWidget *l = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+        gtk_label_set_width_chars(GTK_LABEL(l), 10);
+        gtk_list_item_set_child(GTK_LIST_ITEM(o), l);
+    }), nullptr);
+    g_signal_connect(shown, "bind", G_CALLBACK(+[](GtkSignalListItemFactory *, GObject *o, gpointer) {
+        GObject *item = G_OBJECT(gtk_list_item_get_item(GTK_LIST_ITEM(o)));
+        gtk_label_set_text(GTK_LABEL(gtk_list_item_get_child(GTK_LIST_ITEM(o))),
+                           item ? gtk_string_object_get_string(GTK_STRING_OBJECT(item)) : "");
+    }), nullptr);
+    gtk_drop_down_set_factory(GTK_DROP_DOWN(dd), shown);
+    g_object_unref(shown);
     gtk_drop_down_set_header_factory(GTK_DROP_DOWN(dd), head);
     g_object_unref(head);
     return dd;
