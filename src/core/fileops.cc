@@ -498,7 +498,29 @@ void ask_text(GtkWindow *parent, const char *title, const char *prompt, const ch
             gtk_box_append(GTK_BOX(list), b);
         }
         gtk_popover_set_child(GTK_POPOVER(pop), list);
+        gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
+        gtk_popover_set_position(GTK_POPOVER(pop), GTK_POS_BOTTOM);
         gtk_menu_button_set_popover(GTK_MENU_BUTTON(hist_btn), pop);
+        // the list opens under the field, exactly as wide as the field (▾ stays alone beside it)
+        g_signal_connect(pop, "show", G_CALLBACK(+[](GtkWidget *po, gpointer b) {
+            GtkWidget *btn = GTK_WIDGET(b);
+            GtkWidget *field = gtk_widget_get_prev_sibling(btn);
+            // the field's whole box with its frame (gtk_widget_get_width leaves the frame and padding out:
+            // the list came out ~18 px narrower)
+            graphene_rect_t fb;
+            if (!field || !gtk_widget_compute_bounds(field, btn, &fb)) return;
+            int w = static_cast<int>(fb.size.width);
+            GdkRectangle r;                                     // in ▾'s coordinates: exactly under the field
+            r.x = static_cast<int>(fb.origin.x);
+            r.y = 0;
+            r.width = w;
+            r.height = gtk_widget_get_height(btn);
+            gtk_popover_set_pointing_to(GTK_POPOVER(po), &r);
+            // the width goes to the visible frame (the popover's "contents"), not the popover with its shadow
+            GtkWidget *child = gtk_popover_get_child(GTK_POPOVER(po));
+            GtkWidget *frame = child ? gtk_widget_get_parent(child) : nullptr;
+            gtk_widget_set_size_request(frame && frame != po ? frame : po, w, -1);
+        }), hist_btn);
     }
 
     GtkWidget *row = dlgframe::button_row();
