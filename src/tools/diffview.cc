@@ -144,6 +144,8 @@ void open(GtkWindow *parent, const std::string &a, const std::string &b) {
                 if (r->out->len < kMaxOutput) g_string_append_len(r->out, buf, n);
                 if (r->out->len < kMaxOutput) { next(r); return; }
                 g_subprocess_force_exit(r->sp);
+            } else if (g_cancellable_is_cancelled(r->cancel)) {
+                g_subprocess_force_exit(r->sp);          // the window is closed: nobody reads diff's output any more
             }
             g_subprocess_wait_async(r->sp, nullptr, waited, r);
         }
