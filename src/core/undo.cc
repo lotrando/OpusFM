@@ -179,8 +179,15 @@ void run(GtkWindow *parent, std::function<void()> after) {
         return;
     }
     std::string q = question(g_ops.back());
-    fileops::ask(parent, "Undo", q, {"Cancel", "Undo"}, 0, 1, [parent, after](int b) {
+    const Op *asked = &g_ops.back();
+    size_t asked_n = g_ops.size();
+    fileops::ask(parent, "Undo", q, {"Cancel", "Undo"}, 0, 1, [parent, after, asked, asked_n](int b) {
         if (b != 1 || g_ops.empty()) return;
+        if (&g_ops.back() != asked || g_ops.size() != asked_n) {   // another operation came while it asked
+            fileops::show_message(parent, "Undo", "Another file operation happened meanwhile: nothing was undone. "
+                                                  "Press Undo again.");
+            return;
+        }
         Op op = std::move(g_ops.back());
         g_ops.pop_back();
         std::vector<std::string> problems;
