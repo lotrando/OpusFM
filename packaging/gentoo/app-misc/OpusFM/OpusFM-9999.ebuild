@@ -13,7 +13,7 @@ EGIT_REPO_URI="https://github.com/lotrando/OpusFM.git"
 LICENSE="GPL-2+"
 SLOT="0"
 KEYWORDS=""
-IUSE="+avfs avif cdda cdr claude dseg +fonts +gif +github heif jpegxl +keyring +lto +mpv +share +sourceview +svg +taglib +torrent tox vte webkit +webp whisper +yt-dlp"
+IUSE="+avfs avif cdda cdr claude dseg +fonts +gif +github heif jpegxl +keyring +lto +mpv +share +sourceview +svg +taglib +torrent tox +vte webkit +webp whisper +yt-dlp"
 
 RDEPEND="
 	>=gui-libs/gtk-4.12:4

@@ -154,18 +154,18 @@ int find_rule(const std::vector<Rule> &rules, const Info &i) {
 }
 
 std::vector<Rule> defaults() {
-    // The author's own set (text colours only).
+    // The author's own set (text colours only), in the colours of the default palette (Ash Gray, Dark Slate, Dark Sea Green).
     return {
-        {"Symbolic links", Match::Symlink,    "", "rgb(53,132,228)", "", ""},
+        {"Symbolic links", Match::Symlink,    "", "rgb(151,173,185)", "", ""},
         {"Hidden",         Match::Hidden,     "", "rgb(154,153,150)", "", ""},
-        {"Directories",    Match::Directory,  "", "rgb(153,193,241)", "", ""},
-        {"Sql",            Match::Extension,  "sql", "rgb(249,240,107)", "", ""},
-        {"Html",           Match::Extension,  "htm html", "rgb(255,190,111)", "", ""},
-        {"Script",         Match::Extension,  "sh", "rgb(87,227,137)", "", ""},
-        {"Picture",        Match::Extension,  "jpg png webp tiff jpeg gif bmp svg", "rgb(220,138,221)", "", ""},
-        {"Audio",          Match::Extension,  "opus mp3 mp2 flac cue wav m3u8 m4a ogg aac webm", "rgb(255,120,0)", "", ""},
-        {"Video",          Match::Extension,  "mkv mp4 webm avi mov", "rgb(98,160,234)", "", ""},
-        {"Archive",        Match::Extension,  "rar 7z tar gz xz zst bz2 lha lzh zip", "rgb(220,138,221)", "", ""},
+        {"Directories",    Match::Directory,  "", "rgb(151,173,185)", "", ""},
+        {"Sql",            Match::Extension,  "sql", "rgb(153,184,160)", "", ""},
+        {"Html",           Match::Extension,  "htm html", "rgb(153,184,160)", "", ""},
+        {"Script",         Match::Extension,  "sh", "rgb(152,185,176)", "", ""},
+        {"Picture",        Match::Extension,  "jpg png webp tiff jpeg gif bmp svg", "rgb(151,173,185)", "", ""},
+        {"Audio",          Match::Extension,  "opus mp3 mp2 flac cue wav m3u8 m4a ogg aac webm", "rgb(194,203,188)", "", ""},
+        {"Video",          Match::Extension,  "mkv mp4 webm avi mov", "rgb(150,183,187)", "", ""},
+        {"Archive",        Match::Extension,  "rar 7z tar gz xz zst bz2 lha lzh zip", "rgb(151,173,185)", "", ""},
     };
 }
 

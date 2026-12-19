@@ -68,7 +68,7 @@ USE flagy:
 | `github` | zapnuto | záložka GitHub (repozitáře, klonování) | `net-libs/libsoup:3.0`, `dev-libs/json-glib`, `dev-vcs/git` |
 | `torrent` | zapnuto | záložka Torrents (Transmission přes RPC) | `net-libs/libsoup:3.0`, `dev-libs/json-glib` |
 | `claude` | vypnuto | záložka Claude (asistent pracující ve složce) | `dev-libs/json-glib`; program `claude` (Claude Code) |
-| `vte` | vypnuto | terminály v záložce listeru | `gui-libs/vte:2.91-gtk4` |
+| `vte` | zapnuto | terminály v záložce listeru | `gui-libs/vte:2.91-gtk4` |
 | `webkit` | vypnuto | HTML stránky živě v náhledu a v HTML vieweru | `net-libs/webkit-gtk:6` |
 | `taglib` | zapnuto | Edit Tags: tagy a obaly hudby | `>=media-libs/taglib-2` |
 | `lto` | zapnuto | menší program (optimalizace při linkování), sestavení chce víc paměti | – |

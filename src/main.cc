@@ -4303,6 +4303,12 @@ GtkWidget *build_disks_page() {
         if (GtkWidget *fr = gtk_widget_get_parent(msw)) gtk_widget_set_vexpand(fr, FALSE);
         gtk_widget_set_vexpand(left, FALSE);
     }
+    // nothing mounted: a line of text instead of an empty frame (it was drawn as a dark line over the colours)
+    GtkWidget *none = gtk_label_new("No media mounted now");
+    gtk_widget_set_margin_top(none, 8);
+    gtk_widget_set_margin_bottom(none, 8);
+    gtk_widget_add_css_class(none, "dim-label");
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(g_disks->mounted), none);
     GtkWidget *colours = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(colours), gtk_label_new("Text"));
     gtk_box_append(GTK_BOX(colours), media_colour_button(true));

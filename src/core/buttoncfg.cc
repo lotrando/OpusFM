@@ -164,10 +164,13 @@ banks=2
 path_rows=20
 
 [ui]
-selected=rgba(53,132,228,0.35)
-selected_text=rgb(245,194,17)
-cursor=rgba(53,132,228,0.35)
-active=rgb(153,193,241)
+selected=rgba(82,121,111,0.35)
+selected_text=rgb(202,210,197)
+cursor=rgba(82,121,111,0.35)
+active=rgb(149,183,174)
+status_bg=rgb(41,54,61)
+status_fg=rgb(255,255,255)
+caret=rgb(149,183,174)
 font_list=Roboto Condensed, Medium 11px
 font_buttons=Roboto Condensed, Medium 11px
 font_tabs=Roboto Condensed, Medium 11px
@@ -175,16 +178,25 @@ font_status=Roboto Condensed, Medium 11px
 font_code=JetBrains Mono Semi-Bold 11px
 up_mode=off
 up_width=28
-path_width=250
+path_width=buttons
 path_side=left
 close_to_tray=1
 mpv_hwdec=auto-safe
 col_owner=1
 player_docked=1
+palette=Ash Gray, Dark Slate, Dark Sea Green
+player_dock=above
 player_title=50
 yt_layout=side
+img_wheel=browse
 text_wrap=1
 path_pos=top
+active_bar=0
+fit_auto=saved
+col_saved=0,0,0,0,0,0,0,0,0,0
+row_spacing=tight
+button_height=-4
+nav_left=right
 status_pos=bottom
 tab_height=compact
 tab_gap=5
@@ -203,20 +215,29 @@ grid_left=0
 grid_right=0
 grid_size=small
 path_arrows=0
+path_names=1
 path_icon_dev=1
 path_icon_dir=1
 syntax_scheme=opusfm-one-dark
 icons_dirs=1
 icons_files=1
 
-[media]
-bg=rgb(26,95,180)
+[terminal]
+tab=1
 
 [web]
-force_dark=0
+force_dark=1
+
+[claude]
+voice_pause=0.5
+
+[media]
+fg=rgb(255,255,255)
+bg=rgb(59,78,88)
 
 [sysdirs]
-bg=rgb(165,29,45)
+fg=rgb(255,255,255)
+bg=rgb(47,62,70)
 
 [b0.0]
 key=F2
@@ -875,63 +896,63 @@ left=tags
 
 [b1000.0]
 label=HOME
-fg=rgb(143,240,164)
+fg=rgb(152,185,176)
 left=goto ~
 right=goto_other ~
 
 [b1000.1]
 label=DESKTOP
-fg=rgb(249,240,107)
+fg=rgb(153,184,160)
 left=goto ~/Desktop
 right=goto_other ~/Desktop
 
 [b1000.2]
 label=DOWNLOADS
-fg=rgb(255,163,72)
+fg=rgb(210,217,206)
 left=goto ~/Downloads
 right=goto_other ~/Downloads
 
 [b1000.3]
 label=DOCUMENTS
-fg=rgb(153,193,241)
+fg=rgb(151,173,185)
 left=goto ~/Documents
 right=goto_other ~/Documents
 
 [b1000.4]
 label=MUSIC
-fg=rgb(153,193,241)
+fg=rgb(151,173,185)
 left=goto ~/Music
 right=goto_other ~/Music
 
 [b1000.5]
 label=PICTURES
-fg=rgb(153,193,241)
+fg=rgb(151,173,185)
 left=goto ~/Pictures
 right=goto_other ~/Pictures
 
 [b1000.6]
 label=VIDEOS
-fg=rgb(153,193,241)
+fg=rgb(151,173,185)
 left=goto ~/Videos
 right=goto_other ~/Videos
 
 [b1000.7]
 label=PUBLIC
-fg=rgb(153,193,241)
+fg=rgb(151,173,185)
 left=goto ~/Public
 right=goto_other ~/Public
 
 [b1000.8]
 label=TRASH
-fg=rgb(246,211,45)
-bg=rgb(0,0,0)
+fg=rgb(153,184,160)
+bg=rgb(22,26,29)
 left=goto ~/.local/share/Trash/files
 right=goto_other ~/.local/share/Trash/files
 
 [b1000.9]
 label=ROOT
 fg=rgb(255,255,255)
-bg=rgb(165,29,45)
+bg=rgb(47,62,70)
 left=goto /
 right=goto_other /
 
@@ -987,7 +1008,7 @@ right=goto_other /var
 
 [h1000.5.0]
 label=DOWNLOADS
-fg=rgb(153,193,241)
+fg=rgb(151,173,185)
 left=goto ~/Downloads
 right=goto_other ~/Downloads
 )CFG";
