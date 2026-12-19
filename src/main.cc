@@ -7976,8 +7976,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     }
     GtkWidget *win = gtk_application_window_new(app);
     g_state.win = win;
-    gtk_window_set_title(GTK_WINDOW(win), is_root ? "OpusFM (root) — Modern GTK dual-panel file manager inspired by Directory Opus"
-                                                  : "OpusFM — Modern GTK dual-panel file manager inspired by Directory Opus");
+    gtk_window_set_title(GTK_WINDOW(win), is_root ? "OpusFM (root)" : "OpusFM");
 
     seed_config_from_user();
     migrate_ini_to_conf();

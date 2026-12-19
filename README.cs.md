@@ -1061,7 +1061,8 @@ se pamatují (společně pro všechny záložky), dokud se složka nezmění.
 - **Video se otevírá v externím mpv:** OpusFM je bez USE `mpv` nebo chybí `media-video/mpv[libmpv]`.
 - **Zvýrazňování syntaxe chybí:** chybí USE `sourceview` nebo `gui-libs/gtksourceview:5`.
 - **Uvítání a co je nového:** první spuštění otevře uvítací okno (poděkování, pomoc, odkazy); po každé aktualizaci
-  jednou ukáže, co je v té verzi nového (`welcome.conf` si pamatuje verzi a jazyk EN / CZ). Kdykoli znovu:
+  jednou ukáže, co je v té verzi nového (`welcome.conf` si pamatuje verzi a jazyk EN / CZ); starší verze rozbalí
+  *Earlier versions*. Kdykoli znovu:
   Settings → About → *Welcome and what's new…* nebo funkce `welcome`.
 - **Něco nefunguje, nebo OpusFM spadl:** **Report a problem** (funkce `report`, tlačítko v Settings → About; po
   pádu ho OpusFM nabídne sám při dalším spuštění). Napiš nebo nadiktuj, co jsi dělal; s hlášením odejde verze,

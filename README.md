@@ -941,8 +941,8 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 - **Videos open in an external mpv:** OpusFM was built without libmpv.
 - **No syntax highlighting:** built without GtkSourceView 5.
 - **Welcome and what's new:** the first start opens a welcome window (a thank you, help, links); after every update
-  it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ). Again
-  any time: Settings → About → *Welcome and what's new…* or the function `welcome`.
+  it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ); the
+  older versions open under *Earlier versions*. Again any time: Settings → About → *Welcome and what's new…* or the function `welcome`.
 - **Something does not work, or OpusFM crashed:** **Report a problem** (the function `report`, a button in
   Settings → About; after a crash OpusFM offers it by itself at the next start). Write or dictate what you were
   doing; the version, the end of the log and a picture of the OpusFM window (only the window) go with it to the

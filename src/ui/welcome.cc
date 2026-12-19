@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <vector>
 
 #include "dlgframe.hh"
@@ -21,6 +22,12 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.264", {
+        {false, {"What's new shows the newest version; the older ones open under “Earlier versions”. The window title "
+                 "is just “OpusFM”. Tested on Arch Linux (Wayland and X11).",
+                 "Co je nového ukazuje nejnovější verzi; starší rozbalí „Starší verze“. Titulek okna je jen „OpusFM“. "
+                 "Vyzkoušeno na Arch Linuxu (Wayland i X11)."}},
+    }},
     {"0.8.263", {
         {false, {"File types: 42 short rules out of the box: program code, scripts, web, data, texts, build files and "
                  "dotfiles open in the editor. Apply puts the extensions of a rule in A–Z order; “Open with” lists "
@@ -219,12 +226,14 @@ GtkWidget *page_welcome(Win *w) {
 GtkWidget *page_news(Win *w) {
     GtkWidget *b = page_box();
     gtk_widget_set_margin_top(b, 16);
-    bool any = false;
-    for (const Release &r : kNews) {
-        // after an update: the versions after the one seen; a new user: this one; on request: all of them
-        if (!w->all_news && !w->before.empty() && vcmp(r.version, w->before) <= 0) continue;
-        if (!w->all_news && w->before.empty() && vcmp(r.version, OPUSFM_VERSION) < 0) continue;
-        any = true;
+    // shown at first: after an update the versions after the one seen, else (a new user, on request) the newest one;
+    // the older ones wait behind "Earlier versions", so the window stays low
+    size_t first = std::min<size_t>(1, kNews.size());
+    if (!w->all_news && !w->before.empty()) {           // kNews is newest first
+        first = 0;
+        while (first < kNews.size() && vcmp(kNews[first].version, w->before) > 0) ++first;
+    }
+    auto card_of = [w](const Release &r) {
         GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         gtk_widget_add_css_class(card, "welcome-card");
         GtkWidget *ver = para(r.version, "welcome-ver");
@@ -244,9 +253,27 @@ GtkWidget *page_news(Win *w) {
             gtk_box_append(GTK_BOX(row), l);
             gtk_box_append(GTK_BOX(card), row);
         }
-        gtk_box_append(GTK_BOX(b), card);
+        return card;
+    };
+    for (size_t i = 0; i < first; ++i) gtk_box_append(GTK_BOX(b), card_of(kNews[i]));
+    if (first == 0) gtk_box_append(GTK_BOX(b), para(tr(w, {"Nothing written for this version yet.", "K této verzi zatím nic napsáno není."})));
+    if (first < kNews.size()) {
+        // one click puts all the older versions under it and the button goes away
+        char *label = g_strdup_printf(w->cs ? "Starší verze (%zu) ▾" : "Earlier versions (%zu) ▾", kNews.size() - first);
+        GtkWidget *more = gtk_button_new_with_label(label);
+        g_free(label);
+        gtk_widget_add_css_class(more, "flat");
+        gtk_widget_set_halign(more, GTK_ALIGN_START);
+        gtk_box_append(GTK_BOX(b), more);
+        struct Older { std::function<GtkWidget *(const Release &)> card_of; GtkWidget *box; size_t from; };
+        auto *o = new Older{card_of, b, first};
+        g_object_set_data_full(G_OBJECT(more), "older", o, [](gpointer p) { delete static_cast<Older *>(p); });
+        g_signal_connect(more, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer) {
+            auto *o = static_cast<Older *>(g_object_get_data(G_OBJECT(btn), "older"));
+            for (size_t i = o->from; i < kNews.size(); ++i) gtk_box_append(GTK_BOX(o->box), o->card_of(kNews[i]));
+            gtk_box_remove(GTK_BOX(o->box), GTK_WIDGET(btn));      // frees o too: nothing after this line
+        }), nullptr);
     }
-    if (!any) gtk_box_append(GTK_BOX(b), para(tr(w, {"Nothing written for this version yet.", "K této verzi zatím nic napsáno není."})));
     GtkWidget *scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     // as tall as the news (the window fits its content, no scroll bar); only when every version is shown and they do
