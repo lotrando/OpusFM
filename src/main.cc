@@ -18,6 +18,7 @@
 #include "claudepane.hh"
 #include "report.hh"
 #include "welcome.hh"
+#include "cmdpalette.hh"
 #include "calc.hh"
 #include "gitops.hh"
 #include "appspane.hh"
@@ -335,6 +336,8 @@ void update_status_bar();
 void toggle_path_names();                // path buttons: folder names <-> labels
 void open_module(const std::string &pk, const std::function<bool(const std::string &)> &same);   // one tab each
 void show_key_sign(const std::string &keys, const std::string &what);   // Settings: show the keys pressed
+void open_palette();                     // the command palette (Ctrl+Shift+P)
+extern GtkWidget *g_win_overlay;          // the window's overlay (key_sign_overlay)
 
 void compare_dirs() {
     FilePanel &L = g_state.lister[0]->current(), &R = g_state.lister[1]->current();
@@ -3425,6 +3428,12 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         apply_ui_css();
     }), "The line with the path of the active lister (or the head of a module tab) in the colour of the column titles: "
         "you see at once which lister is active"));
+    gen_add(lists, tip(check("Command palette: show the buttons", g_state.buttons.palette_chips != "0", [](bool on) {
+        g_state.buttons.palette_chips = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "Ctrl+Shift+P opens a list of every function to find by typing; before each line the button of your bar "
+        "that runs it, in its label and colours"));
 
     GenCard starts = card(L, "Start folders");
     const char *start_help = "The first tab of the lister opens here; the other tabs are saved and restored as before. "
@@ -5021,6 +5030,7 @@ bool player_key_press(guint keyval, GdkModifierType state, GtkWidget *focus) {
 void open_shortcuts();
 
 gboolean on_key(GtkEventControllerKey *c, guint keyval, guint, GdkModifierType state, gpointer) {
+    if (cmdpalette::is_open()) return FALSE;         // the command palette has its own keys (Tab, Esc, the arrows)
     if (g_state.win && termpane::is_terminal(gtk_root_get_focus(GTK_ROOT(g_state.win)))) return FALSE;   // a terminal takes all keys
     // Ctrl+? (the keyboard shortcuts) wherever the focus is: "?" is Shift+/ on an English keyboard (some setups
     // report the slash with Shift), Shift+, on a Czech one; Ctrl+F1 too. Esc in the dialog closes it.
@@ -5636,6 +5646,7 @@ const Cmd kCommands[] = {
     {"settings",       "Settings window",                   nullptr},
     {"buttons_editor", "Button editor (the Buttons page of Settings in its own window)", "Window size, e.g. 1400x1000 (empty = 2100x1310, smaller on a small screen)"},
     {"calculator",     "Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears)", nullptr},
+    {"palette",        "Command palette: find a function by typing and run it (Ctrl+Shift+P)", nullptr},
     {"welcome",        "Welcome and what's new (the window of the first start and of a new version)", nullptr},
     {"report",         "Report a problem: what happened (written or dictated), the log and a picture of the window to the developer", nullptr},
     {"notes",          "Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched)", nullptr},
@@ -5679,7 +5690,7 @@ int cmd_group(const std::string &id) {
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "share_web", "tox", "torrents"},
             {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "notes", "as_root"},
-            {"settings", "buttons_editor", "documentation", "shortcuts", "welcome", "report", "quit"},
+            {"settings", "buttons_editor", "documentation", "shortcuts", "palette", "welcome", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
             for (const char *id : ids[i]) g[id] = static_cast<int>(i);
@@ -5771,7 +5782,7 @@ const std::vector<KeyGroup> &key_groups() {
             {"Ctrl+F", "Find files"}, {"Alt+P", "Preview window (Ctrl+P while no music plays)"},
             {"Ctrl+,", "Settings"}, {"F1", "Documentation"}, {"Ctrl+? / Ctrl+F1", "This list of keys"},
             {"Ctrl+Shift+T", "Terminal"}, {"Ctrl+Shift+C", "Command line"}, {"Ctrl+Shift+K", "Connections"},
-            {"Ctrl+Alt+Y", "YouTube"}, {"Ctrl+Alt+N", "Notes"}}},
+            {"Ctrl+Alt+Y", "YouTube"}, {"Ctrl+Alt+N", "Notes"}, {"Ctrl+Shift+P", "Command palette"}}},
         {"Tabs: Torrents, GitHub, Apps, Claude", {
             {"Space", "Torrents: pause / resume"}, {"Delete / F8", "Torrents: remove · GitHub: delete"},
             {"Enter", "Torrents: the folder · GitHub: clone · Apps: start"}, {"F2", "GitHub: rename"},
@@ -6725,6 +6736,7 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
     if (id == "documentation") return [] { open_documentation(); };
     if (id == "welcome")   return [] { welcome::open(GTK_WINDOW(g_state.win), "", welcome_hooks()); };
     if (id == "shortcuts")     return [] { open_shortcuts(); };
+    if (id == "palette")   return [] { open_palette(); };
     if (id == "edit")      return [] { open_in_textedit(true); };
     if (id == "image")     return [] { open_in_imageview(); };
     if (id == "play")      return [] { open_in_mpv(); };
@@ -6859,7 +6871,7 @@ const char *builtin_key_of(const std::string &id) {
         {"perms", "Alt+Enter"}, {"preview", "Alt+P"}, {"terminal", "Ctrl+Shift+T"}, {"connections", "Ctrl+Shift+K"},
         {"cmdline", "Ctrl+Shift+C"}, {"tab_new", "Ctrl+T"}, {"tab_close", "Ctrl+W"}, {"tab_next", "Ctrl+PgDn"},
         {"tab_prev", "Ctrl+PgUp"}, {"hidden", "Ctrl+H"}, {"enter_path", "Ctrl+L"}, {"up", "Alt+Up"},
-        {"switch_lister", "Tab"},
+        {"switch_lister", "Tab"}, {"palette", "Ctrl+Shift+P"},
     };
     for (const auto &k : keys)
         if (id == k.first) return k.second;
@@ -6868,6 +6880,112 @@ const char *builtin_key_of(const std::string &id) {
 
 // The button as imported / built in (the path column: bank == bcfg::kPathBank), with the user's
 // changes on top. When buttons.conf owns the bar there is no base: everything comes from the file.
+// The command palette (Ctrl+Shift+P, function "palette"): every function without an argument, and every button whose
+// function has one (the path buttons, own commands …), with the label and the colours of its button.
+void open_palette() {
+    if (!g_win_overlay) return;
+    struct Btn { std::string label, fg, bg, accel; };
+    std::map<std::string, Btn> buttons;                       // "id" or "id<TAB>arg" → the first button with it
+    std::vector<std::pair<std::string, bcfg::Func>> with_arg; // the buttons' functions with an argument, in bar order
+    for (const auto &[pos, o] : g_state.buttons.slots) {
+        ButtonSpec spec = effective_spec(pos.first, pos.second);
+        for (int side = 0; side < 2; ++side) {
+            const bcfg::Side &sd = o.side[side];
+            if (!sd.has_func || sd.func.empty() || sd.func.id == "base") continue;
+            std::string key = sd.func.arg.empty() ? sd.func.id : sd.func.id + "\t" + sd.func.arg;
+            if (buttons.count(key)) continue;
+            Btn b;                                            // the right click: its own look, else the left one's
+            b.label = side == 1 && !spec.right_label.empty() ? spec.right_label : spec.label;
+            b.fg = side == 1 && !spec.right_fg.empty() ? spec.right_fg : spec.fg;
+            b.bg = side == 1 && !spec.right_bg.empty() ? spec.right_bg : spec.bg;
+            if (sd.has_key && !sd.key.empty()) b.accel = key_label(sd.key);
+            buttons[key] = b;
+            if (!sd.func.arg.empty() || sd.func.id == "shell" || sd.func.id == "script") with_arg.push_back({key, sd.func});
+        }
+    }
+    cmdpalette::Host h;
+    h.overlay = g_win_overlay;
+    h.area = g_state.lister[g_state.active]->widget();
+    h.chips = g_state.buttons.palette_chips != "0";
+    // the chips as big as a button of the bar: the widest one shown (the columns are equal; a split button's
+    // parts are narrower)
+    std::function<void(GtkWidget *)> measure = [&](GtkWidget *w) {
+        for (GtkWidget *c = gtk_widget_get_first_child(w); c; c = gtk_widget_get_next_sibling(c)) {
+            if (!gtk_widget_get_mapped(c)) continue;
+            if (GTK_IS_BUTTON(c)) {
+                graphene_rect_t r;                     // the whole button (get_width() leaves its padding out)
+                if (gtk_widget_compute_bounds(c, c, &r) && r.size.width > h.chip_w) {
+                    h.chip_w = static_cast<int>(r.size.width + 0.5);
+                    h.chip_h = static_cast<int>(r.size.height + 0.5);
+                }
+            } else {
+                measure(c);
+            }
+        }
+    };
+    if (g_state.bar) measure(g_state.bar->widget());
+    h.accent = g_state.buttons.ui_active.empty() ? "#3584e4" : g_state.buttons.ui_active;
+    auto add = [&](const std::string &key, const std::string &title, const std::string &detail, const std::string &id) {
+        cmdpalette::Item it;
+        it.key = key;
+        it.title = title;
+        it.detail = detail;
+        auto b = buttons.find(key);
+        if (b != buttons.end()) {
+            it.chip = b->second.label;
+            it.chip_fg = b->second.fg;
+            it.chip_bg = b->second.bg;
+            it.accel = b->second.accel;
+        }
+        if (it.accel.empty() && key == id)            // the keys OpusFM gives it itself
+            if (const char *k = builtin_key_of(id)) it.accel = k;
+        it.show_detail = id == "goto" || id == "goto_other";   // the path of a folder; not the text of a command
+        h.items.push_back(std::move(it));
+    };
+    // a short name in the list (the titles are written for the button editor, they explain too much); the whole
+    // title stays searchable and is the line's tooltip. A few names said by hand, the rest: the title up to " (",
+    // and of "Name: what it does" only the name.
+    static const std::map<std::string, const char *> short_name = {
+        {"new_file_edit", "New file and edit"}, {"comment", "Edit comment"}, {"tags", "Edit music tags"},
+        {"write_image", "Write disk image"}, {"compare", "Compare folders"}, {"view_grid", "List / grid of thumbnails"},
+        {"path_names", "Path buttons: names / labels"}, {"torrents", "Torrents"}, {"github", "GitHub"},
+        {"git_commit", "Git commit"}, {"git_log", "Git log"}, {"git_status", "Git status"}, {"git_diff", "Git diff"},
+        {"git_publish", "Git publish"}, {"git_pull", "Git pull"}, {"git_push", "Git push"}, {"swap", "Swap panels"},
+        {"view", "View"}, {"edit", "Edit"}, {"image", "Image viewer"}, {"terminal_root", "Terminal as root"},
+        {"share_web", "Share over the web"},
+    };
+    for (const auto &c : kCommands) {
+        std::string id = c.id;
+        if (c.arg_label || id == "shell" || id == "script" || id == "palette") continue;
+        std::string name = c.title;
+        if (auto s = short_name.find(id); s != short_name.end()) name = s->second;
+        else {
+            if (size_t p = name.find(" ("); p != std::string::npos) name.resize(p);
+            if (size_t p = name.find(": "); p != std::string::npos && p <= 24) name.resize(p);
+        }
+        add(id, name, c.title, id);
+    }
+    for (const auto &[key, f] : with_arg) {
+        const Btn &b = buttons[key];
+        const Cmd *c = find_cmd(f.id);
+        std::string title;
+        if (f.id == "goto" || f.id == "goto_other")           // a folder: "Go to Music" with its path on the right
+            title = std::string(f.id == "goto" ? "Go to " : "Open in the other lister: ") + (b.label.empty() ? f.arg : b.label);
+        else
+            title = !b.label.empty() ? b.label : c ? c->title : f.id;
+        add(key, title, f.arg, f.id);
+    }
+    h.closed = [] { refocus(); };
+    h.run = [](const std::string &key) {
+        size_t tab = key.find('\t');
+        bcfg::Func f{key.substr(0, tab), tab == std::string::npos ? "" : key.substr(tab + 1)};
+        std::string why;
+        if (auto act = make_action(f, &why)) act();
+        else fileops::show_message(active_panel().window(), "Command palette", why.empty() ? "This function cannot be used here." : why);
+    };
+    cmdpalette::open(std::move(h));
+}
+
 ButtonSpec effective_spec(int bank, int slot) {
     ButtonSpec s;
     if (!g_state.buttons.owned)
@@ -7691,8 +7809,11 @@ void show_key_sign(const std::string &keys, const std::string &what) {
 }
 
 // The sign laid over the window's content (`content`): returns the overlay that becomes the window's child.
+GtkWidget *g_win_overlay = nullptr;          // the window's overlay (the key sign, the command palette)
+
 GtkWidget *key_sign_overlay(GtkWidget *content) {
     GtkWidget *ov = gtk_overlay_new();
+    g_win_overlay = ov;
     gtk_overlay_set_child(GTK_OVERLAY(ov), content);
     g_key_sign = gtk_revealer_new();
     gtk_revealer_set_transition_type(GTK_REVEALER(g_key_sign), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
@@ -7733,6 +7854,7 @@ const char *builtin_key_title(const std::string &accel) {
         {"<Alt>p", "Preview"}, {"<Control><Shift>t", "Terminal"}, {"<Control><Shift>k", "Connections"},
         {"<Control><Shift>c", "Command line"}, {"<Control>t", "New tab"}, {"<Control>w", "Close tab"},
         {"<Control>Page_Down", "Next tab"}, {"<Control>Page_Up", "Previous tab"},
+        {"<Control><Shift>p", "Command palette"},
     };
     for (const auto &x : t)
         if (accel == x.first) return x.second;
@@ -7749,6 +7871,7 @@ void add_shortcut(GtkEventController *sc, const std::string &accel, Fn fn, bool 
         [](GtkWidget *, GVariant *, gpointer p) -> gboolean {
             auto *dd = static_cast<Data *>(p);
             if (g_state.win && termpane::is_terminal(gtk_root_get_focus(GTK_ROOT(g_state.win)))) return FALSE;   // its own keys
+            if (cmdpalette::is_open()) return FALSE;     // the palette's field takes the keys (F5 there is no copy)
             // A key the user gave to a button wins over the built-in meaning of the same key.
             if (!dd->user && g_state.user_keys.count(dd->accel)) return FALSE;
             // Plain keys must not fire while the user types into the path entry.
@@ -8502,6 +8625,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
     default_key("<Control>p", [] { toggle_preview(); });   // while music plays Ctrl+P is the player's track list
     default_key("<Alt>p", [] { toggle_preview(); });       // the Preview window always, music or not
     default_key("<Control><Shift>t", [] { open_terminal(); });
+    default_key("<Control><Shift>p", [] { open_palette(); });   // Ctrl+P is the preview / the track list
     default_key("<Control><Shift>k", [] { connections::open(active_panel().window(), connect_to); });
     default_key("<Control><Shift>c", [] { open_cmdline(); });     // Settings, also without a button
     default_key("<Control>t", [] { g_state.lister[g_state.active]->new_tab(); });
