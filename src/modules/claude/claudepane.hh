@@ -57,7 +57,7 @@ struct Usage {
     std::string status;                           // "allowed", "allowed_warning", "rejected" …
 };
 const Usage &last_usage();
-std::string usage_text(const Usage &u, bool long_form);   // "5 h 68 % · week 35 %" / with the times of the resets
+std::string usage_text(const Usage &u);            // both limits with the times of the resets
 // Asks now: one word to the cheapest model (Haiku); done on the main thread (err = it did not work).
 void usage_check(std::function<void(const Usage &, const std::string &err)> done);
 

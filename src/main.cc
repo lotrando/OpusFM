@@ -3062,7 +3062,7 @@ GtkWidget *build_services_page() {
             gtk_widget_set_sensitive(GTK_WIDGET(b), TRUE);
             g_object_unref(b);
             if (!g_clui.usage) return;
-            gtk_label_set_text(GTK_LABEL(g_clui.usage), err.empty() ? claudepane::usage_text(u, true).c_str() : err.c_str());
+            gtk_label_set_text(GTK_LABEL(g_clui.usage), err.empty() ? claudepane::usage_text(u).c_str() : err.c_str());
         });
     }), nullptr);
     gtk_box_append(GTK_BOX(cbtns), clogin);
@@ -3075,7 +3075,7 @@ GtkWidget *build_services_page() {
     gtk_label_set_xalign(GTK_LABEL(g_clui.status), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.status), TRUE);
     g_object_add_weak_pointer(G_OBJECT(g_clui.status), reinterpret_cast<gpointer *>(&g_clui.status));
-    g_clui.usage = gtk_label_new(claudepane::usage_text(claudepane::last_usage(), true).c_str());
+    g_clui.usage = gtk_label_new(claudepane::usage_text(claudepane::last_usage()).c_str());
     gtk_label_set_xalign(GTK_LABEL(g_clui.usage), 0.0f);
     gtk_label_set_wrap(GTK_LABEL(g_clui.usage), TRUE);
     g_object_add_weak_pointer(G_OBJECT(g_clui.usage), reinterpret_cast<gpointer *>(&g_clui.usage));

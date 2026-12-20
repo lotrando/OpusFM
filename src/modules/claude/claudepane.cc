@@ -154,13 +154,9 @@ std::string when(gint64 t) {                      // the time of a reset: "23:30
 }
 }  // namespace
 
-std::string usage_text(const Usage &u, bool long_form) {
-    if (!u.known) return long_form ? "Not known yet (it comes with the first answer, or press Usage)." : "";
+std::string usage_text(const Usage &u) {
+    if (!u.known) return "Not known yet (it comes with the first answer, or press Usage).";
     char buf[256];
-    if (!long_form) {
-        g_snprintf(buf, sizeof buf, "5 h %.0f %%  ·  week %.0f %%", u.five_hour * 100, u.week * 100);
-        return buf;
-    }
     std::string s;
     g_snprintf(buf, sizeof buf, "5-hour window: %.0f %% used, starts again at %s", u.five_hour * 100,
                when(u.five_hour_reset).c_str());
@@ -202,7 +198,7 @@ const Usage &last_usage() {
     static Usage u;
     return u;
 }
-std::string usage_text(const Usage &, bool) { return ""; }
+std::string usage_text(const Usage &) { return ""; }
 void usage_check(std::function<void(const Usage &, const std::string &)> done) {
     if (done) done(Usage{}, "This OpusFM was built without Claude (USE flag \"claude\").");
 }
@@ -413,7 +409,8 @@ struct View {
     std::set<std::string> always;                  // tools allowed without asking (in this tab)
     std::vector<Ask *> asks;
 
-    GtkWidget *usage = nullptr;                    // the limits in the head ("5 h 68 % · week 35 %")
+    GtkWidget *usage = nullptr;                    // the limits in the head: 5 h ▬▬|▬ 68 %  week ▬|▬▬ 35 %
+    GtkWidget *usage_5h = nullptr, *usage_week = nullptr;   // one limit each (limit_new)
     GtkWidget *model_btn = nullptr;                // the chip "Opus 5.5 · High": opens the choice of the model
     std::string effort;                            // --effort of this tab ("" = Claude's default)
     GtkWidget *mic = nullptr;                      // dictation: recording → whisper-cli → the text into the input
@@ -654,6 +651,70 @@ void set_busy(View *v, bool on, const std::string &what = "Claude is working…"
     if (v->hint) gtk_label_set_text(GTK_LABEL(v->hint), on ? kHintBusy : kHint);
     if (on && !v->turn_start) v->turn_start = g_get_monotonic_time();
     if (!on) v->turn_start = 0;
+}
+
+// ---- the limits in the head: a bar filled by what is used, a line across it where the time of the window is now
+// (the fill past the line = used faster than the time goes) ----
+constexpr double kFiveHours = 5 * 3600.0, kWeek = 7 * 86400.0;
+
+double time_gone(gint64 reset, double window) {    // 0 … 1, -1 = not known
+    if (reset <= 0) return -1;
+    double left = static_cast<double>(reset) - g_get_real_time() / 1e6;
+    return std::clamp(1.0 - left / window, 0.0, 1.0);
+}
+
+void limit_draw(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer week) {
+    double used = std::clamp(week ? g_usage.week : g_usage.five_hour, 0.0, 1.0);
+    double gone = week ? time_gone(g_usage.week_reset, kWeek) : time_gone(g_usage.five_hour_reset, kFiveHours);
+    GdkRGBA c;
+    gtk_widget_get_color(GTK_WIDGET(area), &c);
+    const double bar = 6, r = bar / 2, y = (h - bar) / 2.0;
+    cairo_new_path(cr);
+    cairo_arc(cr, r, y + r, r, G_PI / 2, 3 * G_PI / 2);
+    cairo_arc(cr, w - r, y + r, r, -G_PI / 2, G_PI / 2);
+    cairo_close_path(cr);
+    cairo_save(cr);
+    cairo_clip(cr);
+    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.25);
+    cairo_paint(cr);
+    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha * 0.75);
+    cairo_rectangle(cr, 0, y, w * used, bar);
+    cairo_fill(cr);
+    cairo_restore(cr);
+    if (gone < 0) return;
+    cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha);
+    cairo_rectangle(cr, std::round(gone * (w - 2)), 0, 2, h);
+    cairo_fill(cr);
+}
+
+GtkWidget *limit_new(const char *name, bool week) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+    gtk_widget_add_css_class(box, "claude-limit");
+    gtk_box_append(GTK_BOX(box), gtk_label_new(name));
+    GtkWidget *area = gtk_drawing_area_new();
+    gtk_widget_set_size_request(area, 56, 12);
+    gtk_widget_set_valign(area, GTK_ALIGN_CENTER);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), limit_draw, GINT_TO_POINTER(week), nullptr);
+    gtk_box_append(GTK_BOX(box), area);
+    gtk_box_append(GTK_BOX(box), gtk_label_new(""));
+    return box;
+}
+
+void limit_show(GtkWidget *box, double used) {     // only the limit that is nearly used up is coloured
+    char buf[32];
+    g_snprintf(buf, sizeof buf, "%.0f %%", used * 100);
+    GtkWidget *percent = gtk_widget_get_last_child(box);
+    gtk_label_set_text(GTK_LABEL(percent), buf);
+    if (used >= 0.85) gtk_widget_add_css_class(box, "warn");
+    else gtk_widget_remove_css_class(box, "warn");
+    gtk_widget_queue_draw(gtk_widget_get_prev_sibling(percent));
+}
+
+void show_usage(View *v) {
+    limit_show(v->usage_5h, g_usage.five_hour);
+    limit_show(v->usage_week, g_usage.week);
+    gtk_widget_set_tooltip_text(v->usage, (usage_text(g_usage) + "\nThe line across a bar: how much of its time is over.").c_str());
+    gtk_widget_set_visible(v->usage, g_usage.known);
 }
 
 void update_title(View *v, const std::string &model = "") {
@@ -1244,13 +1305,7 @@ void handle_line(View *v, const std::string &line) {
         }
     } else if (!strcmp(type, "rate_limit_event")) {
         read_usage(jobj(o, "rate_limit_info"));
-        if (v->usage && g_usage.known) {
-            gtk_label_set_text(GTK_LABEL(v->usage), usage_text(g_usage, false).c_str());
-            gtk_widget_set_tooltip_text(v->usage, usage_text(g_usage, true).c_str());
-            gtk_widget_remove_css_class(v->usage, "warn");
-            if (g_usage.five_hour >= 0.85 || g_usage.week >= 0.85) gtk_widget_add_css_class(v->usage, "warn");
-            gtk_widget_set_visible(v->usage, TRUE);
-        }
+        if (v->usage) show_usage(v);
     } else if (!strcmp(type, "control_request")) {
         control_request(v, o);
     } else if (!strcmp(type, "result")) {
@@ -2144,8 +2199,9 @@ void ensure_css() {
         ".claude-head .claude-name { font-weight: 700; }"
         ".claude-head .title { opacity: 0.65; }"
 
-        ".claude-usage { opacity: 0.6; font-size: 0.9em; margin: 0 8px; }"
-        ".claude-usage.warn { opacity: 1; color: @warning_color; }"
+        ".claude-usage { font-size: 0.9em; margin: 0 8px; }"
+        ".claude-limit { opacity: 0.6; }"
+        ".claude-limit.warn { opacity: 1; color: @warning_color; }"
 
         ".claude-list { padding: 12px 14px; }"
         /* like claude.ai: your message in a grey bubble on the right, the answer as plain text beside Claude's mark */
@@ -2246,10 +2302,19 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_set_hexpand(v->title, TRUE);
     gtk_widget_set_tooltip_text(v->title, v->dir.c_str());
     gtk_box_append(GTK_BOX(head), v->title);
-    v->usage = gtk_label_new(usage_text(g_usage, false).c_str());
+    v->usage = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_widget_add_css_class(v->usage, "claude-usage");
-    gtk_widget_set_tooltip_text(v->usage, usage_text(g_usage, true).c_str());
-    gtk_widget_set_visible(v->usage, g_usage.known);
+    v->usage_5h = limit_new("5 h", false);
+    v->usage_week = limit_new("week", true);
+    gtk_box_append(GTK_BOX(v->usage), v->usage_5h);
+    gtk_box_append(GTK_BOX(v->usage), v->usage_week);
+    show_usage(v);
+    // the lines move with the time
+    g_object_set_data_full(G_OBJECT(v->usage), "minute", GUINT_TO_POINTER(g_timeout_add_seconds(60, [](gpointer w) -> gboolean {
+        for (GtkWidget *l = gtk_widget_get_first_child(GTK_WIDGET(w)); l; l = gtk_widget_get_next_sibling(l))
+            gtk_widget_queue_draw(gtk_widget_get_next_sibling(gtk_widget_get_first_child(l)));
+        return G_SOURCE_CONTINUE;
+    }, v->usage)), [](gpointer id) { g_source_remove(GPOINTER_TO_UINT(id)); });
     gtk_box_append(GTK_BOX(head), v->usage);
     GtkWidget *head_chips = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);   // history, model, permissions (below)
     gtk_widget_set_valign(head_chips, GTK_ALIGN_CENTER);
