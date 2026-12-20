@@ -68,6 +68,12 @@ configuration files see [CONFIG.md](CONFIG.md).
 | Tab | the other lister |
 | Ctrl+T / Ctrl+W | new tab / close tab |
 | Ctrl+PgUp / Ctrl+PgDn | previous / next tab |
+| **Ctrl+Shift+P** | **the command palette**: type what you want to do, Enter runs it |
+
+**The command palette** (Ctrl+Shift+P) knows every function of OpusFM, your own buttons and the folders of the path
+column. Type a part of the name ("copy", "git", "home"), choose with ↑ ↓ and press Enter: it runs exactly as its button
+would. Before each line stands your button that has it, on the right its key. Esc closes it. The functions used last
+come first.
 
 ### With the mouse
 
@@ -598,6 +604,7 @@ so your report finds what the developer never would.
 | Ctrl+? | all keys | Ctrl+Shift+T | terminal |
 | Ctrl+Shift+C | command line | Ctrl+Shift+K | connections |
 | Ctrl+Alt+Y | YouTube | Ctrl+Alt+N | notes |
+| Ctrl+Shift+P | command palette | | |
 
 **Music player** (while music plays; changeable)
 
@@ -769,6 +776,7 @@ are on the default buttons; the rest you can add where you like.
 | `settings` | Settings window |
 | `documentation` | Documentation (what OpusFM can do) |
 | `shortcuts` | Keyboard shortcuts: every key of OpusFM in one window (Ctrl+? / Ctrl+F1) |
+| `palette` | Command palette: find a function by typing and run it (Ctrl+Shift+P) |
 | `report` | Report a problem: what happened (written or dictated), the log and a picture of the window to the developer |
 | `quit` | Quit |
 

@@ -135,6 +135,15 @@ tlačítek. Bubliny tlačítek klávesy ukazují taky. F1 otevře tuhle dokument
 Settings → General → Behavior → *Show the keys pressed*: malé okénko kousek nad tlačítky na chvilku ukáže každou
 použitou zkratku („Ctrl+T  New tab“), i klávesy panelu (Backspace, Alt+←, Ctrl+H …), jako ve videonávodech.
 
+**Příkazová paleta** (**Ctrl+Shift+P**, funkce `palette`): okénko uprostřed aktivního listeru (lister pod ním ztmavne)
+se všemi funkcemi OpusFM, tvými vlastními tlačítky i složkami ze sloupce cest. Píšeš a seznam se zužuje (slova
+v libovolném pořadí, hledá se i v celém popisu, který je v bublině řádku); ↑ ↓ (nebo Tab) vybírají, **Enter** nebo klik
+funkci spustí přesně jako její tlačítko, **Esc** nebo klik vedle okénko zavře. Před každým řádkem stojí tlačítko tvé
+lišty, které tu funkci má, stejně velké jako na liště, s jeho popiskem a barvami (tlačítko se dvěma funkcemi má řádek
+pro každý klik); klávesová zkratka je vpravo jako klávesa. Naposledy použité funkce jsou nahoře
+(`~/.config/opusfm/palette-recent`). Tlačítka jde vypnout: Settings → Listers → Lists → *Command palette: show the
+buttons* (`palette_chips=0` v `[ui]`).
+
 **Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude): každý je jen v jedné záložce; když ho otevřeš
 znovu, OpusFM přepne na jeho záložku (Claude jednou pro každou složku). Složka otevřená nad modulem (tlačítko
 cesty, disk…) se otevře v nové záložce a modul zůstane. Obojí se dá změnit v Settings → General → Modules.
@@ -156,6 +165,7 @@ cesty, disk…) se otevře v nové záložce a modul zůstane. Obojí se dá zm�
 | Ctrl+T / Ctrl+W | nová / zavřená záložka |
 | Ctrl+PgDn / Ctrl+PgUp | další / předchozí záložka |
 | Ctrl+, | okno nastavení |
+| Ctrl+Shift+P | příkazová paleta: najdi kteroukoli funkci psaním a spusť ji |
 | F1 | tato dokumentace (funkce *Documentation*) |
 
 **Záložky:** každý lister má vlastní, všechny mají stejnou šířku (dlouhý název se zkrátí), `+` za poslední záložkou přidává novou, `×` zavírá. Záložky se ukládají. Tažením se mění jejich pořadí.

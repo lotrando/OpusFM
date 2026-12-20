@@ -22,6 +22,14 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.268", {
+        {false, {"Command palette (Ctrl+Shift+P): type what you want to do and press Enter. Every function, your own "
+                 "buttons and folders, each line with your button in its colours and its key. The functions used last "
+                 "come first; the buttons can be switched off in Settings → Listers → Lists.",
+                 "Příkazová paleta (Ctrl+Shift+P): napiš, co chceš udělat, a dej Enter. Všechny funkce, tvá vlastní "
+                 "tlačítka i složky, u každého řádku tvé tlačítko v jeho barvách a jeho klávesa. Naposledy použité "
+                 "funkce jsou nahoře; tlačítka jde vypnout v Settings → Listers → Lists."}},
+    }},
     {"0.8.267", {
         {false, {"Claude tab: the limits of the subscription are two small bars (5 hours and the week): the fill is what "
                  "is used, the line across it how much of the time is over. Only a limit from 85 % turns orange.",

@@ -136,6 +136,15 @@ Settings → General → Behavior → *Show the keys pressed*: a small sign just
 shortcut used for a moment ("Ctrl+T  New tab"), the keys of the lister too (Backspace, Alt+←, Ctrl+H …), as in
 screencasts.
 
+**Command palette** (**Ctrl+Shift+P**, the function `palette`): a box in the middle of the active lister (the lister
+under it gets darker) with every function of OpusFM, your own buttons and the folders of the path column. Type and the
+list narrows (the words in any order, also from the whole description, which is the tooltip of a line); ↑ ↓ (or Tab)
+choose, **Enter** or a click runs it exactly as its button would, **Esc** or a click beside it closes it. Before each
+line stands the button of your bar that has this function, as big as on the bar, in its label and colours (a button
+with two functions has a line for each click); the keyboard shortcut stands on the right like a key. The functions used
+last come first (`~/.config/opusfm/palette-recent`). The buttons can be switched off: Settings → Listers → Lists →
+*Command palette: show the buttons* (`palette_chips=0` in `[ui]`).
+
 **Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
 (Claude: one for each folder). A folder opened over a module (a path button, a disk …) opens in a new tab, the
 module stays. Both can be changed in Settings → General → Modules.
@@ -161,6 +170,7 @@ module stays. Both can be changed in Settings → General → Modules.
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
+| Ctrl+Shift+P | the command palette: find any function by typing and run it |
 | F1 | this documentation |
 
 **Tabs:** every lister has its own; they all have the same width, `+` adds one, `×` closes. Tabs are
@@ -879,6 +889,9 @@ in `[ui]`): closer rows show more files at once. The ".." segments always fill t
 **Coloured address line of the active lister** (Settings → Listers → Lists, `active_bar=1` in `[ui]`, off by
 default): the path line of the active lister, or the head of a module tab (Claude, Torrents, Tox …), gets the colour
 of the column titles, so the active lister is seen at once. Nothing moves when it is switched on.
+
+**Command palette: show the buttons** (Settings → Listers → Lists, `palette_chips=0` in `[ui]` switches it off): the
+button of your bar before each line of the command palette (Ctrl+Shift+P).
 
 **Settings** has the pages General (behavior, modules, bottom bar), Listers (lists, start folders, columns,
 thumbnails), Look (fonts, colors), Tabs & Window (tabs, *3D buttons* of the tabs and the path or flat, button bar, path column, window sizes), Player & YouTube,
