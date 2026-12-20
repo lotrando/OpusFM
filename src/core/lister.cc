@@ -208,6 +208,10 @@ FilePanel &Lister::current() {
 }
 
 void Lister::new_tab(GFile *dir) {
+    if (dir && select_dir_tab(dir, false)) {             // that folder has a tab already: it is chosen, not opened twice
+        grab_list_focus();
+        return;
+    }
     std::string path;
     if (!dir && col_widths_.empty()) col_widths_ = current().column_widths();   // nothing set yet: the current tab's
     GFile *src = dir ? dir : current().current_dir();

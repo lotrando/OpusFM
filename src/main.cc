@@ -173,6 +173,13 @@ void goto_path(FilePanel &p, const char *path) {
                 return;
             }
     }
+    // a folder already open in another tab of this lister: that tab is chosen, the folder is never open twice
+    for (int i = 0; i < 2; ++i)
+        if (g_state.lister[i] && &g_state.lister[i]->current() == &p && g_state.lister[i]->select_dir_tab(f, false)) {
+            g_state.lister[i]->grab_list_focus();
+            g_object_unref(f);
+            return;
+        }
     // a module (Tox, Torrents, Claude …) is never replaced by a folder: the folder opens in a new tab beside it
     // (Settings → General → Window: "replace" keeps the old way)
     if (p.is_chat() && g_state.buttons.module_path != "replace") {
@@ -4798,8 +4805,10 @@ void show_settings_page(const char *page, int width, int height) {
 void close_settings_page() {
     if (g_page_win) gtk_window_close(GTK_WINDOW(g_page_win));
     else if (g_state.settings) gtk_window_close(GTK_WINDOW(g_state.settings));
-    else if (g_settings_tab)                             // File types in the Settings tab: the tab shows a folder again
-        if (auto *p = static_cast<FilePanel *>(g_object_get_data(G_OBJECT(g_settings_tab), "panel"))) p->close_chat();
+    else if (g_settings_tab)                             // the Settings tab is closed (the last tab of a lister shows a folder again)
+        if (auto *p = static_cast<FilePanel *>(g_object_get_data(G_OBJECT(g_settings_tab), "panel")))
+            for (int i = 0; i < 2; ++i)
+                if (g_state.lister[i] && g_state.lister[i]->alive() && g_state.lister[i]->close_tab_of(p)) break;
 }
 
 // Settings in a tab of the lister (the module "@settings"): the list of the pages on the left, the page beside it.
@@ -6029,8 +6038,20 @@ void setup_terminals() {
     h.another = [](const std::string &dir) { open_term_tab(dir, {}, "", false); };
     h.show_folder = [side_of](FilePanel *p, const std::string &dir) {
         Lister &o = *g_state.lister[1 - side_of(p)];
-        if (o.current().is_chat()) o.new_tab();          // a module there stays
-        goto_path(o.current(), dir.c_str());
+        if (o.current().is_chat()) {                    // a module there stays: the folder in a tab of its own
+            GFile *f = g_file_new_for_path(dir.c_str());
+            o.new_tab(f);                                // (or the tab that shows it already)
+            g_object_unref(f);
+        }
+        else goto_path(o.current(), dir.c_str());
+    };
+    FilePanel::on_open_tab_ = [](FilePanel *p, GFile *dir) {
+        for (int i = 0; i < 2; ++i)
+            if (g_state.lister[i] && g_state.lister[i]->alive() && &g_state.lister[i]->current() == p) {
+                mark_active(g_state.lister[i].get());
+                g_state.lister[i]->new_tab(dir);          // or the tab that shows it already
+                return;
+            }
     };
     h.to_list = [](FilePanel *p, const std::string &dir, bool keep) {
         GFile *f = g_file_new_for_path(dir.c_str());

@@ -927,6 +927,26 @@ FilePanel::FilePanel(const std::string &start_path, Edge edge) {
     gtk_event_controller_set_propagation_phase(rmotion, GTK_PHASE_CAPTURE);
     g_signal_connect(rmotion, "motion", G_CALLBACK(on_rsel_motion), this);
     gtk_widget_add_controller(list_, rmotion);
+    // The middle button (a press of the wheel) on a folder: that folder in a new tab (main: or its tab, when open already)
+    for (GtkWidget *w : {list_, grid_}) {
+        GtkGesture *mid = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(mid), GDK_BUTTON_MIDDLE);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(mid), GTK_PHASE_CAPTURE);
+        g_signal_connect(mid, "pressed", G_CALLBACK(+[](GtkGestureClick *g, int, double x, double y, gpointer self) {
+            auto *p = static_cast<FilePanel *>(self);
+            int pos = p->row_at(x, y);
+            GFileInfo *info = pos >= 0 ? p->info_at(static_cast<guint>(pos)) : nullptr;
+            if (!info) return;
+            if (is_dir(info) && !is_dotdot(info) && p->cur_ && on_open_tab_) {
+                gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+                GFile *f = g_file_get_child(p->cur_, g_file_info_get_name(info));
+                on_open_tab_(p, f);
+                g_object_unref(f);
+            }
+            g_object_unref(info);
+        }), this);
+        gtk_widget_add_controller(w, GTK_EVENT_CONTROLLER(mid));
+    }
     // The same right-button selecting in the grid of thumbnails: click toggles a tile, dragging paints tiles.
     {
         GtkGesture *grs = gtk_gesture_click_new();

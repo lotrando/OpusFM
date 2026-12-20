@@ -23,7 +23,7 @@ public:
     GtkWidget *widget() const { return root_; }
     FilePanel &current();
 
-    void new_tab(GFile *dir = nullptr);    // default: duplicate the current directory
+    void new_tab(GFile *dir = nullptr);    // default: duplicate the current directory; a folder open already: its tab
     void close_tab();
     bool close_chat_tab(const std::string &pk);
     bool close_tab_of(FilePanel *p);         // this tab (the only one: back to its folder); false = not in this lister

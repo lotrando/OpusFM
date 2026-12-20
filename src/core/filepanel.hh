@@ -99,6 +99,7 @@ public:
     // The user dragged a column / clicked a column title: main makes these the default of the tabs opened later.
     static inline std::function<void(FilePanel *)> on_user_widths_;
     static inline std::function<void(FilePanel *)> on_user_sort_;
+    static inline std::function<void(FilePanel *, GFile *dir)> on_open_tab_;   // the middle button on a folder: a new tab
     // "Saved widths" (auto_fit_ 3): every folder / tab / window opens with these; a drag in that mode saves them again.
     static inline std::vector<int> saved_widths_;
     static inline std::function<void()> on_saved_widths_;   // main writes saved_widths_ + auto_fit_ to buttons.conf
