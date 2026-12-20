@@ -4835,17 +4835,11 @@ GtkWidget *settings_tab(FilePanel *p) {
     gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
     gtk_widget_set_hexpand(title, TRUE);
     gtk_box_append(GTK_BOX(head), title);
-    GtkWidget *close = gtk_button_new_from_icon_name("opusfm-folder-symbolic");
-    gtk_widget_add_css_class(close, "flat");
-    gtk_widget_set_focusable(close, FALSE);
-    gtk_widget_set_tooltip_text(close, "Close: this tab shows a folder again");
-    g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkButton *, gpointer pp) {
-        static_cast<FilePanel *>(pp)->close_chat();
-    }), p);
-    gtk_box_append(GTK_BOX(head), close);
-    // as high as the path line of the lister (like the other module tabs)
+    // no "back to a folder" button: Settings is only opened and closed (the tab's ✕)
+    // as high as the path line of the lister (like the other module tabs): the title as high as the tallest thing of the
+    // path line (the head has the same gaps round it), it is the only thing in the head now
     g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer pp) {
-        gtk_widget_set_size_request(w, -1, static_cast<FilePanel *>(pp)->path_row_height());
+        gtk_widget_set_size_request(gtk_widget_get_first_child(w), -1, static_cast<FilePanel *>(pp)->path_row_height());
     }), p);
     gtk_box_append(GTK_BOX(root), head);
 
