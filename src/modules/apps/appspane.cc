@@ -279,7 +279,7 @@ void fill(View *v) {
             gtk_widget_set_focusable(b, FALSE);
             gtk_widget_set_tooltip_text(b, (std::to_string(n) + " application(s)" +
                                             (name.empty() ? "" : "\nBackSpace: back to all")).c_str());
-            if (on) gtk_widget_add_css_class(b, "cat-on");
+            if (on) gtk_widget_add_css_class(b, "strip-on");
             g_object_set_data_full(G_OBJECT(b), "cat", g_strdup(name.c_str()), g_free);
             g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *btn, gpointer vp) {
                 auto *v = static_cast<View *>(vp);
@@ -376,12 +376,10 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
             ".apps-head { padding: 0 10px; }"
             ".apps-head .title { font-weight: 700; }"
             ".apps-tile { padding: 6px; }"
-            ".apps-cats { padding: 0; background: alpha(#3584e4, 0.22); border-bottom: 2px solid alpha(#3584e4, 0.7); }"
+            ".apps-cats { padding: 0; }"
             ".apps-cats > button:last-child { border-right: none; }"
-            ".apps-cats button { min-height: 30px; padding: 4px 12px; border-radius: 0; font-weight: 600; margin: 0;"
+            ".apps-cats button { min-height: 0; padding: 0 12px; border-radius: 0; font-weight: 600; margin: 0;"
             " background: none; box-shadow: none; border: none; border-right: 1px solid alpha(currentColor, 0.15); }"
-            ".apps-cats button:hover { background: alpha(#3584e4, 0.4); }"
-            ".apps-cats button.cat-on { background: alpha(#3584e4, 0.55); }"
             ".apps-flow > flowboxchild { border-radius: 8px; padding: 2px; }"
             ".apps-flow > flowboxchild.apps-hidden { opacity: 0.4; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
@@ -426,6 +424,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_box_set_homogeneous(GTK_BOX(v->cats), TRUE);
     gtk_widget_add_css_class(v->cats, "apps-cats");
     gtk_widget_set_focusable(v->cats, FALSE);
+    panel->size_like_column_titles(v->cats);              // the buttons fill it: no height of their own
     GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the categories and the icons: one block, like
     gtk_widget_set_vexpand(body, TRUE);                           // the lister's column titles and its list
     gtk_box_append(GTK_BOX(v->root), body);

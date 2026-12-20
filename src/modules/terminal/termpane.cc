@@ -623,8 +623,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         GtkCssProvider *cp = gtk_css_provider_new();
         gtk_css_provider_load_from_string(cp, ".term-head { padding: 0 2px 0 10px; } .term-head .title { font-weight: 700; }"
                                               ".term-view { padding: 4px 8px; }"
-            ".term-doing { min-height: 30px; padding: 4px 10px; font-weight: 600; background: alpha(#3584e4, 0.22);"
-            " border-bottom: 2px solid alpha(#3584e4, 0.7); }");
+            ".term-doing { padding: 0 10px; font-weight: 600; }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_unref(cp);
@@ -727,6 +726,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     v->took = gtk_label_new("");
     gtk_box_append(GTK_BOX(bar), v->doing);
     gtk_box_append(GTK_BOX(bar), v->took);
+    panel->size_like_column_titles(bar);
     GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_vexpand(body, TRUE);
     gtk_box_append(GTK_BOX(body), bar);

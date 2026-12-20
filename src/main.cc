@@ -4837,6 +4837,7 @@ GtkWidget *settings_tab(FilePanel *p) {
         gtk_css_provider_load_from_string(cp,
             ".settings-head { padding: 0 10px; }"
             ".settings-head .title { font-weight: 700; }"
+            ".settings-strip { padding: 0; font-weight: 600; }"
             ".settings-side { border-right: 1px solid alpha(currentColor, 0.15); }");
         gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -4860,6 +4861,21 @@ GtkWidget *settings_tab(FilePanel *p) {
     gtk_box_append(GTK_BOX(root), head);
 
     GtkWidget *stack = build_settings_stack(true);
+    // the strip under the head like the other modules (colour and height of the column titles): the page shown
+    GtkWidget *strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(strip, "settings-strip");
+    gtk_widget_add_css_class(strip, "apps-cats");        // the font of the lists
+    GtkWidget *page = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(page), 0.0f);
+    gtk_box_append(GTK_BOX(strip), page);
+    p->size_like_column_titles(strip);
+    auto show_page = +[](GObject *st, GParamSpec *, gpointer lbl) {
+        GtkWidget *c = gtk_stack_get_visible_child(GTK_STACK(st));
+        const char *t = c ? gtk_stack_page_get_title(gtk_stack_get_page(GTK_STACK(st), c)) : nullptr;
+        gtk_label_set_text(GTK_LABEL(lbl), t ? t : "");
+    };
+    g_signal_connect(stack, "notify::visible-child", G_CALLBACK(show_page), page);
+    show_page(G_OBJECT(stack), nullptr, page);
     GtkWidget *body = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_vexpand(body, TRUE);
     GtkWidget *side = gtk_stack_sidebar_new();
@@ -4868,7 +4884,25 @@ GtkWidget *settings_tab(FilePanel *p) {
     gtk_widget_set_size_request(side, 170, -1);
     gtk_box_append(GTK_BOX(body), side);
     gtk_box_append(GTK_BOX(body), stack);
-    gtk_box_append(GTK_BOX(root), body);
+    GtkWidget *below = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);   // the strip and the pages: one block, like the
+    gtk_widget_set_vexpand(below, TRUE);                           // lister's column titles and its list
+    gtk_box_append(GTK_BOX(below), strip);
+    gtk_box_append(GTK_BOX(below), body);
+    // the name of the page starts where the names in the list below start (measured: the theme gives their gaps)
+    g_object_set_data(G_OBJECT(strip), "side", side);
+    g_signal_connect(strip, "map", G_CALLBACK(+[](GtkWidget *s, gpointer) {
+        g_idle_add_once([](gpointer sp) {                // after the layout (the list has its places then)
+            auto *s = static_cast<GtkWidget *>(sp);
+            GtkWidget *w = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(s), "side"));
+            while (w && !GTK_IS_LABEL(w)) w = gtk_widget_get_first_child(w);   // the first name of the list
+            graphene_point_t from, at;
+            graphene_point_init(&from, 0, 0);
+            if (w && gtk_widget_get_root(s) && gtk_widget_compute_point(w, s, &from, &at))
+                gtk_widget_set_margin_start(gtk_widget_get_first_child(s), std::max(0, (int)at.x));
+            g_object_unref(s);
+        }, g_object_ref(s));
+    }), nullptr);
+    gtk_box_append(GTK_BOX(root), below);
 
     g_settings_tab = root;
     g_object_set_data(G_OBJECT(root), "stack", stack);
@@ -5100,6 +5134,12 @@ void apply_ui_css() {
         ".pane columnview > header > button { background: alpha(" + act + ", 0.22); border-bottom: none; }\n"
         ".pane columnview > header { border-bottom: 2px solid alpha(" + act + ", 0.7); }\n"
         ".pane columnview > header > button:hover { background: alpha(" + act + ", 0.4); }\n"
+        // the strips of the modules under their heads (FilePanel::size_like_column_titles): the same colours
+        ".column-strip { background: alpha(" + act + ", 0.22); border-bottom: 2px solid alpha(" + act + ", 0.7); }\n"
+        ".column-strip button:hover { background: alpha(" + act + ", 0.4); }\n"
+        ".column-strip button.strip-on { background: alpha(" + act + ", 0.55); }\n"
+        // your own messages in a Tox conversation (the others' are grey)
+        ".tox-out { background: alpha(" + act + ", 0.30); }\n"
         ".up-cell, .up-strip { background: alpha(" + act + ", 0.14); }\n"
         ".up-cell:hover, .up-strip:hover { background: alpha(" + act + ", 0.5); }\n"
         ".pane columnview row cell.dotdot-cell { background: alpha(" + act + ", 0.10); }\n"

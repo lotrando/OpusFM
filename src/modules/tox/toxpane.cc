@@ -200,7 +200,7 @@ void ensure_css() {
         ".tox-dim { opacity: 0.65; }"
         ".tox-bubble { padding: 6px 10px; border-radius: 10px; margin: 3px 10px; }"
         ".tox-in { background: alpha(currentColor, 0.08); }"
-        ".tox-out { background: alpha(#3584e4, 0.30); }"
+        /* .tox-out (your own messages): the palette's colour, main.cc */
         ".tox-meta { font-size: 85%; opacity: 0.6; }"
         ".tox-input { padding: 6px 10px 10px 10px; border-top: 1px solid alpha(currentColor, 0.15); }"
         ".tox-input entry { min-height: 44px; }"

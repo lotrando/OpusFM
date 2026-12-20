@@ -2828,6 +2828,24 @@ int FilePanel::path_row_height() {
     return h;
 }
 
+int FilePanel::header_row_height() {
+    // the column titles (the first child of the column view): a hidden list still measures them, only the titles
+    // themselves turned off give 0
+    GtkWidget *h = list_ ? gtk_widget_get_first_child(list_) : nullptr;
+    if (!h || !gtk_widget_get_visible(h)) return 0;
+    int min = 0, nat = 0;
+    gtk_widget_measure(h, GTK_ORIENTATION_VERTICAL, -1, &min, &nat, nullptr, nullptr);
+    return nat;
+}
+
+void FilePanel::size_like_column_titles(GtkWidget *strip) {
+    gtk_widget_add_css_class(strip, "column-strip");     // the colours of the column titles (main.cc, from the palette)
+    g_signal_connect(strip, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
+        int h = static_cast<FilePanel *>(p)->header_row_height();
+        gtk_widget_set_size_request(w, -1, h > 0 ? h : -1);
+    }), this);
+}
+
 void FilePanel::set_chat_title(const std::string &t) {
     chat_title_ = t;
     if (chat_ && on_dir_changed_) on_dir_changed_(this);

@@ -180,6 +180,11 @@ public:
     const std::string &chat_pk() const { return chat_pk_; }
     void set_chat_title(const std::string &t);    // the title of the tab
     int path_row_height();                        // the height of the path line (also while a chat hides it)
+    int header_row_height();                      // the height of the column titles of the list (0 = none shown)
+    // a module's strip under its head (what runs, the categories …) like the column titles: their colours (class
+    // column-strip, from the palette; a chosen button of it: class strip-on) and their height, set whenever it is
+    // shown, so it follows Settings → Lists → row spacing like the lister; the strip's own CSS sets no height or colour
+    void size_like_column_titles(GtkWidget *strip);
 
     void grab_list_focus();
     bool list_has_focus() const;
