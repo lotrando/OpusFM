@@ -104,6 +104,7 @@ Natočeno (s titulky): 01–35, 37, 39–52, 54, 56–63, 65–72, 74, 75 (přet
 72. Klávesové zkratky a dokumentace (shortcuts, documentation; Ctrl+?, F1)
 74. Uvítání a novinky (welcome; Nastavení → About)
 75. Sdílení složky přes web (share_web: okno, QR kód, proužek, stránka)
+76. Příkazová paleta (Ctrl+Shift+P: psaní zúží seznam, tlačítka v barvách lišty, klávesy, Enter spustí; vypnutí tlačítek v Nastavení)
 
 ## M. Když se něco pokazí
 73. Nahlásit problém – napsat nebo nadiktovat (report)
