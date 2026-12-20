@@ -337,6 +337,7 @@ void toggle_path_names();                // path buttons: folder names <-> label
 void open_module(const std::string &pk, const std::function<bool(const std::string &)> &same);   // one tab each
 void show_key_sign(const std::string &keys, const std::string &what);   // Settings: show the keys pressed
 void open_palette();                     // the command palette (Ctrl+Shift+P)
+std::vector<ButtonSpec> media_specs();   // the buttons of the mounted media (the path column)
 extern GtkWidget *g_win_overlay;          // the window's overlay (key_sign_overlay)
 
 void compare_dirs() {
@@ -3434,6 +3435,12 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         bcfg::save(g_state.buttons, &err);
     }), "Ctrl+Shift+P opens a list of every function to find by typing; before each line the button of your bar "
         "that runs it, in its label and colours"));
+    gen_add(lists, tip(check("Command palette: sorted into groups", g_state.buttons.palette_groups != "0", [](bool on) {
+        g_state.buttons.palette_groups = on ? "1" : "0";
+        std::string err;
+        bcfg::save(g_state.buttons, &err);
+    }), "The list of the command palette under headings: Recently used, Mounted disks, Servers, Folders, Functions. "
+        "Off: one list, A–Z"));
 
     GenCard starts = card(L, "Start folders");
     const char *start_help = "The first tab of the lister opens here; the other tabs are saved and restored as before. "
@@ -6880,6 +6887,32 @@ const char *builtin_key_of(const std::string &id) {
 
 // The button as imported / built in (the path column: bank == bcfg::kPathBank), with the user's
 // changes on top. When buttons.conf owns the bar there is no base: everything comes from the file.
+// What the lines of the palette that are no button function do (the disks, the servers): key → action.
+std::map<std::string, std::function<void()>> g_palette_extra;
+
+// The saved servers as lines of the palette (in the colours of the media buttons).
+std::vector<cmdpalette::Item> palette_server_items(const std::vector<connections::Server> &servers) {
+    std::vector<cmdpalette::Item> out;
+    for (const connections::Server &s : servers) {
+        cmdpalette::Item it;
+        it.key = "server\t" + s.name;
+        it.title = "Connect to " + s.name;
+        it.detail = s.url;
+        it.show_detail = true;
+        it.group = "Servers";
+        it.chip = s.name;
+        it.chip_fg = g_state.buttons.media_fg.empty() ? "#ffffff" : g_state.buttons.media_fg;
+        it.chip_bg = g_state.buttons.media_bg.empty() ? "#1a7f5a" : g_state.buttons.media_bg;
+        std::string name = s.name;
+        g_palette_extra[it.key] = [name] {
+            connections::connect_saved(name, active_panel().window(),
+                                       [](const std::string &url, const std::string &pw) { connect_to(url, pw); });
+        };
+        out.push_back(std::move(it));
+    }
+    return out;
+}
+
 // The command palette (Ctrl+Shift+P, function "palette"): every function without an argument, and every button whose
 // function has one (the path buttons, own commands …), with the label and the colours of its button.
 void open_palette() {
@@ -6907,6 +6940,8 @@ void open_palette() {
     h.overlay = g_win_overlay;
     h.area = g_state.lister[g_state.active]->widget();
     h.chips = g_state.buttons.palette_chips != "0";
+    h.grouped = g_state.buttons.palette_groups != "0";
+    h.groups = {"Mounted disks", "Servers", "Folders", "Functions"};   // his order (2026-12-20: "13425")
     // the chips as big as a button of the bar: the widest one shown (the columns are equal; a split button's
     // parts are narrower)
     std::function<void(GtkWidget *)> measure = [&](GtkWidget *w) {
@@ -6940,6 +6975,7 @@ void open_palette() {
         if (it.accel.empty() && key == id)            // the keys OpusFM gives it itself
             if (const char *k = builtin_key_of(id)) it.accel = k;
         it.show_detail = id == "goto" || id == "goto_other";   // the path of a folder; not the text of a command
+        it.group = it.show_detail ? "Folders" : "Functions";
         h.items.push_back(std::move(it));
     };
     // a short name in the list (the titles are written for the button editor, they explain too much); the whole
@@ -6975,8 +7011,30 @@ void open_palette() {
             title = !b.label.empty() ? b.label : c ? c->title : f.id;
         add(key, title, f.arg, f.id);
     }
+    // the mounted disks (as their buttons in the path column) and the saved servers: run by their own action
+    g_palette_extra.clear();
+    for (const ButtonSpec &m : media_specs()) {
+        if (m.label.empty() || !m.on_left) continue;
+        cmdpalette::Item it;
+        std::string path = m.tooltip.substr(0, m.tooltip.find('\n'));
+        bool mount = m.left_title.rfind("Mount ", 0) == 0;            // not mounted yet: a click mounts it
+        it.key = "medium\t" + (mount ? m.left_title : path);
+        it.title = mount ? m.left_title : "Open " + m.label;
+        it.detail = mount ? "" : path;
+        it.show_detail = true;
+        it.group = "Mounted disks";
+        it.chip = m.label;
+        it.chip_fg = m.fg;
+        it.chip_bg = m.bg;
+        if (g_palette_extra.emplace(it.key, m.on_left).second) h.items.push_back(std::move(it));
+    }
+    for (auto &it : palette_server_items(connections::servers([] {   // the list came from the keyring later
+             if (cmdpalette::is_open()) cmdpalette::add_items(palette_server_items(connections::servers({})));
+         })))
+        h.items.push_back(std::move(it));
     h.closed = [] { refocus(); };
     h.run = [](const std::string &key) {
+        if (auto e = g_palette_extra.find(key); e != g_palette_extra.end()) { e->second(); return; }
         size_t tab = key.find('\t');
         bcfg::Func f{key.substr(0, tab), tab == std::string::npos ? "" : key.substr(tab + 1)};
         std::string why;

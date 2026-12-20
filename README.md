@@ -137,7 +137,11 @@ shortcut used for a moment ("Ctrl+T  New tab"), the keys of the lister too (Back
 screencasts.
 
 **Command palette** (**Ctrl+Shift+P**, the function `palette`): a box in the middle of the active lister (the lister
-under it gets darker) with every function of OpusFM, your own buttons and the folders of the path column. Type and the
+under it gets darker) with every function of OpusFM, your own buttons, the folders of the path column, the mounted
+disks (Enter opens one; one not mounted yet is mounted) and the saved servers of Connections (Enter connects; the list
+is read from the keyring in the background, never with a password window). The list is under headings: *Recently
+used*, *Mounted disks*, *Servers*, *Folders*, *Functions* (Settings → Listers → Lists → *Command palette: sorted into
+groups*, `palette_groups=0` in `[ui]` = one list A–Z). Type and the
 list narrows (the words in any order, also from the whole description, which is the tooltip of a line); ↑ ↓ (or Tab)
 choose, **Enter** or a click runs it exactly as its button would, **Esc** or a click beside it closes it. Before each
 line stands the button of your bar that has this function, as big as on the bar, in its label and colours (a button

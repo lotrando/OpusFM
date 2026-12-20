@@ -54,6 +54,7 @@ struct Dlg {
 };
 
 enum class ListRead { Ok, Missing, Failed };     // Missing: the keyring is open and has no list; Failed: it could not be asked
+bool g_quiet = false;                        // servers() for the palette: never wait for the keyring (see there)
 
 #ifdef HAVE_LIBSECRET
 SecretSchema make_schema(const char *name, const char *attribute) {
@@ -139,6 +140,7 @@ bool list_store(const std::string &text) {
 }
 ListRead list_lookup(std::string &out) {
     if (!g_list_cache.empty()) { out = g_list_cache; return ListRead::Ok; }
+    if (g_quiet) return ListRead::Failed;        // not read yet: the palette does not wait (servers() reads it aside)
     bool open = ensure_unlocked();
     GError *err = nullptr;
     gchar *p = secret_password_lookup_sync(list_schema(), nullptr, &err, "kind", "connections", nullptr);
@@ -240,7 +242,7 @@ void load(Dlg *d) {
         g_strfreev(groups);
     }
     g_key_file_free(kf);
-    if (plain_list && kHaveKeyring && !d->items.empty()) save(d);   // an older plain file: into the keyring now
+    if (plain_list && kHaveKeyring && !d->items.empty() && !g_quiet) save(d);   // an older plain file: into the keyring now
 }
 
 Saved save(Dlg *d) {
@@ -1052,5 +1054,63 @@ bool secret_store(const std::string &name, const std::string &password) {
 }
 
 std::string secret_lookup(const std::string &name) { return pw_lookup(name); }
+
+// The list in the keyring is read in a thread (a keyring that is slow or missing would freeze the window: libsecret
+// waits up to 25 s), once per run; `ready` is called on the main thread when it came, the palette then adds them.
+std::vector<Server> servers(std::function<void()> ready) {
+    std::vector<Server> out;
+    Dlg d;
+    g_quiet = true;
+    load(&d);
+    g_quiet = false;
+    for (const Entry &e : d.items)
+        if (!e.host.empty()) out.push_back({e.name, make_url(e)});
+#ifdef HAVE_LIBSECRET
+    static bool reading = false;
+    if (d.in_keyring && g_list_cache.empty() && !reading) {
+        reading = true;
+        auto *cb = new std::function<void()>(std::move(ready));
+        GTask *t = g_task_new(nullptr, nullptr, [](GObject *, GAsyncResult *res, gpointer p) {
+            std::unique_ptr<std::function<void()>> c(static_cast<std::function<void()> *>(p));
+            auto *text = static_cast<std::string *>(g_task_propagate_pointer(G_TASK(res), nullptr));
+            reading = false;
+            if (text && !text->empty() && g_list_cache.empty()) {
+                g_list_cache = *text;
+                if (*c) (*c)();
+            }
+            delete text;
+        }, cb);
+        g_task_run_in_thread(t, [](GTask *task, gpointer, gpointer, GCancellable *) {
+            // only the lookup: no unlock window (a locked keyring answers nothing), no shared state touched here
+            GError *err = nullptr;
+            gchar *p = secret_password_lookup_sync(list_schema(), nullptr, &err, "kind", "connections", nullptr);
+            auto *text = new std::string(p ? p : "");
+            if (p) secret_password_free(p);
+            g_clear_error(&err);
+            g_task_return_pointer(task, text, [](gpointer x) { delete static_cast<std::string *>(x); });
+        });
+        g_object_unref(t);
+    }
+#else
+    (void)ready;
+#endif
+    return out;
+}
+
+bool connect_saved(const std::string &name, GtkWindow *parent,
+                   std::function<void(const std::string &url, const std::string &password)> connect) {
+    Dlg d;
+    load(&d);
+    int i = find_name(&d, name);
+    if (i < 0) return false;
+    const Entry &e = d.items[i];
+    std::string pw = e.pw_saved ? pw_lookup(e.name) : "";
+    if (e.scheme == kSmb && e.cifs) {             // SMB through the kernel: the panel goes to the mount point
+        cifs_mount(e, pw, parent, [connect](const std::string &dir) { if (connect) connect("file://" + dir, ""); });
+        return true;
+    }
+    if (connect) connect(make_url(e), pw);
+    return true;
+}
 
 }  // namespace connections

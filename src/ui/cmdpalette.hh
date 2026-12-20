@@ -17,6 +17,7 @@ namespace cmdpalette {
 
 struct Item {
     std::string key;            // what run() gets back (unique): "id" or "id<TAB>argument"
+    std::string group;          // its heading in the list (one of Host::groups); the last used have their own on top
     std::string title;          // the line shown and searched
     std::string detail;         // searched too, else the tooltip (the whole title, the command of a button, the path)
     bool show_detail = false;   // the detail shown dim on the right when there is no key (the path of a folder)
@@ -29,6 +30,8 @@ struct Host {
     GtkWidget *overlay = nullptr;       // the window's GtkOverlay: the palette is laid over it
     GtkWidget *area = nullptr;          // the active lister: darkened, the palette stands in its middle
     std::vector<Item> items;
+    std::vector<std::string> groups;    // the headings in their order ("Functions", "Folders" …)
+    bool grouped = true;                // false: one list (the best first, then the used last, then A–Z), no headings
     bool chips = true;                  // show the buttons before the lines
     int chip_w = 0, chip_h = 0;         // the size of a button of the bar (px): the chips are as big; 0 = their own
     std::string accent;                 // the colour of the found letters and of the chosen line's mark
@@ -37,6 +40,7 @@ struct Host {
 };
 
 void open(Host host);
+void add_items(std::vector<Item> items);   // more lines while it is open (e.g. the servers read aside)
 bool is_open();
 void close();
 

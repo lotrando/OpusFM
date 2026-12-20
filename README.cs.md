@@ -136,7 +136,10 @@ Settings → General → Behavior → *Show the keys pressed*: malé okénko kou
 použitou zkratku („Ctrl+T  New tab“), i klávesy panelu (Backspace, Alt+←, Ctrl+H …), jako ve videonávodech.
 
 **Příkazová paleta** (**Ctrl+Shift+P**, funkce `palette`): okénko uprostřed aktivního listeru (lister pod ním ztmavne)
-se všemi funkcemi OpusFM, tvými vlastními tlačítky i složkami ze sloupce cest. Píšeš a seznam se zužuje (slova
+se všemi funkcemi OpusFM, tvými vlastními tlačítky, složkami ze sloupce cest, připojenými disky (Enter disk otevře,
+nepřipojený připojí) a uloženými servery z Connections (Enter se připojí; seznam se načítá z klíčenky na pozadí, nikdy
+s oknem na heslo). Seznam je pod nadpisy: *Recently used*, *Mounted disks*, *Servers*, *Folders*, *Functions*
+(Settings → Listers → Lists → *Command palette: sorted into groups*, `palette_groups=0` v `[ui]` = jeden seznam A–Z). Píšeš a seznam se zužuje (slova
 v libovolném pořadí, hledá se i v celém popisu, který je v bublině řádku); ↑ ↓ (nebo Tab) vybírají, **Enter** nebo klik
 funkci spustí přesně jako její tlačítko, **Esc** nebo klik vedle okénko zavře. Před každým řádkem stojí tlačítko tvé
 lišty, které tu funkci má, stejně velké jako na liště, s jeho popiskem a barvami (tlačítko se dvěma funkcemi má řádek

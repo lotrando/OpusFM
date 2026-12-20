@@ -1286,6 +1286,7 @@ void parse(GKeyFile *kf, Config &out) {
     out.path_pos = get(kf, "ui", "path_pos");
     out.active_bar = get(kf, "ui", "active_bar");
     out.palette_chips = get(kf, "ui", "palette_chips");
+    out.palette_groups = get(kf, "ui", "palette_groups");
     out.nav_left = get(kf, "ui", "nav_left");
     out.fit_auto = get(kf, "ui", "fit_auto");
     out.col_saved = get(kf, "ui", "col_saved");
@@ -1442,6 +1443,7 @@ bool save(const Config &in, std::string *error) {
     if (!in.path_pos.empty())     g_key_file_set_string(kf, "ui", "path_pos", in.path_pos.c_str());
     if (!in.active_bar.empty())   g_key_file_set_string(kf, "ui", "active_bar", in.active_bar.c_str());
     if (!in.palette_chips.empty()) g_key_file_set_string(kf, "ui", "palette_chips", in.palette_chips.c_str());
+    if (!in.palette_groups.empty()) g_key_file_set_string(kf, "ui", "palette_groups", in.palette_groups.c_str());
     if (!in.fit_auto.empty())     g_key_file_set_string(kf, "ui", "fit_auto", in.fit_auto.c_str());
     if (!in.col_saved.empty())    g_key_file_set_string(kf, "ui", "col_saved", in.col_saved.c_str());
     if (!in.row_spacing.empty())  g_key_file_set_string(kf, "ui", "row_spacing", in.row_spacing.c_str());

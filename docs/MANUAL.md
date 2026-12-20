@@ -70,8 +70,8 @@ configuration files see [CONFIG.md](CONFIG.md).
 | Ctrl+PgUp / Ctrl+PgDn | previous / next tab |
 | **Ctrl+Shift+P** | **the command palette**: type what you want to do, Enter runs it |
 
-**The command palette** (Ctrl+Shift+P) knows every function of OpusFM, your own buttons and the folders of the path
-column. Type a part of the name ("copy", "git", "home"), choose with ↑ ↓ and press Enter: it runs exactly as its button
+**The command palette** (Ctrl+Shift+P) knows every function of OpusFM, your own buttons, the folders of the path
+column, the mounted disks and your saved servers, sorted under headings. Type a part of the name ("copy", "git", "home"), choose with ↑ ↓ and press Enter: it runs exactly as its button
 would. Before each line stands your button that has it, on the right its key. Esc closes it. The functions used last
 come first.
 

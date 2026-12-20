@@ -69,6 +69,7 @@ struct Config {
     std::string yt_size_top, yt_size_side;          // YouTube viewer window size "WxH" for the two layouts
     std::string status_pos;                         // "top" / "bottom": the status line of each panel (default bottom, above the address line)
     std::string path_pos;                           // "top" / "bottom": the address line of each panel (default bottom)
+    std::string palette_groups;                     // "0" = the command palette as one list, without the headings
     std::string palette_chips;                      // "0" = the command palette without the buttons before its lines
     std::string active_bar;                         // "1" = the address line of the active lister (and the head of a
                                                     // module tab) in the colour of the column titles

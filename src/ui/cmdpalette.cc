@@ -4,6 +4,7 @@
 #include "cmdpalette.hh"
 
 #include <algorithm>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -17,8 +18,10 @@ struct State {
     Host host;
     GtkWidget *dim = nullptr, *card = nullptr, *entry = nullptr, *list = nullptr, *scroll = nullptr, *foot = nullptr;
     GtkCssProvider *css = nullptr;          // the colours of the buttons of this opening
+    std::string css_text;                   // its text (add_items adds the colours of new buttons)
     std::map<std::string, std::string> chip_class;   // "fg|bg" → its CSS class
     std::vector<size_t> shown;              // the items in the list, in its order
+    std::vector<int> shown_group;           // their heading: 0 = used last, then 1 + the index in host.groups
     graphene_rect_t placed{};               // where the lister was when the palette was last placed
 };
 std::unique_ptr<State> g;
@@ -184,13 +187,16 @@ GtkWidget *make_row(const Item &it, const std::vector<std::string> &words) {
 void refill() {
     if (!g) return;
     std::vector<std::string> words = words_of(gtk_editable_get_text(GTK_EDITABLE(g->entry)));
-    struct Hit { size_t i; int score, recent; };
+    struct Hit { size_t i; int score, recent, group; };
     std::vector<Hit> hits;
     const auto &items = g->host.items;
     for (size_t i = 0; i < items.size(); ++i) {
         const Item &it = items[i];
         int recent = recent_rank(it.key);
-        if (words.empty()) { hits.push_back({i, 0, recent}); continue; }
+        int group = 1 + static_cast<int>(std::find(g->host.groups.begin(), g->host.groups.end(), it.group) - g->host.groups.begin());
+        if (recent >= 0) group = 0;                       // the last used: their own group on top
+        if (!g->host.grouped) group = 0;                  // one list
+        if (words.empty()) { hits.push_back({i, 0, recent, group}); continue; }
         std::string t = lower(it.title), hay = t + "\n" + lower(it.detail) + "\n" + lower(it.chip);
         bool all = true;
         for (const auto &w : words) all = all && hay.find(w) != std::string::npos;
@@ -199,9 +205,10 @@ void refill() {
         const std::string &w0 = words[0];
         size_t at = t.find(w0);
         int score = at == 0 ? 0 : (at != std::string::npos && !g_ascii_isalnum(t[at - 1])) ? 1 : 2;
-        hits.push_back({i, score, recent});
+        hits.push_back({i, score, recent, group});
     }
     std::stable_sort(hits.begin(), hits.end(), [&](const Hit &a, const Hit &b) {
+        if (a.group != b.group) return a.group < b.group;  // by the headings, in each the best first, then A–Z
         if (a.score != b.score) return a.score < b.score;
         bool ra = a.recent >= 0, rb = b.recent >= 0;      // the used ones first, the last used on top
         if (ra != rb) return ra;
@@ -210,8 +217,10 @@ void refill() {
     });
     gtk_list_box_remove_all(GTK_LIST_BOX(g->list));
     g->shown.clear();
+    g->shown_group.clear();
     for (const Hit &h : hits) {
         g->shown.push_back(h.i);
+        g->shown_group.push_back(h.group);
         gtk_list_box_append(GTK_LIST_BOX(g->list), make_row(items[h.i], words));
     }
     gtk_label_set_text(GTK_LABEL(g->foot), (std::string("↑↓ choose    Enter run    Esc close    ") +
@@ -256,6 +265,19 @@ std::string chip_rule(const std::string &cls, const std::string &fg, const std::
     return r + " }\n";
 }
 
+// a CSS class for every pair of button colours not seen yet (into css_text)
+void add_chip_classes(const std::vector<Item> &items) {
+    if (!g->host.chips) return;
+    for (const Item &it : items) {
+        if (it.chip.empty()) continue;
+        std::string k = it.chip_fg + "|" + it.chip_bg;
+        if (g->chip_class.count(k)) continue;
+        std::string cls = "cmdpal-c" + std::to_string(g->chip_class.size());
+        g->chip_class[k] = cls;
+        g->css_text += chip_rule(cls, it.chip_fg, it.chip_bg);
+    }
+}
+
 void place() {
     if (!g) return;
     graphene_rect_t b;
@@ -267,11 +289,34 @@ void place() {
     gtk_widget_set_margin_start(g->dim, x);
     gtk_widget_set_margin_top(g->dim, y);
     gtk_widget_set_size_request(g->dim, w, h);
-    int cw = std::max(260, std::min(820, w - 40));
-    gtk_widget_set_size_request(g->card, cw, -1);
+    // 2 cm from the left and the right edge of the lister (his wish): the pixels of a centimetre from the monitor's size
+    int cm = 38;                                              // 96 dpi when the monitor does not say its size
+    if (GdkSurface *sf = gtk_native_get_surface(gtk_widget_get_native(g->host.overlay)))
+        if (GdkMonitor *mon = gdk_display_get_monitor_at_surface(gdk_surface_get_display(sf), sf)) {
+            GdkRectangle geo;
+            gdk_monitor_get_geometry(mon, &geo);
+            if (int mm = gdk_monitor_get_width_mm(mon); mm > 50) cm = std::max(10, geo.width * 10 / mm);
+        }
+    int edge = std::min(2 * cm, std::max(8, (w - 260) / 2));  // a narrow lister: less room at the sides
+    int cw = std::max(260, w - 2 * edge);
     gtk_widget_set_margin_start(g->card, x + (w - cw) / 2);
-    gtk_widget_set_margin_top(g->card, y + h / 8);
-    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(g->scroll), std::max(120, h * 6 / 10));
+    int top = y + h / 8;                                      // the top as it was (he liked it)
+    gtk_widget_set_margin_top(g->card, top);
+    // down to 2 cm above the status line of the lister (the counts, the free space); without one: above its bottom
+    int bottom = y + h;
+    std::function<GtkWidget *(GtkWidget *)> status = [&](GtkWidget *w0) -> GtkWidget * {
+        for (GtkWidget *c = gtk_widget_get_first_child(w0); c; c = gtk_widget_get_next_sibling(c)) {
+            if (!gtk_widget_get_mapped(c)) continue;
+            if (gtk_widget_has_css_class(c, "pane-status")) return c;
+            if (GtkWidget *f = status(c)) return f;
+        }
+        return nullptr;
+    };
+    graphene_rect_t sb;
+    if (GtkWidget *st = status(g->host.area))
+        if (gtk_widget_compute_bounds(st, g->host.overlay, &sb) && sb.origin.y > top) bottom = static_cast<int>(sb.origin.y);
+    int ch = std::max(200, bottom - 2 * cm - top);            // always this high: the list fills it
+    gtk_widget_set_size_request(g->card, cw, ch);
 }
 
 void finish(const std::string *key) {
@@ -302,6 +347,21 @@ void finish(const std::string *key) {
 
 bool is_open() { return g != nullptr; }
 
+void add_items(std::vector<Item> items) {
+    if (!g || items.empty()) return;
+    add_chip_classes(items);
+    gtk_css_provider_load_from_string(g->css, g->css_text.c_str());
+    for (Item &it : items) g->host.items.push_back(std::move(it));
+    // the chosen line stays chosen (refill would choose the first one)
+    std::string key;
+    if (GtkListBoxRow *r = gtk_list_box_get_selected_row(GTK_LIST_BOX(g->list)))
+        if (int i = gtk_list_box_row_get_index(r); i >= 0 && i < static_cast<int>(g->shown.size()))
+            key = g->host.items[g->shown[i]].key;
+    refill();
+    for (size_t i = 0; i < g->shown.size(); ++i)
+        if (g->host.items[g->shown[i]].key == key) { select_index(static_cast<int>(i)); break; }
+}
+
 void close() { finish(nullptr); }
 
 void open(Host host) {
@@ -326,19 +386,15 @@ void open(Host host) {
         ".cmdpal .cmdpal-key { color: " + g->host.accent + "; font-weight: bold; font-size: 90%; padding: 0 6px; "
         "border: 1px solid alpha(" + g->host.accent + ", 0.6); border-radius: 4px; background: alpha(" + g->host.accent + ", 0.12); }\n"
         ".cmdpal .cmdpal-detail { opacity: 0.55; }\n"
+        ".cmdpal .cmdpal-head { padding: 8px 8px 2px 8px; }\n"
+        ".cmdpal .cmdpal-head label { color: " + g->host.accent + "; font-weight: bold; font-size: 85%; letter-spacing: 1px; }\n"
+        ".cmdpal .cmdpal-head separator { background: alpha(" + g->host.accent + ", 0.3); min-height: 1px; }\n"
         ".cmdpal .cmdpal-foot { opacity: 0.6; font-size: 90%; margin-top: 6px; padding-top: 6px; "
         "border-top: 1px solid alpha(currentColor, 0.15); }\n";
-    if (g->host.chips)
-        for (const Item &it : g->host.items) {
-            if (it.chip.empty()) continue;
-            std::string k = it.chip_fg + "|" + it.chip_bg;
-            if (g->chip_class.count(k)) continue;
-            std::string cls = "cmdpal-c" + std::to_string(g->chip_class.size());
-            g->chip_class[k] = cls;
-            css += chip_rule(cls, it.chip_fg, it.chip_bg);
-        }
+    g->css_text = css;
+    add_chip_classes(g->host.items);
     g->css = gtk_css_provider_new();
-    gtk_css_provider_load_from_string(g->css, css.c_str());
+    gtk_css_provider_load_from_string(g->css, g->css_text.c_str());
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(g->css),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
 
@@ -376,9 +432,30 @@ void open(Host host) {
         gtk_list_box_select_row(l, r);
         run_selected();
     }), nullptr);
+    // a heading over the first line of each group
+    gtk_list_box_set_header_func(GTK_LIST_BOX(g->list), [](GtkListBoxRow *row, GtkListBoxRow *, gpointer) {
+        if (!g || !g->host.grouped) return;
+        int i = gtk_list_box_row_get_index(row);
+        if (i < 0 || i >= static_cast<int>(g->shown_group.size())) return;
+        int grp = g->shown_group[i];
+        if (i > 0 && g->shown_group[i - 1] == grp) { gtk_list_box_row_set_header(row, nullptr); return; }
+        std::string name = grp == 0 ? "Recently used" : grp - 1 < static_cast<int>(g->host.groups.size())
+                                                         ? g->host.groups[grp - 1] : "Other";
+        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_add_css_class(box, "cmdpal-head");
+        char *up = g_utf8_strup(name.c_str(), -1);
+        GtkWidget *l = gtk_label_new(up);
+        g_free(up);
+        GtkWidget *line = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+        gtk_widget_set_hexpand(line, TRUE);
+        gtk_widget_set_valign(line, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(box), l);
+        gtk_box_append(GTK_BOX(box), line);
+        gtk_list_box_row_set_header(row, box);
+    }, nullptr, nullptr);
     g->scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(g->scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(g->scroll), TRUE);
+    gtk_widget_set_vexpand(g->scroll, TRUE);                  // the list takes the height of the box
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(g->scroll), g->list);
     gtk_box_append(GTK_BOX(g->card), g->scroll);
 
