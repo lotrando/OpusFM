@@ -175,6 +175,17 @@ std::string usage_text(const Usage &u, bool long_form) {
 bool is_claude(const std::string &pk) { return pk == kPrefix || pk.rfind(std::string(kPrefix) + ":", 0) == 0; }
 std::string pk_for(const std::string &dir) { return std::string(kPrefix) + ":" + dir; }
 
+// also without Claude: the dictation of other fields (tools/voice) uses it
+std::string voice_language() {
+    if (!g_voice_lang.empty()) return g_voice_lang;
+    const char *const *langs = g_get_language_names();      // e.g. cs_CZ.UTF-8, cs_CZ, cs, C
+    for (int i = 0; langs && langs[i]; ++i) {
+        std::string l = langs[i];
+        if (l.size() == 2 && l != "C") return l;
+    }
+    return "auto";
+}
+
 #ifndef HAVE_CLAUDE
 
 bool available() { return false; }
@@ -1882,20 +1893,6 @@ gboolean on_input_key(GtkEventControllerKey *, guint key, guint, GdkModifierType
 }
 
 // ---- dictation: the microphone records (PipeWire), whisper.cpp writes it down into the input ----
-
-}  // namespace
-
-std::string voice_language() {
-    if (!g_voice_lang.empty()) return g_voice_lang;
-    const char *const *langs = g_get_language_names();      // e.g. cs_CZ.UTF-8, cs_CZ, cs, C
-    for (int i = 0; langs && langs[i]; ++i) {
-        std::string l = langs[i];
-        if (l.size() == 2 && l != "C") return l;
-    }
-    return "auto";
-}
-
-namespace {
 
 void mic_state(View *v) {
     if (!v->mic) return;

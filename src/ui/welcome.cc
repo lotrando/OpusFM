@@ -22,6 +22,10 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.266", {
+        {true, {"OpusFM can be built without Claude again (USE flag “claude” off).",
+                "OpusFM jde znovu sestavit i bez Claude (vypnutý USE flag „claude“)."}},
+    }},
     {"0.8.265", {
         {false, {"No folder opens twice: a place, a typed path or a new tab of a folder that is open already switches to "
                  "its tab. The middle button (the wheel) on a folder opens it in a new tab. Settings is only opened and "
