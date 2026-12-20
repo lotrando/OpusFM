@@ -22,6 +22,12 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.267", {
+        {false, {"Claude tab: the limits of the subscription are two small bars (5 hours and the week): the fill is what "
+                 "is used, the line across it how much of the time is over. Only a limit from 85 % turns orange.",
+                 "Záložka Claude: limity předplatného jsou dva malé proužky (5 hodin a týden): výplň je, kolik je "
+                 "vyčerpáno, svislá čárka, kolik času z období uběhlo. Oranžově jen limit od 85 %."}},
+    }},
     {"0.8.266", {
         {true, {"OpusFM can be built without Claude again (USE flag “claude” off).",
                 "OpusFM jde znovu sestavit i bez Claude (vypnutý USE flag „claude“)."}},

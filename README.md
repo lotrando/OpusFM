@@ -634,8 +634,9 @@ of the lister, like the Tox and Torrents tabs) holds the clock that lists the ea
 edit files freely / only plan); what you choose there is kept in the settings (Settings → Services → Claude: Model,
 Effort, Permissions) for new tabs. Under the conversation is only the field to write in (one line, growing with
 the text, like the Tox chat's) with the emoji and the microphone inside it and Send beside it. The head of
-the tab shows the limits of the subscription (`5 h 68 % · week 35 %`, the times of the resets in its tooltip;
-yellow from 85 %), updated with every answer. The clock turns the tab into a list of the earlier conversations in the folder,
+the tab shows the limits of the subscription as two small bars, 5 h and week: the fill is what is used, the line
+across it how much of the time is over (the percentages and the times of the resets in its tooltip; a limit from 85 %
+is orange), updated with every answer. The clock turns the tab into a list of the earlier conversations in the folder,
 like a folder in the lister (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the
 terminal and of VS Code too; columns Conversation, Messages, Changed, sorted by a click on a title): **Enter** opens one
 with its messages and the next message goes on with it, **Delete** puts it into the trash (asks first), **Esc** or the
