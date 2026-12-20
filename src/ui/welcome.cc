@@ -22,6 +22,14 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.269", {
+        {false, {"Command palette: mounted disks and saved servers too, sorted under headings (Recently used, Mounted "
+                 "disks, Servers, Folders, Functions; one list instead: Settings → Listers → Lists). The box is wider "
+                 "and taller: 2 cm from the edges of the lister.",
+                 "Příkazová paleta: i připojené disky a uložené servery, seřazené pod nadpisy (Naposledy použité, "
+                 "Připojené disky, Servery, Složky, Funkce; jeden seznam: Nastavení → Listery → Seznamy). Okno je "
+                 "širší a vyšší: 2 cm od krajů listeru."}},
+    }},
     {"0.8.268", {
         {false, {"Command palette (Ctrl+Shift+P): type what you want to do and press Enter. Every function, your own "
                  "buttons and folders, each line with your button in its colours and its key. The functions used last "
