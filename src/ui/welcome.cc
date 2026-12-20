@@ -22,6 +22,14 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.265", {
+        {false, {"No folder opens twice: a place, a typed path or a new tab of a folder that is open already switches to "
+                 "its tab. The middle button (the wheel) on a folder opens it in a new tab. Settings is only opened and "
+                 "closed: closing it no longer leaves a folder tab behind.",
+                 "Žádná složka se neotevře dvakrát: místo, napsaná cesta nebo nová záložka už otevřené složky přepne na "
+                 "její záložku. Prostřední tlačítko (kolečko) na složce ji otevře v nové záložce. Nastavení se jen "
+                 "otevírá a zavírá: po zavření už nezůstane záložka se složkou navíc."}},
+    }},
     {"0.8.264", {
         {false, {"What's new shows the newest version; the older ones open under “Earlier versions”. The window title "
                  "is just “OpusFM”. Tested on Arch Linux (Wayland and X11).",
