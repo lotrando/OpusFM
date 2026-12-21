@@ -5189,7 +5189,7 @@ void apply_ui_css() {
                          row + " entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
             heads += ".pane .tox-head { padding-top: 0; padding-bottom: 0; }\n"
                      ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn, "
-                     ".pane .torrent-head dropdown > button { padding: 0 10px; }\n";   // a label: not the icons' 2 px
+                     ".pane .torrent-head dropdown > button, .pane .gh-head .linked > button { padding: 0 10px; }\n";   // labels: not the icons' 2 px
             // the title bar of the dialogs (dlgframe: Settings, Copy, Rename …) lower too; its round ✕ held it high
             if (pad == 1)
                 css += "headerbar.dlg-header { min-height: 26px; }\n"
