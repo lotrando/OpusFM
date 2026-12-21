@@ -486,6 +486,8 @@ double evaluate(const std::string &expr, bool degrees, bool *ok) {
 }
 
 // ---- Hyprland: keep the window's centre when Scientific changes its width ----
+bool on_hyprland() { return g_getenv("HYPRLAND_INSTANCE_SIGNATURE") != nullptr; }
+
 // Where the window is (hyprctl activewindow -j: "address", "at", "size"); false = not known.
 bool hypr_geometry(std::string *addr, int *x, int *y, int *w, int *h) {
     gchar *out = nullptr;
@@ -528,9 +530,13 @@ void keep_centre(Calc *c) {
         std::string addr;
         int x, y, ww, hh;
         if (hypr_geometry(&addr, &x, &y, &ww, &hh) && addr == c->hypr_addr) {
-            std::string arg = "exact " + std::to_string(c->cx - ww / 2) + " " + std::to_string(c->cy) +
-                              ",address:" + addr;
-            const char *argv[] = {"hyprctl", "dispatch", "movewindowpixel", arg.c_str(), nullptr};
+            // Hyprland 0.54 remembers the size a window opened with and pulls it back to that while it is dragged (the
+            // calculator was cut, blinking). resizewindowpixel adds the difference to the remembered size; the window
+            // itself has a fixed size and stays as it is.
+            std::string arg = "dispatch resizewindowpixel " + std::to_string(nw - c->old_w) + " 0,address:" + addr +
+                              " ; dispatch movewindowpixel exact " + std::to_string(c->cx - nw / 2) + " " +
+                              std::to_string(c->cy) + ",address:" + addr;
+            const char *argv[] = {"hyprctl", "--batch", arg.c_str(), nullptr};
             if (GSubprocess *s = g_subprocess_newv(argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
                                                                                      G_SUBPROCESS_FLAGS_STDERR_SILENCE), nullptr))
                 g_object_unref(s);
@@ -782,7 +788,6 @@ void open(GtkWindow *parent) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_set_hexpand(row, TRUE);
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(hbw), row);
-    gtk_window_set_titlebar(GTK_WINDOW(c->win), hbw);
     GtkWidget *tl = gtk_label_new("Calculator");
     gtk_widget_add_css_class(tl, "dlg-title");
     gtk_widget_set_margin_end(tl, 8);                // not glued to Scientific
@@ -1002,7 +1007,18 @@ void open(GtkWindow *parent) {
         for (int k = 0; k < 4; ++k) gtk_grid_attach(GTK_GRID(g), key(c, nk[r][k].l, nk[r][k].w, nk[r][k].css), k, r, 1, 1);
     gtk_box_append(GTK_BOX(keys), g);
     gtk_box_append(GTK_BOX(box), keys);
-    gtk_window_set_child(GTK_WINDOW(c->win), box);
+    if (on_hyprland()) {
+        // The head inside the window and no frame drawn by GTK (Hyprland draws its own corners and shadow): with GTK's
+        // shadow the window opened 20 px bigger than it is, and Hyprland pulled it back to that size while dragged.
+        gtk_window_set_decorated(GTK_WINDOW(c->win), FALSE);
+        GtkWidget *all = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_append(GTK_BOX(all), hbw);
+        gtk_box_append(GTK_BOX(all), box);
+        gtk_window_set_child(GTK_WINDOW(c->win), all);
+    } else {
+        gtk_window_set_titlebar(GTK_WINDOW(c->win), hbw);
+        gtk_window_set_child(GTK_WINDOW(c->win), box);
+    }
 
     g_signal_connect(sci, "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
         auto *c = static_cast<Calc *>(p);
@@ -1010,11 +1026,11 @@ void open(GtkWindow *parent) {
         // Hyprland: the window grows / shrinks from its top left corner; it is moved back so that its centre stays
         // where it was: it widens and narrows to both sides alike (a program on Wayland cannot move itself; elsewhere
         // nothing happens)
-        if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) remember_centre(c);
+        if (on_hyprland()) remember_centre(c);
         gtk_widget_set_visible(c->sci, on);
         gtk_widget_set_visible(c->degbtn, on);
         gtk_entry_grab_focus_without_selecting(GTK_ENTRY(c->entry));
-        if (g_getenv("HYPRLAND_INSTANCE_SIGNATURE")) keep_centre(c);
+        if (on_hyprland()) keep_centre(c);
     }), c);
     g_signal_connect(gtk_widget_get_first_child(c->degbtn), "toggled", G_CALLBACK(+[](GtkToggleButton *t, gpointer p) {
         auto *c = static_cast<Calc *>(p);
