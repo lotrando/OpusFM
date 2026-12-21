@@ -22,6 +22,19 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.270", {
+        {true, {"The time of files (the Modified column, the preview) is the local one: it was shown in UTC, one hour less "
+                "in winter and two in summer in Central Europe.",
+                "Čas souborů (sloupec Modified, náhled) je místní: ukazoval se světový (UTC), u nás v zimě o hodinu a "
+                "v létě o dvě méně."}},
+        {true, {"Claude runs in one OpusFM only and a conversation opens only once: two windows could work on the same "
+                "thing without knowing of each other.",
+                "Claude běží jen v jednom OpusFM a konverzace se otevře jen jednou: dvě okna mohla dělat na tomtéž a "
+                "nevědět o sobě."}},
+        {true, {"The ✕ of a tab (Ctrl+W) closes a module (Apps, Claude, Tox …) in the only tab of a lister too; the folder "
+                "comes back.",
+                "Křížek na záložce (Ctrl+W) zavře modul (Apps, Claude, Tox …) i v jediné záložce listeru a vrátí se složka."}},
+    }},
     {"0.8.269", {
         {false, {"Command palette: mounted disks and saved servers too, sorted under headings (Recently used, Mounted "
                  "disks, Servers, Folders, Functions; one list instead: Settings → Listers → Lists). The box is wider "

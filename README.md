@@ -653,7 +653,8 @@ across it how much of the time is over (the percentages and the times of the res
 is orange), updated with every answer. The clock turns the tab into a list of the earlier conversations in the folder,
 like a folder in the lister (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the
 terminal and of VS Code too; columns Conversation, Messages, Changed, sorted by a click on a title): **Enter** opens one
-with its messages and the next message goes on with it, **Delete** puts it into the trash (asks first), **Esc** or the
+with its messages and the next message goes on with it (one that is open in another tab is not opened
+twice). Claude runs in one OpusFM only: a second running OpusFM says so in its Claude tab. **Delete** puts it into the trash (asks first), **Esc** or the
 clock again goes back to the chat.
 
 **Settings → Services → Claude**: the e-mail of the account (Log in opens the login page with it filled in), Log out,

@@ -10,9 +10,12 @@
 #include "listen.hh"
 #include "thumbs.hh"
 
+#include <fcntl.h>
 #include <glib/gstdio.h>
+#include <sys/file.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -391,6 +394,7 @@ struct View {
     GDataInputStream *out = nullptr, *err = nullptr;
     std::string err_tail;                          // the end of its stderr (shown when it ends badly)
     std::string session;                           // the conversation (a restarted program goes on with --resume)
+    int lock_fd = -1;                              // the conversation belongs to this tab (lock_conversation)
     bool busy_now = false;
     gint64 turn_start = 0;
     guint stop_timer = 0;
@@ -810,7 +814,49 @@ void stopped(View *v) {
     v->err_tail.clear();
 }
 
+// One tab for one conversation: two (a second OpusFM window too) would both write into it and work on the same thing
+// without knowing of each other. The lock ends with the process, also after a crash. -1 = it is open elsewhere,
+// -2 = no lock can be made here (goes on without one).
+int lock_conversation(const std::string &id) {
+    std::string dir = std::string(g_get_user_runtime_dir()) + "/opusfm";
+    g_mkdir_with_parents(dir.c_str(), 0700);
+    int fd = ::open((dir + "/claude-" + id + ".lock").c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return -2;
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+    bool taken = errno == EWOULDBLOCK;
+    ::close(fd);
+    return taken ? -1 : -2;
+}
+
+// Claude runs in one OpusFM only (like Tox): the first one with a Claude tab has it until its last Claude tab closes.
+int g_views = 0;                                   // the Claude tabs of this OpusFM
+int g_app_lock = -1;
+constexpr const char *kElsewhere = "Claude is already open in another running OpusFM. Go on there, or close it there and "
+                                   "write here again.";
+
+bool claude_is_ours() {
+    if (g_app_lock == -1) g_app_lock = lock_conversation("app");
+    return g_app_lock != -1;
+}
+
+void view_closed() {
+    if (--g_views > 0) return;
+    if (g_app_lock >= 0) ::close(g_app_lock);
+    g_app_lock = -1;
+}
+
+// The conversation of the tab and its lock ("" = none).
+void set_session(View *v, const std::string &id, int lock_fd) {
+    if (v->lock_fd >= 0) ::close(v->lock_fd);
+    v->lock_fd = lock_fd;
+    v->session = id;
+}
+
 bool start(View *v) {
+    if (!claude_is_ours()) {
+        add_row(v, note(kElsewhere, "claude-error"));
+        return false;
+    }
     std::string prog = program();
     if (prog.empty()) {
         add_row(v, note("The program claude was not found. Install Claude Code (or its extension of VS Code), "
@@ -1255,7 +1301,7 @@ void handle_line(View *v, const std::string &line) {
     } else if (!strcmp(type, "system")) {
         const char *sub = jstr(o, "subtype");
         if (sub && !strcmp(sub, "init")) {
-            if (const char *s = jstr(o, "session_id")) v->session = s;
+            if (const char *s = jstr(o, "session_id"); s && v->session != s) set_session(v, s, lock_conversation(s));
             const char *m = jstr(o, "model");
             update_title(v, m ? m : "");
             std::string fam, ver;
@@ -1570,7 +1616,7 @@ void new_conversation(View *v) {
     kill_program(v);
     for (Ask *a : v->asks) delete a;
     v->asks.clear();
-    v->session.clear();
+    set_session(v, "", -1);
     v->context = 0;
     v->tools.clear();
     v->always.clear();
@@ -1670,8 +1716,15 @@ std::vector<Past> past_conversations(const std::string &dir) {
 }
 
 void open_conversation(View *v, const std::string &id) {
+    if (id == v->session) return;                  // it is in this tab already
+    int lock = lock_conversation(id);
+    if (lock == -1) {
+        add_row(v, note("This conversation is open in another tab or in another running OpusFM. Go on there, or close it "
+                        "there and open it here again.", "claude-error"));
+        return;
+    }
     new_conversation(v);
-    v->session = id;                               // the next message goes on with --resume <id>
+    set_session(v, id, lock);                      // the next message goes on with --resume <id>
     v->context = 0;                                // known again with the next answer
     gchar *data = nullptr;
     if (!g_file_get_contents((projects_dir(v->dir) + "/" + id + ".jsonl").c_str(), &data, nullptr, nullptr)) {
@@ -1790,6 +1843,14 @@ void history_delete(View *v) {
     gpointer item = gtk_single_selection_get_selected_item(sel);
     const Past *p = item ? past_at(v, item) : nullptr;
     if (!p) return;
+    if (p->id != v->session) {
+        int lock = lock_conversation(p->id);
+        if (lock == -1) {
+            gtk_label_set_text(GTK_LABEL(v->status), "This conversation is open in another tab or OpusFM: not deleted.");
+            return;
+        }
+        if (lock >= 0) ::close(lock);
+    }
     std::string id = p->id, number = gtk_string_object_get_string(GTK_STRING_OBJECT(item));
     ++v->pending;                                  // the View lives until the answer
     fileops::ask(v->panel->window(), "Delete conversation", "\"" + p->title + "\" goes to the trash.", {"Cancel", "Delete"},
@@ -2148,6 +2209,8 @@ void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
     v->dead = true;
     kill_program(v);
+    set_session(v, "", -1);                        // free for another tab
+    view_closed();
     if (v->listen) listen::abandon(v->listen);
     v->listen = nullptr;
     for (Ask *a : v->asks) delete a;
@@ -2326,10 +2389,6 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_box_append(GTK_BOX(head), v->stop);
     gtk_box_append(GTK_BOX(head), head_button("opusfm-add-symbolic", "New conversation", G_CALLBACK(+[](GtkButton *, gpointer p) {
         new_conversation(static_cast<View *>(p));
-    }), v));
-    gtk_box_append(GTK_BOX(head), head_button("opusfm-folder-symbolic", "Close: this tab shows a folder again",
-                                              G_CALLBACK(+[](GtkButton *, gpointer p) {
-        static_cast<View *>(p)->panel->close_chat();
     }), v));
     gtk_box_append(GTK_BOX(v->root), head);
     // as high as the path line of the lister, where it stands (the top or, Settings, the bottom of the tab)
@@ -2577,6 +2636,8 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     g_signal_connect(v->root, "unmap", G_CALLBACK(+[](GtkWidget *w, gpointer) { mark(w, false); }), nullptr);
     g_signal_connect(v->root, "destroy", G_CALLBACK(on_destroy), v);
     new_conversation(v);
+    ++g_views;
+    if (!claude_is_ours()) add_row(v, note(kElsewhere, "claude-error"));
     gchar *base = g_path_get_basename(v->dir.c_str());
     panel->set_chat_title(std::string("Claude · ") + base);
     g_free(base);

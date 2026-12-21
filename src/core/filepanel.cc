@@ -403,7 +403,9 @@ void label_bind(GtkSignalListItemFactory *, GtkListItem *li, gpointer data) {
         }
         break;
     case COL_MTIME: {
-        GDateTime *dt = g_file_info_get_modification_date_time(info);
+        GDateTime *utc = g_file_info_get_modification_date_time(info);   // GLib gives it in UTC
+        GDateTime *dt = utc ? g_date_time_to_local(utc) : nullptr;
+        if (utc) g_date_time_unref(utc);
         if (dt) {
             char *s = g_date_time_format(dt, "%Y-%m-%d %H:%M");
             gtk_label_set_text(lbl, s);

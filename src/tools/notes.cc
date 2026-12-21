@@ -166,8 +166,9 @@ void fill_row(Note &n) {
     gtk_label_set_max_width_chars(GTK_LABEL(t), 1);
     gtk_widget_set_hexpand(t, TRUE);
     gtk_box_append(GTK_BOX(top), t);
-    std::string marks = std::string(n.pinned ? "📌" : "") + (n.secret ? "🔒" : "") + (n.pictures.empty() ? "" : "🖼");
-    if (!marks.empty()) gtk_box_append(GTK_BOX(top), gtk_label_new(marks.c_str()));
+    if (n.pinned) gtk_box_append(GTK_BOX(top), gtk_image_new_from_icon_name("opusfm-pin-symbolic"));
+    if (n.secret) gtk_box_append(GTK_BOX(top), gtk_image_new_from_icon_name("opusfm-lock-symbolic"));
+    if (!n.pictures.empty()) gtk_box_append(GTK_BOX(top), gtk_image_new_from_icon_name("opusfm-photo-symbolic"));
     gtk_box_append(GTK_BOX(box), top);
     std::string sub = when(n.modified);
     std::string pv = n.secret ? std::string("secret") : first_line(n.text);
@@ -513,8 +514,8 @@ void set_secret(bool on) {
     update_status(on ? "Secret: the text is in the keyring now" : "Not secret any more: the text is in its file");
 }
 
-GtkWidget *tool(const char *icon, const char *label, const char *tip) {
-    GtkWidget *b = gtk_button_new();
+GtkWidget *tool(const char *icon, const char *label, const char *tip, bool toggle = false) {
+    GtkWidget *b = toggle ? gtk_toggle_button_new() : gtk_button_new();
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     if (icon) gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(icon));
     if (label) gtk_box_append(GTK_BOX(box), gtk_label_new(label));
@@ -531,7 +532,6 @@ void ensure_css() {
     done = true;
     GtkCssProvider *cp = gtk_css_provider_new();
     gtk_css_provider_load_from_string(cp,
-        ".notes-side { border-right: 1px solid alpha(currentColor, 0.15); }"
         ".notes-row { padding: 6px 10px; }"
         ".notes-title { font-weight: 700; }"
         ".notes-head { font-weight: 700; font-size: 140%; }"
@@ -561,17 +561,15 @@ void open(GtkWindow *parent) {
     if (parent && gtk_widget_get_width(GTK_WIDGET(parent)) > 0) w = std::min(w, gtk_widget_get_width(GTK_WIDGET(parent)) - 80);
     gtk_window_set_default_size(GTK_WINDOW(u->win), std::max(w, 700), 720);
 
-    GtkWidget *pan = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-    gtk_paned_set_position(GTK_PANED(pan), 330);
-    gtk_paned_set_shrink_start_child(GTK_PANED(pan), FALSE);
-    gtk_paned_set_resize_start_child(GTK_PANED(pan), FALSE);
+    GtkWidget *pan = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);   // no divider: the list has a fixed width (his wish)
 
     // ---- left: search, sorting, the notes
     GtkWidget *side = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(side, "notes-side");
     for (auto set : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start})
         set(side, 12);
-    gtk_widget_set_size_request(side, 260, -1);
+    gtk_widget_set_size_request(side, 318, -1);
+    gtk_widget_set_hexpand(side, FALSE);                // the search field in it would make it grow
     GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_set_margin_end(srow, 10);
     u->search = gtk_search_entry_new();
@@ -581,18 +579,16 @@ void open(GtkWindow *parent) {
     GtkWidget *add = gtk_button_new_from_icon_name("opusfm-add-symbolic");
     gtk_widget_add_css_class(add, "suggested-action");
     gtk_widget_set_tooltip_text(add, "New note (Ctrl+N)");
-    gtk_box_append(GTK_BOX(srow), add);
     gtk_box_append(GTK_BOX(side), srow);
     GtkWidget *orow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_set_margin_end(orow, 10);
-    GtkWidget *ol = gtk_label_new("Sort");
-    gtk_widget_add_css_class(ol, "dim-label");
-    gtk_box_append(GTK_BOX(orow), ol);
     const char *sorts[] = {"Last changed", "Created", "Title", nullptr};
     u->sort = gtk_drop_down_new_from_strings(sorts);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(u->sort), static_cast<guint>(g_sort));
     gtk_widget_set_hexpand(u->sort, TRUE);
+    gtk_widget_set_tooltip_text(u->sort, "Sort the notes by");
     gtk_box_append(GTK_BOX(orow), u->sort);
+    gtk_box_append(GTK_BOX(orow), add);
     gtk_box_append(GTK_BOX(side), orow);
     u->list = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(u->list), GTK_SELECTION_BROWSE);
@@ -607,7 +603,7 @@ void open(GtkWindow *parent) {
     gtk_widget_add_css_class(u->count, "dim-label");
     gtk_label_set_xalign(GTK_LABEL(u->count), 0.0f);
     gtk_box_append(GTK_BOX(side), u->count);
-    gtk_paned_set_start_child(GTK_PANED(pan), side);
+    gtk_box_append(GTK_BOX(pan), side);
 
     // ---- right: the note
     u->stack = gtk_stack_new();
@@ -631,26 +627,20 @@ void open(GtkWindow *parent) {
     gtk_box_append(GTK_BOX(ed), u->dates);
 
     GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    u->pin = gtk_toggle_button_new();
-    gtk_button_set_child(GTK_BUTTON(u->pin), gtk_label_new("📌 Pin"));
-    gtk_widget_add_css_class(u->pin, "flat");
-    gtk_widget_set_focusable(u->pin, FALSE);
-    gtk_widget_set_tooltip_text(u->pin, "Pinned notes stay at the top of the list");
-    u->lock = gtk_toggle_button_new();
-    gtk_button_set_child(GTK_BUTTON(u->lock), gtk_label_new("🔒 Secret"));
-    gtk_widget_add_css_class(u->lock, "flat");
-    gtk_widget_set_focusable(u->lock, FALSE);
+    gtk_widget_add_css_class(tools, "notes-tools");     // under the mouse / switched on: the palette's colour (main.cc)
+    u->pin = tool("opusfm-pin-symbolic", "Pin", "Pinned notes stay at the top of the list", true);
     bool keyring = connections::has_keyring();
+    u->lock = tool("opusfm-lock-symbolic", "Secret",
+                   keyring ? "Secret: the text is kept encrypted in the system keyring, not in a file"
+                           : "This OpusFM was built without the keyring (USE flag libsecret)", true);
     gtk_widget_set_sensitive(u->lock, keyring);
-    gtk_widget_set_tooltip_text(u->lock, keyring ? "Secret: the text is kept encrypted in the system keyring, not in a file"
-                                                 : "This OpusFM was built without the keyring (USE flag libsecret)");
-    GtkWidget *date = tool(nullptr, "Date", "Insert the date and time (Ctrl+D)");
+    GtkWidget *date = tool("opusfm-calendar-symbolic", "Date", "Insert the date and time (Ctrl+D)");
     GtkWidget *shot = tool("opusfm-photo-symbolic", "OpusFM", "Add a picture of the OpusFM window to the note");
     GtkWidget *pic = tool("opusfm-attach-symbolic", "Picture…", "Add a picture from a file");
     GtkWidget *copy = tool("opusfm-copy-symbolic", nullptr, "Copy the note (title and text) to the clipboard");
     GtkWidget *exp = tool("opusfm-download-symbolic", nullptr, "Save the note as a text file…");
     GtkWidget *del = tool("opusfm-trash-symbolic", nullptr, "Delete the note");
-    for (GtkWidget *b : {u->pin, u->lock, date, shot, pic}) gtk_box_append(GTK_BOX(tools), b);
+    for (GtkWidget *b : {date, u->pin, u->lock, shot, pic}) gtk_box_append(GTK_BOX(tools), b);
     GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(gap, TRUE);
     gtk_box_append(GTK_BOX(tools), gap);
@@ -707,7 +697,8 @@ void open(GtkWindow *parent) {
     for (auto set : {gtk_widget_set_margin_bottom, gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         set(bottom, 12);
     gtk_box_append(GTK_BOX(right), bottom);
-    gtk_paned_set_end_child(GTK_PANED(pan), right);
+    gtk_widget_set_hexpand(right, TRUE);
+    gtk_box_append(GTK_BOX(pan), right);
     gtk_window_set_child(GTK_WINDOW(u->win), pan);
 
     // ---- the notes from the disk

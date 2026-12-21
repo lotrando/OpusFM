@@ -972,7 +972,6 @@ void on_mode(GtkToggleButton *b, gpointer p) {
     set_mode(v, GTK_WIDGET(b) == v->btn_all);
 }
 void on_btn_open(GtkButton *, gpointer p) { open_or_clone(static_cast<View *>(p)); }
-void on_btn_folder(GtkButton *, gpointer p) { static_cast<View *>(p)->panel->close_chat(); }
 void on_row_activated(GtkListBox *, GtkListBoxRow *, gpointer p) { open_or_clone(static_cast<View *>(p)); }
 void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
@@ -1128,7 +1127,6 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_box_append(GTK_BOX(head), head_button("opusfm-download-symbolic", "Clone / open (Enter)", G_CALLBACK(on_btn_open), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-trash-symbolic", "Delete the repository on GitHub (Delete; asks for its name)", G_CALLBACK(on_btn_delete), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-refresh-symbolic", "Load the list again", G_CALLBACK(on_btn_reload), v));
-    gtk_box_append(GTK_BOX(head), head_button("opusfm-folder-symbolic", "Close: this tab shows a folder again", G_CALLBACK(on_btn_folder), v));
     gtk_box_append(GTK_BOX(v->root), head);
     // as high as the path line of the lister, measured when shown (fonts may have changed meanwhile)
     g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {

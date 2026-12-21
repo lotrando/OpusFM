@@ -5138,6 +5138,10 @@ void apply_ui_css() {
         ".column-strip { background: alpha(" + act + ", 0.22); border-bottom: 2px solid alpha(" + act + ", 0.7); }\n"
         ".column-strip button:hover { background: alpha(" + act + ", 0.4); }\n"
         ".column-strip button.strip-on { background: alpha(" + act + ", 0.55); }\n"
+        // Notes: the buttons under the mouse and the switched on ones (Pin, Secret)
+        ".notes-tools button:hover { background: alpha(" + act + ", 0.4); }\n"
+        ".notes-tools button:checked { background: alpha(" + act + ", 0.55); }\n"
+        ".notes-tools button:checked:hover, .notes-tools button:active { background: alpha(" + act + ", 0.75); }\n"
         // your own messages in a Tox conversation (the others' are grey)
         ".tox-out { background: alpha(" + act + ", 0.30); }\n"
         ".up-cell, .up-strip { background: alpha(" + act + ", 0.14); }\n"

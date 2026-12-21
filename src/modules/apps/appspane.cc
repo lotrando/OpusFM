@@ -359,8 +359,6 @@ void app_menu(View *v, GtkFlowBoxChild *child, double x, double y) {
     gtk_popover_popup(GTK_POPOVER(pop));
 }
 
-void on_folder(GtkButton *, gpointer vp) { static_cast<View *>(vp)->panel->close_chat(); }
-
 }  // namespace
 
 bool is_apps(const std::string &pk) { return pk.rfind(kPrefix, 0) == 0; }
@@ -408,11 +406,6 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
         fill(v);
     }), v);
     gtk_box_append(GTK_BOX(head), v->hidden_btn);
-    GtkWidget *fold = gtk_button_new_from_icon_name("opusfm-folder-symbolic");
-    gtk_widget_add_css_class(fold, "flat");
-    gtk_widget_set_tooltip_text(fold, "Close: this tab shows a folder again");
-    g_signal_connect(fold, "clicked", G_CALLBACK(on_folder), v);
-    gtk_box_append(GTK_BOX(head), fold);
     gtk_box_append(GTK_BOX(v->root), head);
     // as high as the path line of the lister, measured when shown (fonts may have changed meanwhile)
     g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {

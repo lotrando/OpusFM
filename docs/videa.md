@@ -6,7 +6,7 @@ Natáčí se na čisté ploše s ukázkovými soubory, skript předvádí sám, 
 V závorce: funkce tlačítek / klávesy, které video ukazuje.
 
 Soubory: ~/Videa/OpusFM/NN-nazev.mp4 + NN-nazev.md (text cs + en); natáčí ~/Videa/OpusFM/skripty/natoc.py NN.
-Natočeno (s titulky): 01–35, 37, 39–52, 54, 56–63, 65–72, 74, 75 (přetočeno 2026-12-19: 59, 62, 66; odloženo 38; čekají 36, 64; GitHub 53 a 55 se netočí, jen text u 54).
+Natočeno (s titulky): 01–37, 39–52, 54, 56–63, 65–76 (přetočeno 2026-12-19: 59, 62, 66; 2026-12-21: 37; odloženo 38; čeká 64; GitHub 53 a 55 se netočí, jen text u 54).
 
 ## A. Úvod
 1. Trailer – OpusFM za minutu (výběr toho nejlepšího)

@@ -1182,7 +1182,6 @@ void on_btn_reload(GtkButton *, gpointer p) {
 void on_btn_start(GtkButton *, gpointer p) { auto *v = static_cast<View *>(p); change(v, "torrent-start", selected_ids(v)); }
 void on_btn_stop(GtkButton *, gpointer p) { auto *v = static_cast<View *>(p); change(v, "torrent-stop", selected_ids(v)); }
 void on_btn_remove(GtkButton *, gpointer p) { ask_remove(static_cast<View *>(p)); }
-void on_btn_folder(GtkButton *, gpointer p) { static_cast<View *>(p)->panel->close_chat(); }
 void on_row_activated(GtkListBox *, GtkListBoxRow *, gpointer p) { open_selected(static_cast<View *>(p)); }
 
 // The menu of the right click: on a torrent that is not selected it selects it first (like the lister).
@@ -1423,7 +1422,6 @@ GtkWidget *create(FilePanel *panel, const std::string &) {
     gtk_box_append(GTK_BOX(head), head_button("opusfm-play-symbolic", "Resume (Space)", G_CALLBACK(on_btn_start), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-pause-symbolic", "Pause (Space)", G_CALLBACK(on_btn_stop), v));
     gtk_box_append(GTK_BOX(head), head_button("opusfm-trash-symbolic", "Remove (Delete)", G_CALLBACK(on_btn_remove), v));
-    gtk_box_append(GTK_BOX(head), head_button("opusfm-folder-symbolic", "Close: this tab shows a folder again", G_CALLBACK(on_btn_folder), v));
     gtk_box_append(GTK_BOX(v->root), head);
     // as high as the path line of the lister, measured when shown (fonts may have changed meanwhile)
     g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {

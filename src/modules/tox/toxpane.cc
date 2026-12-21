@@ -1231,7 +1231,6 @@ void on_entry_changed(GtkEditable *e, gpointer vp) {
 }
 
 void on_back(GtkButton *, gpointer vp) { static_cast<View *>(vp)->panel->open_chat(""); }
-void on_folder(GtkButton *, gpointer vp) { static_cast<View *>(vp)->panel->close_chat(); }
 void on_send(GtkWidget *, gpointer vp) { send_text(static_cast<View *>(vp)); }
 void on_call(GtkButton *, gpointer vp) {
     auto *v = static_cast<View *>(vp);
@@ -1342,7 +1341,6 @@ void build_chat(View *v) {
     v->call_btn = header_button("call", "Voice call", G_CALLBACK(on_call), v);
     gtk_box_append(GTK_BOX(head), v->call_btn);
     gtk_box_append(GTK_BOX(head), header_button("trash", "Clear history", G_CALLBACK(on_clear), v));
-    gtk_box_append(GTK_BOX(head), header_button("folder", "Close the chat: this tab shows a folder again", G_CALLBACK(on_folder), v));
     gtk_box_append(GTK_BOX(v->root), head);
     {   // the strip under the head, like the lister's column titles (no columns): a hint, or the call with this contact
         GtkSelectionModel *empty = GTK_SELECTION_MODEL(gtk_no_selection_new(G_LIST_MODEL(gtk_string_list_new(nullptr))));
@@ -1895,7 +1893,6 @@ void build_contacts(View *v) {
     gtk_widget_add_css_class(add, "flat");
     g_signal_connect(add, "clicked", G_CALLBACK(on_add), nullptr);
     gtk_box_append(GTK_BOX(head), add);
-    gtk_box_append(GTK_BOX(head), header_button("folder", "Close the contacts: this tab shows a folder again", G_CALLBACK(on_folder), v));
     g_signal_connect(head, "map", G_CALLBACK(+[](GtkWidget *w, gpointer p) {
         auto *v = static_cast<View *>(p);
         if (v->panel) gtk_widget_set_size_request(w, -1, v->panel->path_row_height());

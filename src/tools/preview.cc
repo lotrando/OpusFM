@@ -100,7 +100,9 @@ std::string info_text(const std::string &path, GFileInfo *info) {
         gchar *size = fmt_size(static_cast<guint64>(g_file_info_get_size(info)));
         s += std::string("Size:      ") + size + "\n";
         g_free(size);
-        GDateTime *dt = g_file_info_get_modification_date_time(info);
+        GDateTime *utc = g_file_info_get_modification_date_time(info);   // GLib gives it in UTC
+        GDateTime *dt = utc ? g_date_time_to_local(utc) : nullptr;
+        if (utc) g_date_time_unref(utc);
         if (dt) {
             gchar *t = g_date_time_format(dt, "%d.%m.%Y %H:%M:%S");
             s += std::string("Modified:  ") + t + "\n";

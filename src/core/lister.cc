@@ -264,7 +264,7 @@ bool Lister::close_chat_tab(const std::string &pk) {
 bool Lister::close_tab_of(FilePanel *p) {
     if (index_of(p) < 0) return false;
     if (tabs_.size() > 1) close_panel(p);
-    else {
+    else if (p->is_chat()) {
         p->close_chat();
         grab_list_focus();
     }
@@ -272,7 +272,10 @@ bool Lister::close_tab_of(FilePanel *p) {
 }
 
 void Lister::close_panel(FilePanel *p) {
-    if (tabs_.size() <= 1) return;
+    if (tabs_.size() <= 1) {
+        close_tab_of(p);                          // the only tab stays; a module in it goes and its folder is back
+        return;
+    }
     int i = index_of(p);
     if (i < 0) return;
     closing_ = true;       // GTK would select the "+" page after the last tab: choose the neighbour ourselves

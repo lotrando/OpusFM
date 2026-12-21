@@ -657,7 +657,7 @@ vyčerpáno, svislá čárka, kolik času z období uběhlo (procenta a časy ob
 aktualizují se s každou odpovědí. Tlačítko s hodinami přepne záložku na seznam dřívějších konverzací v této
 složce, jako složku v listeru (s názvy, jak je Claude Code ukládá do `~/.claude/projects/`, i ty z terminálu a z VS Code;
 sloupce Conversation, Messages, Changed, řazení klikem na titulek): **Enter** otevře vybranou i se zprávami a další zpráva
-v ní pokračuje, **Delete** ji dá do koše systému (zeptá se), **Esc** nebo hodiny znovu vrátí chat.
+v ní pokračuje (konverzace otevřená v jiné záložce se podruhé neotevře; Claude běží jen v jednom OpusFM, druhý spuštěný to v záložce napíše), **Delete** ji dá do koše systému (zeptá se), **Esc** nebo hodiny znovu vrátí chat.
 
 **Settings → Services → Claude**: e-mail účtu (Log in otevře přihlašovací stránku s předvyplněným e-mailem), Log out,
 Check (kdo je přihlášený a do kdy), **Usage** (kolik je vyčerpáno z 5hodinového a týdenního limitu předplatného
