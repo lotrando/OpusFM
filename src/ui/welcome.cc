@@ -22,6 +22,10 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.271", {
+        {true, {"The calculator is no longer cut and does not blink while it is dragged on Hyprland.",
+                "Kalkulačka se při tažení na Hyprlandu už neořezává a nebliká."}},
+    }},
     {"0.8.270", {
         {true, {"The time of files (the Modified column, the preview) is the local one: it was shown in UTC, one hour less "
                 "in winter and two in summer in Central Europe.",
