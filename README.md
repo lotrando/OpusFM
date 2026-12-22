@@ -965,7 +965,8 @@ them, so a color changed by hand while a palette is on is not kept when you choo
 **Choosing a color** (buttons, file types, Settings → Look → Colors, disks): a click on a color opens a small box
 right under it: the colors of the palette in use (each lighter / as is / darker), the 8 colors used last
 (`colors-recent`), the color code (`#4f5c64`, `79,92,100` or any CSS color) and R / G / B sliders. Every change shows
-at once; a click beside the box closes it, **Esc** gives the old color back.
+at once; a click beside the box closes it, **Esc** gives the old color back. Settings → Look → Colors → *Recently used
+colors* → **Clear** empties the colors used last.
 
 Other variables: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archives), `OPUSFM_DOC` (the documentation file).
 

@@ -22,6 +22,12 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.274", {
+        {false, {"The documentation checked against the program line by line, with the logo and a picture of OpusFM.",
+                 "Dokumentace zkontrolovaná proti programu řádek po řádku, s logem a obrázkem OpusFM."}},
+        {true, {"Settings → Look → Colors: Clear empties the recently used colours of the colour box.",
+                "Settings → Look → Colors: Clear vymaže naposledy použité barvy v okénku barev."}},
+    }},
     {"0.8.273", {
         {false, {"Choosing a colour no longer opens GTK's window: a small box right under the colour shows the colours of "
                  "your palette, the ones used last, the colour code and R / G / B sliders; Esc gives the old colour back.",

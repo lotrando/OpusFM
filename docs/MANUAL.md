@@ -499,7 +499,7 @@ lister.
   text cursor.
 - **Choosing a color** (here, on buttons, file types and disks): a click on a color opens a small box under it with
   the colors of your palette, the ones used last, the color code and R / G / B sliders. It changes at once; Esc
-  gives the old color back.
+  gives the old color back. *Recently used colors* → **Clear** empties the colors used last.
 
 ### Tabs & Window
 

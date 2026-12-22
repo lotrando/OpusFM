@@ -951,7 +951,8 @@ seznamu, je vrátí přesně. Vlastní paleta z tvých barev je v plánu.
 **Výběr barvy** (tlačítka, typy souborů, Settings → Look → Colors, disky): klik na barvu otevře hned pod ní malé
 okénko: barvy palety v použití (každá světlejší / jak je / tmavší), 8 naposledy použitých barev (`colors-recent`), kód
 barvy (`#4f5c64`, `79,92,100` nebo jakákoli barva CSS) a posuvníky R / G / B. Každá změna se ukáže hned; klik vedle
-okénko zavře, **Esc** vrátí původní barvu.
+okénko zavře, **Esc** vrátí původní barvu. Settings → Look → Colors → *Recently used colors* → **Clear** vymaže
+naposledy použité barvy.
 
 Další proměnné: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archivy), `OPUSFM_DOC` (soubor dokumentace).
 
