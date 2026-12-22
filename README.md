@@ -528,7 +528,7 @@ open at the end so that the output can be read.
 
 **SSH window** (`ssh`): the account, the address and the port (22 unless changed; ↺ 22 goes back) in fields of
 their own; switches for graphical programs (`-X`), compression (`-C`), details (`-v`) and a key file (`-i`), a field
-for other options. The command they make is shown above them (⧉ copies it). **Keep running after disconnect**
+for other options. The command they make is shown above them (the copy button beside it copies it). **Keep running after disconnect**
 starts the session in **tmux** (else **screen**) on the server under a name: what runs there goes on when the window
 is closed or the line drops, and connecting with the same name comes back to it. **Sessions…** lists the kept
 sessions running on the server (tmux and screen) with *Connect* and *End* (it asks without a password: it needs a
@@ -646,7 +646,7 @@ a server seen for the first time is accepted (`StrictHostKeyChecking=accept-new`
 **GitHub tab** (`github`): laid out like a lister. One line per repository (**name – description**) with columns
 Language, Stars, Updated and Visibility; click a column title to sort (again = the other way round), drag its edge
 to make it wider or narrower (the widths are kept). A small GitHub mark stands in front of each repository; the
-**≡ button** in the head hides the descriptions (the names only) or shows them again. The head is as
+**lines button** in the head (its tooltip: *Descriptions after the names*) hides the descriptions (the names only) or shows them again. The head is as
 high as the path line, the status line shows the counts or the selected repository; both stand where the lister has
 them (Settings).
 Typing filters; **Enter clones the repository into the other lister's folder** (SSH with your key, or HTTPS) with

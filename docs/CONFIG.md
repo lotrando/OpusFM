@@ -217,7 +217,7 @@ Settings → Player & YouTube shows the defaults.
 | `token` | only when there is no keyring (otherwise the keyring keeps it) |
 | `https` | `1` = clone with https:// (default: SSH with your key) |
 | `columns` | the widths of the columns after Name (dragged in the tab; empty = the default) |
-| `descriptions` | `0` = the names only, no descriptions (the ≡ button in the head) |
+| `descriptions` | `0` = the names only, no descriptions (the lines button in the head of the tab) |
 
 ### [claude] – the Claude tab (Settings → Services)
 

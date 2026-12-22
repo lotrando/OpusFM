@@ -521,7 +521,7 @@ otevřený, aby šel výstup přečíst.
 
 **Okno SSH** (`ssh`): účet, adresa a port (22, pokud ho nezměníš; ↺ 22 ho vrátí) ve vlastních polích; přepínače pro
 grafické programy (`-X`), kompresi (`-C`), podrobnosti (`-v`) a soubor s klíčem (`-i`), pole pro další volby.
-Příkaz, který z nich vznikne, je ukázaný nad nimi (⧉ ho zkopíruje). **Keep running after disconnect** spustí relaci
+Příkaz, který z nich vznikne, je ukázaný nad nimi (tlačítko kopírování vedle něj ho zkopíruje). **Keep running after disconnect** spustí relaci
 na serveru v **tmux** (jinak **screen**) pod jménem: co tam běží, jede dál, když zavřeš okno nebo spadne spojení,
 a připojení se stejným jménem se k tomu vrátí. **Sessions…** vypíše uchované relace běžící na serveru (tmux
 i screen) s *Connect* a *End* (ptá se bez hesla: potřebuje přihlášení klíčem). Poslední spojení se pamatují (▾ vedle
@@ -635,7 +635,7 @@ Na heslo k SSH klíči se zeptá okno (`opusfm-askpass`), když klíč nedrží 
 
 **Záložka GitHub** (`github`): uspořádaná jako lister. Jeden řádek na repozitář (**jméno – popis**) se sloupci
 Language, Stars, Updated a Visibility; klik na nadpis sloupce řadí (znovu = obráceně), tažením jeho okraje ho
-rozšíříš nebo zúžíš (šířky se pamatují). Před každým repozitářem stojí malá značka GitHubu; tlačítko **≡** v hlavičce
+rozšíříš nebo zúžíš (šířky se pamatují). Před každým repozitářem stojí malá značka GitHubu; tlačítko **s řádky** v hlavičce (popisek *Descriptions after the names*)
 skryje popisy (jen jména) nebo je zase ukáže. Hlavička je vysoká jako řádek s cestou, stavový řádek ukazuje počty
 nebo vybraný repozitář; obojí stojí tam, kde je má lister (Settings). Psaní filtruje; **Enter naklonuje repozitář do
 složky druhého listeru** (přes SSH s tvým klíčem, nebo HTTPS) s ukazatelem průběhu a Cancel a otevře ho; už
