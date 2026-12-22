@@ -2,6 +2,16 @@
 
 ![OpusFM](docs/screenshots/logo.webp)
 
+[![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.274-2ea44f)](https://opusfm.works/cs/)
+[![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
+[![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
+[![Linux](https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-f0c419?logo=linux&logoColor=black)](#instalace)
+[![Gentoo](https://img.shields.io/badge/Gentoo-overlay%20lotrando-54487a?logo=gentoo&logoColor=white)](#gentoo)
+
+**Web: [opusfm.works](https://opusfm.works/cs/)**: obrázky, videa a instalace.
+
 Moderní dvoupanelový správce souborů pro Linux v GTK 4 a C++17, inspirovaný **Directory Opus 4.12 na Amize**.
 Dva listery vedle sebe, každý se záložkami, a lišta tlačítek, kterou si nastavíš úplně celou. Vestavěné: prohlížeč
 a editor textu, prohlížeč obrázků, přehrávač videa a hudby (mpv), Markdown viewer, náhledové okno, archivy jako

@@ -2,6 +2,16 @@
 
 ![OpusFM](docs/screenshots/logo.webp)
 
+[![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.274-2ea44f)](https://opusfm.works/)
+[![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
+[![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
+[![Linux](https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-f0c419?logo=linux&logoColor=black)](#installation)
+[![Gentoo](https://img.shields.io/badge/Gentoo-overlay%20lotrando-54487a?logo=gentoo&logoColor=white)](#gentoo)
+
+**Web: [opusfm.works](https://opusfm.works/)**: pictures, videos and installation.
+
 A modern dual-panel file manager for Linux, written in GTK 4 and C++17, inspired by **Amiga Directory Opus
 4.12**. Two listers side by side, each with tabs, and a button bar you can
 configure completely. Built in: text viewer and editor, picture viewer, video and music player (mpv),

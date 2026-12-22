@@ -633,6 +633,7 @@ void render(View *v, const std::string &src) {
             render_table(v, tl);
             continue;
         }
+        if (t.rfind("[![", 0) == 0 && t.back() == ')') continue;   // a badge (a picture from the web as a link): skipped
         inline_text(v, line, {});
         insert(b, "\n", {});
     }
