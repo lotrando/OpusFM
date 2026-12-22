@@ -329,7 +329,7 @@ smb://server/sdileni
 dav://server/cesta   davs://server/cesta
 ```
 
-O heslo se zeptá okno GTK (SFTP použije i tvůj SSH klíč a agenta). Server se pak ukáže ve sloupci médií (⏏ = odpojit).
+O heslo se zeptá okno GTK (SFTP použije i tvůj SSH klíč a agenta). Server se pak ukáže ve sloupci médií (pravý klik na jeho tlačítko ho odpojí).
 
 **Connections** (`connect`, Ctrl+Shift+K) je seznam uložených serverů: jméno, **skupina**, protokol, host, port,
 uživatel, počáteční složka a **heslo**.
@@ -483,7 +483,7 @@ pod ní), a počítáš dál tam; šipka **↑** ji vrátí do okna, **✕** zav
 **Notes** (funkce `notes`, Ctrl+Alt+N) je tvůj zápisník, v okně jako hlášení chyby. Vlevo poznámky s hledáním
 (název i text), řazením (naposledy změněné, vytvořené, název) a připnutými nahoře; vpravo poznámka: název (prázdný
 = její první řádek), text (napiš ho, nebo klikni na mikrofon v rohu a řekni ho), data. Všechno se **ukládá samo**
-chvilku poté, co přestaneš psát. Nástroje: **📌 Pin**, **🔒 Secret** (text jde šifrovaně do systémové klíčenky, soubor
+chvilku poté, co přestaneš psát. Nástroje: **Pin**, **Secret** (text jde šifrovaně do systémové klíčenky, soubor
 drží jen název a data), **Date** (Ctrl+D), **OpusFM** (obrázek okna OpusFM do poznámky), **Picture…** (ze souboru);
 obrázky stojí pod textem, klik je otevře, ✕ je odebere. Kopírovat, uložit jako textový soubor, smazat. Ctrl+N nová
 poznámka, Ctrl+F hledání, Esc zavře. Nová poznámka, která zůstane prázdná, se neuchová. Poznámky jsou
@@ -879,8 +879,8 @@ jménem (OpusFM editor, image viewer, player …); v souboru se ukládají jako:
 
 ## Disky a média
 
-Připojené disky, USB flashky a servery se objeví **nahoře ve sloupci cest** a po odpojení zmizí. Tlačítko média je
-rozdělené: jméno médium otevře, **⏏** ho odpojí. **Settings → Disks and media** nastavuje jejich barvy, přesouvá
+Připojené disky, USB flashky a servery se objeví **nahoře ve sloupci cest** a po odpojení zmizí. **Levý klik** na
+tlačítko média ho otevře, **pravý klik** ho odpojí (server: odpojí spojení). **Settings → Disks and media** nastavuje jejich barvy, přesouvá
 a odebírá tlačítka cest, přidává tvoje složky a nabízí k zaškrtnutí **systémové složky** (`/boot`, `/etc`, `/var` …,
 ukázané velkými písmeny s jednou vlastní barvou). V jejích seznamech jsou jména široká jako to nejdelší (zkrácené
 jméno ukáže bublina).

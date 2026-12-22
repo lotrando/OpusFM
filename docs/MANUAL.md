@@ -202,13 +202,13 @@ unpack (they run `zip`, `7z`, `tar` …).
 - **Saved servers:** **Connections** (Ctrl+Shift+K): a list of servers with name, group, protocol, host, port,
   user, start folder and password. *New*, *Save*, *Delete*, *Import ssh config*, *Import FileZilla*; **Connect**
   opens the server in the active lister. Passwords (and the whole list) are kept encrypted in the system keyring.
-- A connected server shows at the top of the path column; **⏏** disconnects it. Copying, the viewer, the editor
+- A connected server shows at the top of the path column; a **right click** on its button disconnects it. Copying, the viewer, the editor
   and the player work on a server like on a local disk.
 
 ### Disks and USB sticks
 
-Mounted disks appear at the **top of the path column** and disappear when unmounted. The name opens the disk,
-**⏏** unmounts it. Settings → Disks and media sets their colors and offers system folders (`/etc`, `/var` …) as
+Mounted disks appear at the **top of the path column** and disappear when unmounted. A **left click** opens the disk,
+a **right click** unmounts it. Settings → Disks and media sets their colors and offers system folders (`/etc`, `/var` …) as
 buttons.
 
 ## 7. Viewing, editing and playing
@@ -313,7 +313,7 @@ file of the same name in the other lister's folder. Added lines green, removed r
 - **On the right:** the title (empty = the first line of the text), the dates, and the text. Write, or click the
   **microphone** in the corner and speak (dictation needs whisper.cpp).
 - **Saved by itself** a moment after you stop typing.
-- **📌 Pin** keeps a note on top; **🔒 Secret** keeps its text encrypted in the system keyring; **Date** (Ctrl+D)
+- **Pin** keeps a note on top; **Secret** keeps its text encrypted in the system keyring; **Date** (Ctrl+D)
   inserts the date and time; **OpusFM** adds a picture of the OpusFM window; **Picture…** adds a picture from a file.
 - Copy the note, save it as a text file, delete it. A new note left empty is not kept.
 

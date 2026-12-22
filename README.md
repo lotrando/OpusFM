@@ -332,7 +332,7 @@ dav://server/path   davs://server/path
 ```
 
 A GTK window asks for the password (SFTP also uses your SSH key and agent). The server then shows in the
-column of media (⏏ = unmount).
+column of media (a right click on its button disconnects it).
 
 **Connections** (`connect`, Ctrl+Shift+K) is a list of saved servers: name, **group**, protocol, host, port,
 user, start folder and **password**.
@@ -489,7 +489,7 @@ window).
 **Notes** (function `notes`, Ctrl+Alt+N) is your notebook, in a window like the error report. On the left the notes
 with a search (title and text), sorting (last changed, created, title) and the pinned ones at the top; on the right
 the note: a title (empty = its first line), the text (write it, or click the microphone in its corner and say it),
-the dates. Everything is **saved by itself** a moment after you stop typing. Tools: **📌 Pin**, **🔒 Secret** (the
+the dates. Everything is **saved by itself** a moment after you stop typing. Tools: **Pin**, **Secret** (the
 text goes encrypted into the system keyring, the file keeps only the title and the dates), **Date** (Ctrl+D),
 **OpusFM** (a picture of the OpusFM window into the note), **Picture…** (from a file); pictures stand under the text,
 a click opens them, ✕ removes them. Copy, save as a text file, delete. Ctrl+N a new note, Ctrl+F search, Esc closes.
@@ -894,7 +894,7 @@ place. **Open with** offers these by name (OpusFM editor, image viewer, player �
 ## Disks and media
 
 Mounted disks, USB sticks and servers appear **at the top of the path column** and go away when unmounted.
-A media button is split: the name opens the medium, **⏏** unmounts it. **Settings → Disks and media** sets
+A **left click** on a media button opens the medium, a **right click** unmounts it (a server: disconnects). **Settings → Disks and media** sets
 their colors, moves and removes path buttons, adds your folders and offers **system folders** to tick
 (`/boot`, `/etc`, `/var` …, shown in capitals with one color of their own). In its lists the names are as wide as the
 longest one (a tooltip shows a name that is cut).
