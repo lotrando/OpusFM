@@ -1,5 +1,7 @@
 # OpusFM
 
+![OpusFM](docs/screenshots/logo.webp)
+
 A modern dual-panel file manager for Linux, written in GTK 4 and C++17, inspired by **Amiga Directory Opus
 4.12**. Two listers side by side, each with tabs, and a button bar you can
 configure completely. Built in: text viewer and editor, picture viewer, video and music player (mpv),
