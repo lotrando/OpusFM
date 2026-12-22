@@ -19,6 +19,7 @@
 #include "report.hh"
 #include "welcome.hh"
 #include "cmdpalette.hh"
+#include "colorpick.hh"
 #include "calc.hh"
 #include "gitops.hh"
 #include "appspane.hh"
@@ -1099,29 +1100,26 @@ GtkWidget *ui_colour_row(const char *text, std::string *field, const char *def) 
     GtkWidget *lbl = gtk_label_new(text);
     gtk_label_set_xalign(GTK_LABEL(lbl), 0.0f);
     gtk_widget_set_size_request(lbl, 190, -1);
-    GtkWidget *btn = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    GtkWidget *btn = colorpick::button_new();
     GtkWidget *reset = gtk_button_new_with_label("Default");
     auto *u = new UiColour{field, def, btn, false};
     GdkRGBA c;
     if (field->empty() || !gdk_rgba_parse(&c, field->c_str())) gdk_rgba_parse(&c, def);
-    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(btn), &c);
-    g_signal_connect_data(btn, "notify::rgba", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer p) {
-        auto *uc = static_cast<UiColour *>(p);
-        if (uc->updating) return;
-        char *t = gdk_rgba_to_string(gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(o)));
-        *uc->field = t;
-        g_free(t);
+    colorpick::set_rgba(btn, &c);
+    colorpick::on_changed(btn, [u](GtkWidget *b) {
+        if (u->updating) return;
+        *u->field = colorpick::css(b);
         std::string err;
         bcfg::save(g_state.buttons, &err);
         apply_ui_css();
-    }), u, +[](gpointer, GClosure *) { /* freed with the reset button */ }, GConnectFlags(0));
+    });
     g_signal_connect_data(reset, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
         auto *uc = static_cast<UiColour *>(p);
         uc->field->clear();
         GdkRGBA d;
         gdk_rgba_parse(&d, uc->def);
         uc->updating = true;
-        gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(uc->button), &d);
+        colorpick::set_rgba(uc->button, &d);
         uc->updating = false;
         std::string err;
         bcfg::save(g_state.buttons, &err);
@@ -3333,7 +3331,7 @@ GtkWidget *palette_row(GtkWidget **swatches_out) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(row), gtk_label_new("Palette"));
     static std::vector<std::string> names;
-    names = {"My colors (no palette)"};
+    names = {"Original colors (before any palette)"};
     for (const auto &p : palette::all()) names.push_back(p.name);
     std::vector<const char *> items;
     for (const auto &n : names) items.push_back(n.c_str());
@@ -3519,7 +3517,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         GtkWidget *prow = palette_row(&swatches);
         gen_add(pal, tip(prow, "The whole look in the five colors of a palette: the buttons, the path column, the file "
                                "colors, the selection, the frame, the bottom bar and GTK's accent. Each color can still "
-                               "be changed by hand afterwards; My colors brings back yours (another palette is always "
+                               "be changed by hand afterwards; Original colors brings back yours from before the first palette (another palette is always "
                                "made from them, changes by hand meanwhile are not kept)"));
         gen_add_field(pal, swatches);
     }
@@ -4010,17 +4008,14 @@ struct DiskAct { int kind; int slot; std::string label, path; };   // 0 add moun
 
 std::string disk_colour(GtkWidget *check, GtkWidget *button) {
     if (!gtk_check_button_get_active(GTK_CHECK_BUTTON(check))) return "";
-    char *t = gdk_rgba_to_string(gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(button)));
-    std::string r = t;
-    g_free(t);
-    return r;
+    return colorpick::css(button);
 }
 
 void disk_set_colour(GtkWidget *check, GtkWidget *button, const std::string &css) {
     GdkRGBA c;
     bool on = !css.empty() && gdk_rgba_parse(&c, css.c_str());
     gtk_check_button_set_active(GTK_CHECK_BUTTON(check), on);
-    if (on) gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(button), &c);
+    if (on) colorpick::set_rgba(button, &c);
 }
 
 void disk_act(GtkButton *, gpointer p) {
@@ -4261,19 +4256,16 @@ GtkWidget *scrolled_list(GtkWidget **list_out) {
 
 // A colour of the automatic look of some path buttons (mounted media, system directories): `field` in buttons.conf.
 GtkWidget *look_colour_button(std::string *field, const char *def) {
-    GtkWidget *b = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    GtkWidget *b = colorpick::button_new();
     GdkRGBA c;
     if (field->empty() || !gdk_rgba_parse(&c, field->c_str())) gdk_rgba_parse(&c, def);
-    gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(b), &c);
-    g_signal_connect(b, "notify::rgba", G_CALLBACK(+[](GObject *o, GParamSpec *, gpointer f) {
-        const GdkRGBA *rgba = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(o));
-        char *text = gdk_rgba_to_string(rgba);
-        *static_cast<std::string *>(f) = text;
-        g_free(text);
+    colorpick::set_rgba(b, &c);
+    colorpick::on_changed(b, [field](GtkWidget *w) {
+        *field = colorpick::css(w);
         std::string err;
         bcfg::save(g_state.buttons, &err);
         rebuild_bar();
-    }), field);
+    });
     return b;
 }
 
@@ -4363,9 +4355,11 @@ GtkWidget *build_disks_page() {
 
     GtkWidget *cl = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     g_disks->cb_fg = gtk_check_button_new_with_label("Text color");
-    g_disks->bt_fg = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    g_disks->bt_fg = colorpick::button_new();
+    colorpick::on_changed(g_disks->bt_fg, [](GtkWidget *) { gtk_check_button_set_active(GTK_CHECK_BUTTON(g_disks->cb_fg), TRUE); });
     g_disks->cb_bg = gtk_check_button_new_with_label("Background");
-    g_disks->bt_bg = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    g_disks->bt_bg = colorpick::button_new();
+    colorpick::on_changed(g_disks->bt_bg, [](GtkWidget *) { gtk_check_button_set_active(GTK_CHECK_BUTTON(g_disks->cb_bg), TRUE); });
     for (GtkWidget *w : {g_disks->cb_fg, g_disks->bt_fg, g_disks->cb_bg, g_disks->bt_bg}) gtk_box_append(GTK_BOX(cl), w);
     gtk_box_append(GTK_BOX(right), cl);
 
@@ -8291,6 +8285,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
                                                                   static_cast<double>(std::max(1, bar_rows())))));
             return true;
         });
+        colorpick::set_palette_source([] { return g_state.buttons.palette; });   // its squares: the palette in use
         calc::set_docked(early.calc_docked == "1", [](bool on) {   // docked or a window: the next one opens so
             g_state.buttons.calc_docked = on ? "1" : "";
             std::string err;

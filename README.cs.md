@@ -935,7 +935,12 @@ disky a systémové složky, barvy typů souborů, výběr, kurzor, rámeček ak
 zvýraznění GTK (zaškrtávátka, přepínače, záložky, navrhovaná tlačítka; jen jejich barvy: velikosti a plochá tlačítka
 zůstanou, jak jsou). Text na barevném tlačítku je černý nebo bílý, podle toho, co se líp čte. Barvy se zapíšou do
 nastavení, takže každou jde dál měnit ručně; tvoje vlastní barvy se uloží stranou (`palette-original.conf`), jiná
-paleta se vždy počítá z nich a **My colors** je vrátí přesně.
+paleta se vždy počítá z nich a **Original colors (before any palette)** je vrátí přesně.
+
+**Výběr barvy** (tlačítka, typy souborů, Settings → Look → Colors, disky): klik na barvu otevře hned pod ní malé
+okénko: barvy palety v použití (každá světlejší / jak je / tmavší), 8 naposledy použitých barev (`colors-recent`), kód
+barvy (`#4f5c64`, `79,92,100` nebo jakákoli barva CSS) a posuvníky R / G / B. Každá změna se ukáže hned; klik vedle
+okénko zavře, **Esc** vrátí původní barvu.
 
 Další proměnné: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archivy), `OPUSFM_DOC` (soubor dokumentace).
 

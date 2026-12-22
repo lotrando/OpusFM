@@ -17,7 +17,8 @@ An empty value or a missing key always means **the default**.
 | `debug.log`, `debug.1.log` | the log of this run and of the run before (for error reports) |
 | `buttons-mine.conf` | your own banks, kept while a ready-made button set (Simple, By Author) is chosen |
 | `columns.conf` | `[columns] mode`, `widths`: the column mode and *My saved widths* (read over `fit_auto` / `col_saved`) |
-| `palette-original.conf` | your own colors, kept while a palette is used (My colors puts them back) |
+| `palette-original.conf` | your own colors, kept while a palette is used (*Original colors* puts them back) |
+| `colors-recent` | the 8 colors chosen last in the color box, newest first |
 | `palette-recent` | the functions used last in the command palette (Ctrl+Shift+P), newest first, up to 12 |
 | `welcome.conf` | `[welcome] seen` = the last version shown in What's new, `lang` = `en` / `cs` of that window |
 | `choices.conf` | the last choice of each `{Rc{…}}` question of a button |

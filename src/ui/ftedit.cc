@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Miroslav Klika
 
 #include "ftedit.hh"
+
+#include "colorpick.hh"
 #include "settingsui.hh"
 #include "textutil.hh"
 
@@ -50,15 +52,12 @@ bool parse_color(const std::string &s, GdkRGBA &out) { return !s.empty() && gdk_
 void set_color(GtkWidget *check, GtkWidget *btn, const std::string &css) {
     GdkRGBA c;
     bool ok = parse_color(css, c);
-    if (ok) gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(btn), &c);
+    if (ok) colorpick::set_rgba(btn, &c);
     gtk_check_button_set_active(GTK_CHECK_BUTTON(check), ok);
 }
 
 std::string color_of(GtkWidget *btn) {
-    char *s = gdk_rgba_to_string(gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(btn)));
-    std::string r = s;
-    g_free(s);
-    return r;
+    return colorpick::css(btn);
 }
 
 // The pattern in A–Z order, each entry once ("zip, 7z rar zip" → "7z rar zip"), so a newly added extension finds
@@ -238,7 +237,9 @@ GtkWidget *captioned(GtkWidget *grid, int row, const char *caption, GtkWidget *w
 
 GtkWidget *colour_box(GtkWidget **check, GtkWidget **btn) {
     *check = gtk_check_button_new_with_label("custom");
-    *btn = gtk_color_dialog_button_new(gtk_color_dialog_new());
+    *btn = colorpick::button_new();
+    GtkWidget *tick = *check;                     // a colour chosen = "custom" on
+    colorpick::on_changed(*btn, [tick](GtkWidget *) { gtk_check_button_set_active(GTK_CHECK_BUTTON(tick), TRUE); });
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_append(GTK_BOX(box), *check);
     gtk_box_append(GTK_BOX(box), *btn);

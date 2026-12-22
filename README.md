@@ -950,7 +950,13 @@ It colors the buttons of every bank, the path column, disks and system folders, 
 selection, the cursor, the frame of the active lister, the bottom bar and GTK's own accent (check boxes, switches,
 tabs, suggested buttons; only their colors: sizes and flat buttons stay as they are). The text of a colored button is made black or white, whichever reads better. The colors
 are written into the setup, so each can still be changed by hand; your own colors are kept aside
-(`palette-original.conf`), another palette is always made from them, and **My colors** puts them back exactly.
+(`palette-original.conf`), another palette is always made from them, and **Original colors (before any palette)** puts
+them back exactly.
+
+**Choosing a color** (buttons, file types, Settings → Look → Colors, disks): a click on a color opens a small box
+right under it: the colors of the palette in use (each lighter / as is / darker), the 8 colors used last
+(`colors-recent`), the color code (`#4f5c64`, `79,92,100` or any CSS color) and R / G / B sliders. Every change shows
+at once; a click beside the box closes it, **Esc** gives the old color back.
 
 Other variables: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archives), `OPUSFM_DOC` (the documentation file).
 
