@@ -407,6 +407,11 @@ void open(GtkWindow *parent, bool after_crash) {
     d->email = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(d->email), "your e-mail, if you want an answer when it is fixed (not needed)");
     gtk_box_append(GTK_BOX(box), d->email);
+    GtkWidget *privacy = gtk_label_new("Your e-mail is used only to answer you. It is never published or given to a third party.");
+    gtk_widget_add_css_class(privacy, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(privacy), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(privacy), TRUE);
+    gtk_box_append(GTK_BOX(box), privacy);
 
     GtkWidget *prow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     d->pic_check = gtk_check_button_new_with_label("Attach a picture of the OpusFM window (only the window, nothing else)");

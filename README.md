@@ -10,17 +10,6 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 
 *Česká dokumentace: [README.cs.md](README.cs.md).*
 
-![Two listers, the path line, the status lines and the bank of coloured buttons](docs/screenshots/lists.webp)
-
-| | |
-|---|---|
-| ![The same OpusFM in another palette](docs/screenshots/palette-2.webp) | ![The same OpusFM in yet another palette](docs/screenshots/palette-3.webp) |
-| The same window in another palette | …and in another one |
-| ![The text editor with syntax colours](docs/screenshots/editor.webp) | ![The built-in video player](docs/screenshots/player.webp) |
-| The editor: syntax colours, find, tabs | The built-in player (libmpv) |
-| ![A live preview of an HTML page](docs/screenshots/html.webp) | ![The copy dialog](docs/screenshots/copy.webp) |
-| A live HTML preview: it refreshes as you save | Copying: you see what goes where before it starts |
-
 > The documentation matches version 0.8.x (`opusfm --version`). In the program it opens with the
 > *Documentation* function (F1); the file is installed to `/usr/share/opusfm/README.md`.
 
@@ -36,24 +25,29 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 5. [Thumbnails and Git status](#thumbnails-and-git-status)
 6. [Comparing folders and files](#comparing-folders-and-files)
 7. [Archives (AVFS)](#archives-avfs)
-8. [Servers: SFTP, FTP, SMB, WebDAV](#servers-sftp-ftp-smb-webdav)
-9. [Built-in tools](#built-in-tools)
-10. [Terminal, command line, SSH](#terminal-command-line-ssh)
-11. [Applications (Apps tab)](#applications-apps-tab)
-12. [Torrents (Torrents tab)](#torrents-torrents-tab)
-13. [Git and GitHub](#git-and-github)
-14. [Claude (Claude tab)](#claude-claude-tab)
-14. [Tox chat](#tox-chat)
-15. [Batch rename](#batch-rename)
-16. [The button bar](#the-button-bar)
-17. [File types](#file-types)
-18. [Disks and media](#disks-and-media)
-19. [Running as root](#running-as-root)
-20. [Configuration files and variables](#configuration-files-and-variables)
-21. [Architecture](#architecture)
-22. [Status and plans](#status-and-plans)
-23. [Troubleshooting](#troubleshooting)
-24. [Authors](#authors)
+8. [Music tags](#music-tags)
+9. [Audio CD](#audio-cd)
+10. [Servers: SFTP, FTP, SMB, WebDAV](#servers-sftp-ftp-smb-webdav)
+11. [Share a folder over the web](#share-a-folder-over-the-web)
+12. [Built-in tools](#built-in-tools)
+13. [Undo](#undo)
+14. [Terminal, command line, SSH](#terminal-command-line-ssh)
+15. [Applications (Apps tab)](#applications-apps-tab)
+16. [Torrents (Torrents tab)](#torrents-torrents-tab)
+17. [Git and GitHub](#git-and-github)
+18. [Claude (Claude tab)](#claude-claude-tab)
+19. [Tox chat](#tox-chat)
+20. [Batch rename](#batch-rename)
+21. [The button bar](#the-button-bar)
+22. [File types](#file-types)
+23. [Disks and media](#disks-and-media)
+24. [Running as root](#running-as-root)
+25. [Configuration files and variables](#configuration-files-and-variables)
+26. [Architecture](#architecture)
+27. [Status and plans](#status-and-plans)
+28. [Troubleshooting](#troubleshooting)
+29. [Authors](#authors)
+30. [License](#license)
 
 ## Installation
 
@@ -78,11 +72,14 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 | `vte` | terminals in a tab of the lister | VTE for GTK 4 (`vte-2.91-gtk4`) |
 | `webkit` | HTML pages live in the preview and the HTML viewer | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
+| `share` | sharing a folder over the web | libsoup 3 (qrencode for the QR code) |
 
 ### Gentoo
 
-An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags: `avfs`, `mpv`, `sourceview`, `keyring`,
-`github`, `torrent`, `lto` (a smaller program; on by default), `tox`, `claude`, `whisper` (dictation) and `jpegxl` (off by default).
+An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags, on by default: `avfs`, `fonts`, `gif`, `github`,
+`keyring`, `lto` (a smaller program), `mpv`, `share`, `sourceview`, `svg`, `taglib`, `torrent`, `vte`, `webp`,
+`yt-dlp`; off by default: `avif`, `cdda` (audio CD with cdparanoia), `cdr` (burning discs), `claude`, `dseg` (the
+digital calculator font), `heif`, `jpegxl`, `tox`, `webkit`, `whisper` (dictation).
 
 For SFTP, FTP and SMB you need `gnome-base/gvfs` with `USE=fuse` (and `sftp` / `samba`).
 
@@ -99,6 +96,8 @@ Settings → About shows their versions and which programs are missing.
 | libsoup 3, json-glib (optional) | the GitHub and Torrents tabs |
 | WebKitGTK 6 (optional) | HTML pages live in the preview and the HTML viewer |
 | toxcore, PipeWire, qrencode (optional) | Tox chat, its calls and the QR code of your Tox ID |
+| TagLib 2 (optional) | Edit Tags, tags of ripped CDs |
+| VTE for GTK 4 (optional) | terminals in a tab |
 
 | External program | For |
 |---|---|
@@ -115,14 +114,28 @@ Settings → About shows their versions and which programs are missing.
 | `qfile` (Gentoo `portage-utils`) | *Version*: which package a file belongs to |
 | `7z`, `zip`, `rar`, `tar`, `xz`, `zstd`, `lha` | buttons that pack and unpack archives |
 | `transmission-daemon` / `-qt` / `-gtk` | the Torrents tab |
+| `ffmpeg` (`ffprobe`) | Audio CD, Convert Audio / Video, the bit rate in the player |
+| `cdparanoia` | reading damaged audio CDs again |
+| `xorriso` (libisoburn) | burning an image to a CD, DVD or Blu-ray |
 
 ## Starting
 
     opusfm [left_folder] [right_folder]
     opusfm --version
+    opusfm --edit FILE…              # only the editor
     opusfm --askpass [question]      # graphical password window (sudo -A, SSH_ASKPASS)
 
-A folder given on the command line wins over the saved tabs of that lister.
+A folder given on the command line wins over the saved tabs of that lister. OpusFM is offered by the system as a
+program that opens folders, so it can be chosen as the default one.
+
+**Only the editor:** `opusfm --edit FILE…` opens the files in the editor of OpusFM (F4) without the file manager,
+with your editor font and word wrap; files of root are saved through sudo with a password window. FUGIS's Portage
+settings (fugis-portage) edit `/etc/portage` with it.
+
+**Welcome and what's new:** the first start opens a welcome window (a thank you, help, links); after every update
+it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ); the
+older versions open under *Earlier versions*. Again any time: Settings → About → *Welcome and what's new…* or the
+function `welcome`.
 
 OpusFM is **dark** also on a light desktop (XFCE, KDE …): GTK's Adwaita theme in its dark variant. Settings →
 General → Behavior → *Always dark* off: the desktop's own theme.
@@ -170,15 +183,18 @@ module stays. Both can be changed in Settings → General → Modules.
 | ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | right click on a column header | the columns of **this tab**: every column with a tick; *As in Settings* goes back to Settings → Listers → Columns. A tab keeps its own columns until it is closed, also after a restart; a later change in Settings leaves it as it is |
-| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`), **my saved widths** (`fit_auto=3`: the widths you set, saved by a right click on the column titles → *Save these widths for every folder*, or by dragging while this is chosen; every window opens with them; kept in `columns.conf`) or stay as they are (`fit_auto=0`). **Fit Columns** makes every column exactly as wide as its content (like a double click on a column edge), **Columns: reset** spreads the columns over the whole width. Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab, and they become the widths of every tab opened later; so does the sorting chosen by a click on a column title (both kept after a restart). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
+| opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`), **my saved widths** (`fit_auto=saved`: the widths you set, saved by a right click on the column titles → *Save these widths for every folder*, or by dragging while this is chosen; every window opens with them; kept in `columns.conf`) or stay as they are (`fit_auto=0`). **Fit Columns** makes every column exactly as wide as its content (like a double click on a column edge), **Columns: reset** spreads the columns over the whole width. Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab, and they become the widths of every tab opened later; so does the sorting chosen by a click on a column title (both kept after a restart). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
 | Ctrl+T / Ctrl+W | new / close tab |
 | Ctrl+PgDn / Ctrl+PgUp | next / previous tab |
 | Ctrl+, | settings |
 | Ctrl+Shift+P | the command palette: find any function by typing and run it |
 | F1 | this documentation |
 
-**Tabs:** every lister has its own; they all have the same width, `+` adds one, `×` closes. Tabs are
-remembered and can be reordered by dragging. **Ctrl + drag** of a tab to a lister makes a **copy** of it.
+**Tabs:** every lister has its own; they all have the same width, `+` adds one, `×` closes (in the only tab of a
+lister `×` closes a module and its folder comes back). Tabs are remembered and can be reordered by dragging.
+**Ctrl + drag** of a tab to a lister makes a **copy** of it. The **middle mouse button** (the wheel) on a folder opens
+it in a new tab. **No folder opens twice:** a place, a typed path or a new tab of a folder that is open already in
+this lister switches to its tab.
 
 **Copy of a whole lister:** *Copy this lister (all tabs) to the other side* (**Ctrl+Shift+D**) makes the other
 lister a copy of the active one (tabs, folders, hidden files); *Copy the other lister here* does the opposite.
@@ -309,12 +325,7 @@ user, start folder and **password**.
 - **SSH keys:** *Import ssh config* turns `~/.ssh/config` into SFTP entries; `ssh` takes the key, port, user
   and ProxyJump from the config.
 
-### Only the editor: `opusfm --edit FILE…`
-
-Opens the files in the editor of OpusFM (F4) without the file manager, with your editor font and word wrap; files of
-root are saved through sudo with a password window. FUGIS's Portage settings (fugis-portage) edit `/etc/portage` with it.
-
-### Share a folder over the web
+## Share a folder over the web
 
 A small file server in OpusFM: share a folder over the network – to a phone, to another computer or into a virtual
 machine – in one click, without installing anything.
@@ -451,7 +462,7 @@ with the segments that are off showing faintly behind the digits, in one of four
 display color* (green, yellow, red, blue). **Minimize** in its head docks the calculator like the player: across the
 strip above the buttons, lined up with them (the display over the path column, two keys over each button below), and
 you count on there; the **↑** arrow undocks it, **✕** closes it. The calculator opens the way it was last (docked or a
-window). It is not moved by its head.
+window).
 
 ### Notes
 
@@ -510,9 +521,9 @@ the full paths of the selected files on the command line. **Terminal Here** (Ctr
 same tab over its list, like Ctrl+O of Midnight Commander: when the shell ends (`exit`, Ctrl+D) the list comes back,
 in the folder the shell was in last. The right button opens a menu, Ctrl+click opens a link, dropped files write their names. All keys belong to
 the program in the terminal (Tab, Esc, F-keys; F5 while a program runs) except Ctrl+Shift+C / V / A / F / K / T / L / W, Ctrl+Page Up / Down (tabs), Ctrl+Tab (the
-other lister) and Ctrl + wheel. The colors and the font are those of kitty. Quitting OpusFM ends what runs there.
+other lister) and Ctrl + wheel. Quitting OpusFM ends what runs there.
 
-The blue line under the bar shows what runs in the terminal and how long (for `emerge` also which package, and where it is).
+The strip under the bar shows what runs in the terminal and how long (for `emerge` also which package, and where it is).
 
 It is not kitty but **VTE**, the terminal inside GNOME Terminal: kitty cannot be put into another program's window.
 The colors and the font are read from `~/.config/kitty/kitty.conf`, so it looks almost the same and follows its
@@ -650,7 +661,7 @@ Effort, Permissions) for new tabs. Under the conversation is only the field to w
 the text, like the Tox chat's) with the emoji and the microphone inside it and Send beside it. The head of
 the tab shows the limits of the subscription as two small bars, 5 h and week: the fill is what is used, the line
 across it how much of the time is over (the percentages and the times of the resets in its tooltip; a limit from 85 %
-is orange), updated with every answer. The clock turns the tab into a list of the earlier conversations in the folder,
+is orange), read when the tab opens and after every answer. The clock turns the tab into a list of the earlier conversations in the folder,
 like a folder in the lister (their names, as Claude Code keeps them in `~/.claude/projects/`, the conversations of the
 terminal and of VS Code too; columns Conversation, Messages, Changed, sorted by a click on a title): **Enter** opens one
 with its messages and the next message goes on with it (one that is open in another tab is not opened
@@ -882,7 +893,11 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 | `buttons.conf` | buttons, layout, colors, fonts and the options of Settings (`[ui]`) | `OPUSFM_BUTTONS` |
 | `buttons-mine.conf` | your own banks, kept while a ready-made button set is chosen | (next to `buttons.conf`) |
 | `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
+| `paths.conf` | the path column (its folders, the colors of media and system folders) | |
+| `columns.conf` | the column widths of *My saved widths* | |
 | `connections.conf` | saved servers (in the keyring when possible) | |
+| `welcome.conf` | the last version seen in *What's new*, its language | |
+| `notes/` | the notes | |
 | `debug.log` | a debug log | `OPUSFM_DEBUG=0` turns it off |
 
 **Button height** of the bar (Settings → Tabs & Window → Button bar: −6 … +10 px, 0 = the theme's; `button_height=` in
@@ -947,7 +962,7 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 
 **Ideas waiting their turn:**
 - **Check Fit** (as in Directory Opus on the Amiga): will the selection fit on the target disk?
-- Undo of the last operation; folder bookmarks and folder synchronisation.
+- Folder bookmarks and folder synchronisation.
 - Torrents of several computers (one tab per Transmission server).
 
 **Known:** AV1 is decoded in software when the graphics card cannot do it.
@@ -959,9 +974,6 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 - **WebP pictures do not open:** the gdk-pixbuf loader for WebP is missing (restart OpusFM after installing it).
 - **Videos open in an external mpv:** OpusFM was built without libmpv.
 - **No syntax highlighting:** built without GtkSourceView 5.
-- **Welcome and what's new:** the first start opens a welcome window (a thank you, help, links); after every update
-  it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ); the
-  older versions open under *Earlier versions*. Again any time: Settings → About → *Welcome and what's new…* or the function `welcome`.
 - **Something does not work, or OpusFM crashed:** **Report a problem** (the function `report`, a button in
   Settings → About; after a crash OpusFM offers it by itself at the next start). Write or dictate what you were
   doing; the version, the end of the log and a picture of the OpusFM window (only the window) go with it to the
@@ -978,7 +990,7 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 
 ## Authors
 
-OpusFM was designed, directed and tested by **Klika Miroslav**, who decides what gets built and how it should
+OpusFM was designed, directed and tested by **Miroslav Klika**, who decides what gets built and how it should
 behave, and tries every version on a real system (Gentoo, Hyprland).
 The code was written by **Claude** (an AI by Anthropic) from his instructions. *Opus written by Opus.*
 

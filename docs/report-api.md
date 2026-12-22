@@ -23,7 +23,7 @@ Sent reports are listed in `~/.local/share/opusfm/reports/sent.txt` (`#42  repor
 | Field | Type | What |
 |---|---|---|
 | `version` | string | OpusFM version, e.g. `0.8.190` |
-| `parts` | string | optional parts it was built with, space separated: `claude github libsecret mpv sourceview torrent tox webkit` |
+| `parts` | string | optional parts it was built with, space separated: e.g. `claude github libsecret mpv share sourceview taglib torrent tox vte webkit` |
 | `gtk` | string | GTK version, e.g. `4.22.5` |
 | `kernel` | string | `uname -r` and the machine, e.g. `7.3.5-zen1-x86_64 x86_64` |
 | `session` | string | `XDG_SESSION_TYPE / XDG_CURRENT_DESKTOP`, e.g. `wayland / Hyprland` |
@@ -77,9 +77,13 @@ then lines with the time of day (`17:30:05.123 bar run: fn=copy`), GLib / GTK wa
 Duplicates: the same crash has the same first frames of the backtrace (the function names, without the
 addresses) and the same version.
 
-## For the admin (ideas)
+## On the server
 
-- statuses: new / duplicate of #N / fixed in 0.8.x / not a bug;
-- an e-mail to `email` when the status becomes "fixed in …" ("your report #42 is fixed in 0.8.x, update with
-  `emerge --update app-misc/OpusFM`");
-- the token of the developer and Claude: `GET https://api.opusfm.works/reports?status=new` (JSON list with all the fields above and `id`).
+- Statuses: `new`, `confirmed`, `fixed` (with `fixed_in`, e.g. `0.8.272`), `duplicate` (of `#N`), `notabug`,
+  `wontfix`. A report with the same crash as an earlier one is marked a duplicate of it at once, and the earlier one
+  counts how many people hit it.
+- When a report becomes `fixed` and its sender left an e-mail, the server writes to them once ("your report #42 is
+  fixed in OpusFM 0.8.x"), the senders of its duplicates too.
+- For the developer and Claude, with a token: `GET /reports` (`?status=new,confirmed`), `GET /reports/{id}`,
+  `GET /reports/{id}/picture`, `PATCH /reports/{id}` (status, fixed_in, duplicate_of, title, priority),
+  `POST /reports/{id}/comments`.

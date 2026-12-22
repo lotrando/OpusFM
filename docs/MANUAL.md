@@ -30,6 +30,9 @@ configuration files see [CONFIG.md](CONFIG.md).
 
 ## 1. A first look
 
+The very first start opens a **welcome window** (a thank you, help, links); after every update it shows once what is
+new. It comes back any time: Settings → About → *Welcome and what's new…*.
+
 - **Messages** (errors, warnings, done) have a sign of their kind in the grey card beside the text; the output of
   git is in the editor's font.
 - **Two listers.** OpusFM always shows two folders side by side. The **active** lister has a colored frame;
@@ -91,7 +94,10 @@ come first.
 
 ### Tabs and listers
 
-- A tab remembers its folder, its history, hidden files and its own columns, also after a restart.
+- A tab remembers its folder, its history, hidden files, its sorting and its own columns, also after a restart.
+- The **middle button** (the wheel) on a folder opens it in a new tab. A folder never opens twice in one lister: a
+  place, a typed path or a new tab of a folder that is open already switches to its tab.
+- **✕** (Ctrl+W) on the only tab of a lister closes a module there (Apps, Claude, Tox …) and its folder comes back.
 - **Ctrl+Shift+D** makes the other lister a copy of the active one (all tabs); *Copy Lister Back* does the opposite.
 - **Mirror** opens this folder in the other lister; **Swap** exchanges the folders of both listers.
 
@@ -124,7 +130,8 @@ With **nothing selected**, most functions take the file **under the cursor**, on
 
 - Copies run in the background with a **progress window** (a bar for the file and one for the whole job) and
   **Cancel**. Several copies wait in a queue.
-- On a conflict OpusFM asks: Overwrite / Skip / Overwrite all / Skip all / Cancel.
+- On a conflict OpusFM asks: Overwrite / Skip / Overwrite all / **Overwrite all older** (only targets older than
+  the copied file) / Skip all / Cancel.
 - **Minimize** puts the progress window into a **strip of the main window** (where the docked player is): a small
   chip with the name, a little bar and the percentage. The chips share the width equally (one: the left half, two:
   a half each; their smallest width in Settings → Button bar); a click on one brings its window back. A question
@@ -141,6 +148,9 @@ The name is selected without its extension, so you can type the new name at once
 - The buttons **abc / ABC / Abc** (bottom left, opposite Cancel and OK) change the letters of the **selected part**
   (lower, UPPER, Capitalize Words); with Tab you choose the part first. Nothing selected: the name without its
   extension.
+- **a_b** turns spaces into underscores, **_ ↔ -** swaps underscores and dashes, **Clean** removes diacritics
+  (č → c) and odd characters, **↺** brings the name back as it was. **Alt+1 … Alt+7** press these buttons without
+  the mouse. Settings → General → *Underscores in names* turns spaces into underscores by itself.
 - `archive.tar.gz` counts `tar.gz` as its extension.
 - **Several files selected:** they come **one after another** ("Rename (2 of 3)"). Type the new name and press
   **Enter**: the next file comes. Enter on an unchanged name leaves the file as it is; **Cancel / Esc** ends the row
@@ -225,7 +235,9 @@ What opens a file on **Enter** is decided by its [file type](#file-types). Besid
 
 ### Pictures
 
-Zoom, drag, rotate, full screen, previous / next picture of the folder; Delete moves the picture to the trash.
+A picture opens at its real size (1:1), a bigger one shrunk to fit. Zoom (+ / −, the wheel), drag, rotate, full
+screen, previous / next picture of the folder; Delete moves the picture to the trash. Settings → *Image viewer* can
+make the wheel go to the previous / next picture instead (Ctrl + wheel zooms then).
 
 ### Player (mpv)
 
@@ -279,7 +291,11 @@ file of the same name in the other lister's folder. Added lines green, removed r
 | Tool | How | What for |
 |---|---|---|
 | **Notes** | Ctrl+Alt+N | your notebook (see below) |
-| **Calculator** | button | normal and scientific; Enter computes, Esc clears |
+| **Calculator** | button | normal and scientific; Enter computes, Esc clears; **Minimize** docks it above the buttons |
+| **Edit Tags** | button | the tags and covers of music files, many at once |
+| **CD Audio** | the path column | an audio CD: song names from MusicBrainz, F5 rips the tracks to FLAC, MP3, Opus … |
+| **Write image** | button (`write_image`) | an .iso / .img to a USB stick or memory card, or burned to a CD / DVD / Blu-ray |
+| **Share over the web** | button (`share_web`) | the folder as a web page for a phone or another computer (QR code; read only) |
 | **Permissions** | Alt+Enter | chmod / chown with checkboxes |
 | **Directory Sizes** | button, or Space on a folder | the real size of folders |
 | **Version** | button | the package / version of a program or library |
@@ -306,7 +322,8 @@ file of the same name in the other lister's folder. Added lines green, removed r
 Some functions open a **module** in a lister tab instead of a folder. A module is laid out like a lister (a head as
 high as the path line, columns, a status line). By default each module is in **one tab only**: opening it again
 shows its tab; a folder opened over a module (a path button, a disk) opens in a **new** tab and the module stays
-(both: Settings → General → Modules). The **folder icon** in a module's head turns the tab back into a folder.
+(both: Settings → General → Modules). **✕** of the tab (Ctrl+W) closes a module; in the only tab of a lister its
+folder comes back.
 
 ### Apps
 
@@ -318,11 +335,12 @@ a right click → **Show again** brings one back.
 ### Torrents
 
 The torrents of **Transmission** (the daemon, or transmission-qt / -gtk with remote access on). Columns, sorting,
-search, a list of trackers, **the turtle** (slow speed limits on / off; right click sets them).
+search, a list of trackers, **the snail** (slow speed limits on / off; right click sets them).
 - **Space** pause / resume, **Delete** remove, **Enter** opens the torrent's folder in the other lister, **+** adds
   a magnet link.
 - A torrent being added shows its files: check **what to download**. Later: right click → **Choose files…**
-- **Right click** on a torrent: resume, pause, choose files, verify the data, priority, its own speed limit, open folder, remove.
+- **Right click** on a torrent: resume, pause, choose files, verify the data, priority, its own speed limit,
+  **Seed ratio…** (when it stops seeding), open folder, remove. The **Ratio** column shows sent / downloaded.
 - **F5 into the tab** adds `.torrent` files selected in the other lister. Magnet links clicked in Firefox can go to
   OpusFM (Settings → Services → Torrents).
 
@@ -412,8 +430,12 @@ See [Web pages](#web-pages).
 
 Click a button in the preview and set its **left** and **right** function: label, text and background color,
 function and shortcut. **Drag** a button to swap two, **Ctrl + drag** to copy one. Rows, columns and banks on
-top. **Find** looks for a label or function in all banks; **Check duplicates** shows buttons with the same
-function.
+top. **Find** looks for a label or function in all banks; **Duplicates** shows buttons with the same function.
+Everything is **saved by itself**; **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z) take changes back and again.
+
+**Button set** (the top row) switches between ready-made sets: *Simple* (one bank of 4 × 8, what a new user gets),
+*By Author* (the author's own banks) and *Custom* (yours: kept aside while another set is chosen, so it always comes
+back). A set brings its fonts too.
 
 A function is one of:
 
@@ -429,6 +451,7 @@ A function is one of:
 | `{of}` `{oF}` `{oa}` `{oA}` | the same for the other lister's selection |
 | `{fE}` `{aE}` … | without the extension |
 | `{Rs{question}{default}}` | **asks** for a text before running |
+| `{Rc{question}{Label=value\|Label=value}}` | offers a **choice** in a drop-down; the last choice is remembered |
 
 Prefixes: `progress:` runs in the background with a progress window (it can be minimized), `terminal:` /
 `terminalwait:` run in a terminal. Example: `Create ZIP` = `shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}`.
@@ -451,10 +474,11 @@ lister.
 
 - **Lists:** the ".." button (in every row, a strip, or off) and its width, where the **path line** and the
   **status line** stand (above / below the list), the ◀ ▶ history arrows of each lister, **row spacing** (Normal,
-  Compact, Very compact), the preview (a tab or a window), icons of folders and files.
+  Compact, Very compact), the preview (a tab or a window), icons of folders and files; *Coloured address line of
+  the active lister*; the command palette (its buttons, its headings).
 - **Start folders** of the left and right lister (empty = where you ended).
 - **Columns** of each lister and their order; *Name without extension*; what happens when a folder opens (fit the
-  columns to the texts, default widths, keep). A tab can still have its own columns (right click on the titles).
+  columns to the texts, default widths, **my saved widths**, keep). A tab can still have its own columns (right click on the titles).
 - **Thumbnails:** small thumbnails in the list; the size of the **grid** of thumbnails (also right in the lister:
   the picture button by the path, or **Ctrl + mouse wheel** over the grid). The grid itself is switched by the
   button *Grid / List*.
@@ -510,7 +534,10 @@ to tick (`/boot`, `/etc`, `/var` …).
 - **Torrents:** the address, user and password of Transmission; the look of the progress; magnet links.
 - **Web pages:** ad blocking and its lists, dark pages.
 - **GitHub:** user and token, clone with SSH or HTTPS.
-- **Claude:** the program, the account, the model, effort, permissions, dictation.
+- **Claude:** the program, the account, the model, effort, permissions; the limits of your subscription.
+- **Speech:** dictation on / off, the Whisper model (downloaded here), the language, after each sentence or at the
+  end, and how long a pause ends a sentence.
+- **Terminal:** terminals in a tab of the lister instead of a terminal window.
 - **Tox:** your profile and where received files go.
 
 Passwords and tokens always go into the **system keyring**, never into a file.
@@ -533,7 +560,7 @@ It takes a minute and needs no account, no setup and no mail program.
 
 **How to open it**
 
-- the **right mouse button on Settings** in the default button bar (its second half is **Error Report**), or the
+- the **right mouse button on Quit** in the default button bar (its second half is **Error Report**), or the
   function `report` on any button of your own,
 - Settings → About → **Report a problem…**,
 - by itself: when the last run of OpusFM ended by a crash or a freeze, the next start opens the dialog
@@ -544,6 +571,7 @@ It takes a minute and needs no account, no setup and no mail program.
 1. **What happened**, and what you were doing just before. Write it, or click the **microphone** and say it
    (shown when dictation works on your computer, the same as in the Claude tab). Any language is fine.
 2. **Your e-mail**, if you want to know when it is fixed. It is not needed; without it the report is anonymous.
+   It is used only to answer you, never published or given to a third party.
 3. **A picture** (optional): *Attach a picture of the OpusFM window* takes a picture of the OpusFM window only,
    nothing else of your screen. *Attach a picture…* adds a screenshot you made yourself (PNG or JPEG), useful after
    a crash, when the window is gone.
@@ -621,11 +649,11 @@ so your report finds what the developer never would.
 | editor, viewer | Ctrl+S save, Ctrl+F find, F3 / Shift+F3 next / previous, Ctrl+Tab next tab, Esc / Ctrl+W close the tab |
 | player window | Space pause, F full screen, Esc close |
 | web | Ctrl+L address, Ctrl+R / F5 reload, Alt+← / → back / forward, Ctrl + / − / 0 zoom |
-| rename (F2) | Tab: name → extension → all; abc / ABC / Abc letters; several files: Enter = the next one |
+| rename (F2) | Tab: name → extension → all; abc / ABC / Abc letters, Alt+1 … Alt+7 the buttons; several files: Enter = the next one |
 | grid of thumbnails | Ctrl + mouse wheel: bigger / smaller |
 | Torrents | Space pause / resume, Delete remove, Enter open the folder |
 | GitHub | Enter clone, F2 description, Delete delete |
-| Claude | Enter send, Shift+Enter new line, Esc stop, Ctrl+M dictate |
+| Claude | Enter send (while Claude works: into the queue), Ctrl+Enter send at once, Shift+Enter new line, Esc stop, Ctrl+M dictate |
 | notes | Ctrl+N new, Ctrl+F search, Ctrl+D date, Esc close |
 | calculator | Enter result, Esc clear |
 
@@ -711,6 +739,8 @@ are on the default buttons; the rest you can add where you like.
 | `version` | Version of the selected files (package, $VER:, library, --version) |
 | `comment` | Edit the comment of the selected files (like an Amiga file note) |
 | `checksum` | Checksums of the selected files (MD5, SHA-1, SHA-256, SHA-512; compare with a given sum) |
+| `tags` | Edit the tags of the selected music files (title, artist, album, year, genre, cover; many at once) |
+| `write_image` | Write the disk image under the cursor (.iso, .img) to a USB stick / memory card, or burn it to a CD / DVD / Blu-ray |
 | `compare` | Compare the folders of both listers (the subfolders too): selects what is only on one side or newer |
 | `diff` | Differences of two text files (two selected, or the same name in the other lister) |
 | `dirsize` | Folder sizes (selected entries or the whole folder) |
@@ -749,6 +779,7 @@ are on the default buttons; the rest you can add where you like.
 |---|---|
 | `web` | Web page in a new tab (WebKitGTK) |
 | `web_clear` | Clear web data (cookies, logins, cache of the web tabs) |
+| `share_web` | Share the folder of the lister over the web (a page with sorting and thumbnails; a phone by the QR code). Parameter: the first port and `lan`, e.g. `8000 lan` |
 | `connect` | Connections: saved servers and connecting (SFTP, FTP, SMB, WebDAV ...) |
 | `connections` | Saved servers (name, host, port, user, folder) |
 | `ssh` | SSH session in a terminal window |
@@ -774,6 +805,8 @@ are on the default buttons; the rest you can add where you like.
 | Function | What it does |
 |---|---|
 | `settings` | Settings window |
+| `buttons_editor` | Button editor (the Buttons page of Settings in its own window). Parameter: its size, e.g. `1400x1000` |
+| `welcome` | Welcome and what's new (the window of the first start and of a new version) |
 | `documentation` | Documentation (what OpusFM can do) |
 | `shortcuts` | Keyboard shortcuts: every key of OpusFM in one window (Ctrl+? / Ctrl+F1) |
 | `palette` | Command palette: find a function by typing and run it (Ctrl+Shift+P) |

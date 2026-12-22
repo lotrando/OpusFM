@@ -15,7 +15,13 @@ An empty value or a missing key always means **the default**.
 | `state.conf` | the window, the open tabs, column widths, the status bar items |
 | `connections.conf` | only a note: the saved servers are kept encrypted in the system keyring |
 | `debug.log`, `debug.1.log` | the log of this run and of the run before (for error reports) |
+| `buttons-mine.conf` | your own banks, kept while a ready-made button set (Simple, By Author) is chosen |
+| `columns.conf` | `[columns] mode`, `widths`: the column mode and *My saved widths* (read over `fit_auto` / `col_saved`) |
 | `palette-original.conf` | your own colors, kept while a palette is used (My colors puts them back) |
+| `palette-recent` | the functions used last in the command palette (Ctrl+Shift+P), newest first, up to 12 |
+| `welcome.conf` | `[welcome] seen` = the last version shown in What's new, `lang` = `en` / `cs` of that window |
+| `choices.conf` | the last choice of each `{Rc{…}}` question of a button |
+| `apps-hidden` | the applications hidden in the Apps tab, one `.desktop` name per line |
 | `notes/` | the notes (Notes, Ctrl+Alt+N): `<id>.note` each (title, dates, pinned, secret, text), its pictures in `<id>/`; the text of a secret note is in the keyring |
 | `running` | a mark while OpusFM runs (found at the start = the last run did not quit normally) |
 
@@ -39,6 +45,8 @@ The first start writes the default bar and options into this file; from then on 
 | `cols` | number | columns of buttons in a bank (default 9) |
 | `banks` | number | how many banks (pages) of buttons (default 2) |
 | `path_rows` | number | rows of the path column (0 = as many as `rows`); kept in paths.conf |
+| `preset` | `simple` / `author` / `mine` | the button set chosen in Settings → Buttons (`mine` = Custom) |
+| `fonts` | `true` | (in `buttons-mine.conf`) the Custom set keeps its own fonts |
 
 ### [bB.S] – one button
 
@@ -83,6 +91,7 @@ button) writes all of this for you.
 | `font_status` | the status lines and the bottom bar |
 | `font_code` | the text viewer, editor and preview (default monospace) |
 | `calc_font` | the calculator's display: `digital` = DSEG seven-segment digits (USE `dseg`), empty = the system's |
+| `calc_lcd` | the color of the digital display: empty = green, `yellow`, `red`, `blue` |
 | `syntax_scheme` | colors of the code in the editor / viewer (a GtkSourceView scheme, e.g. `opusfm-one-dark`) |
 
 **Listers** (Settings → Listers)
@@ -93,15 +102,20 @@ button) writes all of this for you.
 | `column_order` | the same names | the order of the columns after Name in both listers |
 | `col_owner`, `col_group`, `col_comment` | `1` | older switches of single columns (used when `columns_…` is empty) |
 | `name_noext` | `1` | Name without the extension when the Extension column is shown |
-| `fit_auto` | `1` (default) / `reset` / `0` | a folder that opens: fit the columns to it / back to the saved widths / keep them |
-| `row_spacing` | empty (normal) / `compact` / `tight` | the space between rows |
+| `fit_auto` | `1` (default) / `reset` / `saved` / `0` | a folder that opens: fit the columns to it / the default widths / *My saved widths* / keep them |
+| `col_saved` | px, comma separated (`Name,Size,…`; `0` = automatic) | *My saved widths* (also in `columns.conf`) |
+| `row_spacing` | empty (Normal) / `compact` / `tight` (Very compact) | the space between rows |
+| `active_bar` | `1` | the path line of the active lister (or the head of a module tab) in the color of the column titles |
+| `palette_chips` | `0` | the command palette without the buttons before its lines |
+| `palette_groups` | `0` | the command palette as one list A–Z, not under headings |
+| `name_underscores` | `1` | spaces become underscores in new and renamed names |
 | `icons_dirs`, `icons_files` | `0` = hidden | icons of folders / of files in the lists |
 | `thumbs_rows` | `1` | small thumbnails of pictures in the rows |
 | `grid_left`, `grid_right` | `1` | the lister shows a grid of thumbnails |
 | `grid_size` | `small` / `medium` (default) / `large`, or px `64` … `320` | the size of those thumbnails (Ctrl + mouse wheel in the grid sets any size) |
 | `start_left`, `start_right` | a folder, `~` = home | the start folder of each lister (empty = the last one) |
 | `status_pos` | `top` / `bottom` (default) | the status line of each lister |
-| `path_pos` | `top` / `bottom` (default) | the path line of each lister |
+| `path_pos` | `top` / `bottom` | the path line of each lister (a new user gets `top`; missing = `bottom`) |
 | `nav_left`, `nav_right` | `left` (default) / `right` / `around` / `hidden` | the ◀ ▶ arrows by the path of the left / right lister |
 | `up_mode` | `rows` (default) / `strip` / `off` | the ".." button: in the rows, a strip beside them, or none |
 | `up_width` | pixels (default 36) | the width of the ".." button |
@@ -125,17 +139,24 @@ button) writes all of this for you.
 | `settings_tab` | `1` | Settings open in a tab of the lister (Buttons then in a window of its own) |
 | `button_height` | −6 … +10 | pixels added to the height of the bar's buttons (0 = the theme's) |
 | `chip_width` | 150 … 900 | the smallest width of a chip of a minimized window in px (250 when not set) |
+| `settings_size` | `WxH` | the size of the Settings window, as you left it |
+| `page_size` | `WxH` | the size of the Buttons / File types window opened from a button, as you left it |
+| `calc_docked` | `1` | the calculator opens docked above the buttons (it is kept as it was last) |
+| `apps_icon` | px (32 … 192) | the icon size of the Apps tab (Ctrl + wheel); empty = by the grid size |
+| `tags_button` | `1` | set once the Edit Tags button was added to an older bar (not to add it again) |
 
 **The path column** (beside the buttons; Settings → Tabs & Window)
 
 | Key | Values | Meaning |
 |---|---|---|
 | `path_side` | `left` (default) / `right` | which side of the buttons |
-| `path_width` | pixels (default 210) | its width |
+| `path_width` | pixels (default 210) / `buttons` | its width; `buttons` = as wide as one button of the bar |
 | `path_icon_dev` | `1` | icons of the devices (USB, CD, disk, FTP …) |
 | `path_icon_dir` | `1` | folder icons on the folder buttons |
 | `path_arrows` | `0` | folder buttons without the ◀ ▶ parts |
 | `path_names` | `1` | folder buttons show the folder's own name ("Documents"); a middle click on the column switches it |
+| `path_click` | `active` | a click opens the folder in the active lister only (default: left click left lister, right click right lister) |
+| `place_tab` | `0` | a folder, disk or connection button opens in the current tab (default: a new tab) |
 
 **Viewers and windows** (Settings → Tabs & Window; the preview: Listers)
 
@@ -143,6 +164,7 @@ button) writes all of this for you.
 |---|---|---|
 | `size_editor`, `size_viewer`, `size_image`, `size_markdown` | `WxH` | the size of those windows |
 | `text_wrap` | `1` | word wrap in the text viewer / editor |
+| `img_wheel` | `zoom` (default) / `browse` | the mouse wheel in the picture viewer zooms, or goes to the previous / next picture |
 | `preview_mode` | `lister` (default) / `window` | the preview (Alt+P) in place of the other lister, or in a window |
 | `preview_size` | `WxH` | the size of the preview window |
 
@@ -154,6 +176,7 @@ button) writes all of this for you.
 | `player_dock` | empty (very bottom) / `above` | the docked player (and the Tox call bar) below or above the buttons |
 | `player_title` | characters (default 40) | the width of the song title in the docked player |
 | `mpv_hwdec` | `auto-safe` (default) / `no` | hardware video decoding |
+| `player_colors` | empty (the system's) / `opusfm` | the colors of the player's and the video's own windows |
 
 **YouTube** (Settings → Player & YouTube)
 
@@ -204,6 +227,15 @@ Settings → Player & YouTube shows the defaults.
 | `effort` | empty = the default; `low`, `medium`, `high`, `xhigh`, `max` |
 | `voice_model` | the whisper.cpp model for dictation (empty = found by itself) |
 | `voice_language` | the language of dictation (empty = the system's) |
+| `voice_off` | `1` = dictation switched off (no microphones) |
+| `voice_mode` | empty = written after each sentence, `end` = all at once at the end |
+| `voice_pause` | seconds of silence that end a sentence (default 0.8) |
+
+### [terminal] – terminals in a tab (Settings → Services → Terminal)
+
+| Key | Meaning |
+|---|---|
+| `zoom` | the text size of the terminals (1.00 = normal; Ctrl + wheel, smaller / bigger) |
 
 ### [tox] – the Tox chat (Settings → Services)
 
@@ -213,7 +245,8 @@ Settings → Player & YouTube shows the defaults.
 | `received` | the folder for received files (empty = the profile's folder) |
 | `per_contact` | `1` = a subfolder for each contact |
 
-Your name, status and avatar are kept in the Tox profile itself (`~/.local/share/toxchat-gtk/`, or `$TOXCHAT_DIR`).
+Your name, status and avatar are kept in the Tox profile itself (`~/.local/share/opusfm/tox/`; `~/.local/share/toxchat-gtk/`
+when a toxchat-gtk profile is there; `$TOXCHAT_DIR` wins).
 
 ### [web] – web views (HTML viewer, YouTube)
 
@@ -261,8 +294,10 @@ Written by OpusFM when it quits; you rarely need to touch it. `$OPUSFM_STATE` po
 | `[window] width`, `height`, `maximized` | the window |
 | `[window] ratio` | the share of the left lister (0.5 = half) |
 | `[window] active`, `bank` | the active lister (0 left, 1 right) and the shown bank of buttons |
+| `[window] sort` | the sorting of new tabs, chosen by a click on a column title (`Size:d`) |
 | `[left]` / `[right]` `tabs` | the folders of the tabs, separated by `;` |
 | `[left]` / `[right]` `hidden`, `current`, `columns` | hidden files per tab (`1;0;`), the active tab, the column widths |
+| `[left]` / `[right]` `tab_sort` | the sorting of each tab (`Size:d;-;`; `-` = by name) |
 | `[left]` / `[right]` `tab_columns` | the tabs' own columns (a right click on the column titles): `-;name,size,mtime;` (`-` = as in Settings) |
 
 ---
@@ -271,10 +306,13 @@ Written by OpusFM when it quits; you rarely need to touch it. `$OPUSFM_STATE` po
 
 | Where | What |
 |---|---|
-| system keyring | passwords of servers, the GitHub token, the Transmission password |
+| system keyring | passwords of servers and the list of saved servers, the GitHub token, the Transmission password, secret notes |
+| `~/.local/share/opusfm/answers.ini` | the earlier answers of questions (▾ under a field: commands, script parameters, SSH connections …) |
+| `~/.local/share/opusfm/reports/pending/` | error reports waiting for the network |
+| `~/.local/share/opusfm/web/` | cookies and cache of the web views (*Clear web data* deletes them) |
 | `~/.config/mpv/mpv.conf` | read by the built-in player (except options about windows) |
 | `~/.config/gtk-4.0/settings.ini` | GTK's own settings (fonts, icons, cursor); used for root too |
-| `~/.local/share/toxchat-gtk/` | the Tox profile and chat history |
+| `~/.local/share/opusfm/tox/` | the Tox profile and chat history |
 
 ## Environment variables
 
