@@ -175,8 +175,10 @@ last come first (`~/.config/opusfm/palette-recent`). The buttons can be switched
 *Command palette: show the buttons* (`palette_chips=0` in `[ui]`).
 
 **Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
-(Claude: one for each folder). A folder opened over a module (a path button, a disk …) opens in a new tab, the
-module stays. Both can be changed in Settings → General → Modules.
+in either lister (Claude: one tab for each folder it works in). A folder opened over a module (a path button, a
+disk …) opens in a new tab, the module stays. Both can be changed in Settings → General → Modules (*One tab per
+module*, *Folders open beside a module*). Settings is always one tab only; a terminal and a web page open a new tab
+every time.
 
 | Key / action | What it does |
 |---|---|
@@ -192,7 +194,7 @@ module stays. Both can be changed in Settings → General → Modules.
 | Ctrl+H | shows / hides hidden files |
 | Ctrl+L | the path field; Enter goes there (`~` works, server addresses too) |
 | ▾ next to ◀ ▶ (at the end of the path field when they are hidden), or the key under Esc (left of 1) | the recent folders of this tab (newest first, up to 200; 10 seen, the rest scrolls): a click goes there, a click elsewhere closes it |
-| ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → General (`nav_left` / `nav_right` in `[ui]`) |
+| ◀ ▶ by the path, Alt+Left / Alt+Right | back / forward through the folders of the tab; where the arrows stand (left of the path, right of it, around it, hidden) is set per lister in Settings → Listers → Lists → *History arrows* (`nav_left` / `nav_right` in `[ui]`) |
 | click on a column header | sorting (folders stay on top) |
 | right click on a column header | the columns of **this tab**: every column with a tick; *As in Settings* goes back to Settings → Listers → Columns. A tab keeps its own columns until it is closed, also after a restart; a later change in Settings leaves it as it is |
 | opening a folder | Settings → Listers → Columns → *When another folder opens in a tab*: the columns fit its longest texts (like Fit Columns, the default), the default widths (like Columns: reset, `fit_auto=reset`), **my saved widths** (`fit_auto=saved`: the widths you set, saved by a right click on the column titles → *Save these widths for every folder*, or by dragging while this is chosen; every window opens with them; kept in `columns.conf`) or stay as they are (`fit_auto=0`). **Fit Columns** makes every column exactly as wide as its content (like a double click on a column edge), **Columns: reset** spreads the columns over the whole width. Widths dragged with the mouse stay in their folder (also after a restart) until another folder opens in that tab, and they become the widths of every tab opened later; so does the sorting chosen by a click on a column title (both kept after a restart). Fit never pushes columns out of sight: a long name is cut ("…") so that Type, Git … stay in the lister |
@@ -208,8 +210,8 @@ lister `×` closes a module and its folder comes back). Tabs are remembered and 
 it in a new tab. **No folder opens twice:** a place, a typed path or a new tab of a folder that is open already in
 this lister switches to its tab.
 
-**Copy of a whole lister:** *Copy this lister (all tabs) to the other side* (**Ctrl+Shift+D**) makes the other
-lister a copy of the active one (tabs, folders, hidden files); *Copy the other lister here* does the opposite.
+**Copy of a whole lister:** *Copy Lister* (`lister_copy`, **Ctrl+Shift+D**) makes the other lister a copy of the
+active one (tabs, folders, hidden files); *Copy Lister Back* (`lister_copy_back`) does the opposite.
 
 **The parent strip:** the narrow strip next to the list works like the parent gadget of Directory Opus:
 left click = one folder up, right click = back to the previous folder.
@@ -223,7 +225,7 @@ free space of the disk, hidden items, and in a Git repository the branch (`⎇ m
 
 **Bottom bar:** date and time, free disk space, RAM, CPU load and the kernel. It also shows **commands
 running** from buttons (`Running: zip`); both listers reload when they end. Its background and text color can
-be set like a button's (Settings → Colors → Bottom bar).
+be set like a button's (Settings → Look → Colors → *Bottom bar background* / *Bottom bar text*).
 
 ## File operations
 
@@ -241,7 +243,7 @@ Operations run in the background with a progress window and Cancel; several copi
 **Minimize** puts the window into a strip of the main window (where the docked player is): a small chip with the name,
 a little bar and the percentage; several chips share the width equally (one: the left half, two: a half each), the
 name gets as much room as it needs, the bar the rest; a click on one brings its window back. Their smallest width:
-Settings → Button bar (`chip_width=`). A question (overwrite?) brings the window back by itself; when the job ends its
+Settings → Tabs & Window → Button bar → *Minimized window: minimal width* (`chip_width=`). A question (overwrite?) brings the window back by itself; when the job ends its
 chip goes away. The speed and the time left are smoothed and change twice a second.
 On a conflict you are asked (Overwrite / Skip / Overwrite all / Overwrite all older / Skip all / Cancel; *older* replaces only targets
 older than the copied file). Folders are copied
@@ -251,7 +253,7 @@ the cursor stays where it was. A right click on an operation's button does the o
 ## Thumbnails and Git status
 
 **Thumbnails** (Settings → Listers → Thumbnails):
-- *Mini thumbnails of pictures in the list*: a 16 px thumbnail instead of the icon,
+- *Thumbnails in the list*: a small thumbnail (as big as the icon) instead of the icon,
 - **`view_grid`** (button *Grid / List*) switches the active lister to a **grid of thumbnails** and back
   (remembered per lister). Size: *Small / Medium / Large*, right in the lister: the picture button at the end of the
   path line (shown in the grid) or **Ctrl + mouse wheel** over the grid, smoothly in steps of 16 px from 64 to 320 px (also Settings → Listers →
@@ -377,14 +379,14 @@ highlighted (language from the extension, the content type and the `#!` line), w
 your terminal's colors (Settings → Look). The code font (`font_code`) is used everywhere code is shown.
 Word wrap is a toggle button and is remembered. Saving updates the lister that shows the file. **Find**
 (Ctrl+F, F3 / Shift+F3) colors every match soft yellow and the current one orange. The color of the text
-cursor: Settings → Colors → Text cursor. A file you may not write (e.g. in `/etc`) opens and is saved through
+cursor: Settings → Look → Colors → *Text cursor*. A file you may not write (e.g. in `/etc`) opens and is saved through
 sudo: the OpusFM password window asks once, the title shows **(root)**.
 
 ### Picture viewer
 
 *View picture* (`@image`): zoom, drag, rotate, full screen, previous / next picture of the folder. Delete moves
 the picture to the trash (asks). A picture opens at its real size (1:1); a bigger one is shrunk to fit the
-window. Zoom with the + / − buttons, the keys or the mouse wheel; in Settings → *Image viewer* the wheel can
+window. Zoom with the + / − buttons, the keys or the mouse wheel; in Settings → Player & YouTube → *Image viewer* the wheel can
 go to the previous / next picture instead (Ctrl + wheel zooms then). A big picture is moved by dragging it.
 
 ### Player (mpv)
@@ -452,7 +454,7 @@ page dark (colors inverted, pictures kept).
 
 *Preview window* (Alt+P, or Ctrl+P while no music plays) follows the cursor of the active lister: a picture, the beginning of a text, the
 contents of a folder or information about the file. Pictures (WebP too) are shown 1:1, only bigger ones are shrunk to fit, never stretched. It opens as a **tab of the other lister** (or in a window:
-Settings → Preview); the key again, or closing the tab, ends it.
+Settings → Listers → Lists → *Preview*); the key again, or closing the tab, ends it.
 
 ### Others
 
@@ -468,7 +470,7 @@ The display is like a pocket calculator: the number you type or the result big, 
 (`2 + 3 +` shows 5).
 Enter or `=` takes the result; a number typed after it starts anew, an operator goes on with it. Esc clears (and closes
 when empty), *Copy* (in the head, and a small square key in front of the docked display) puts the result into the clipboard and lights in the palette's accent. The digits of the display are in a light shade of the
-palette's colour, the keys in the font of the buttons (Settings → Fonts → Buttons). The keyboard
+palette's colour, the keys in the font of the buttons (Settings → Look → Fonts and code colors → *Buttons*). The keyboard
 works as well as the keys (`,` and `.` both are the decimal point; `2π`, `3(4+1)`, `200*15%` work too). The
 display can use a **digital font** like a real calculator: Settings → Look → *Calculator display* → Digital (the
 font DSEG, `media-fonts/dseg` from GURU; the USE flag `dseg` installs it). The digital display lights like an LCD,
@@ -492,7 +494,7 @@ A new note left empty is not kept. The notes are in `~/.config/opusfm/notes/`.
 ### Magnet links
 
 The **+** of the Torrents tab adds a magnet link (one in the clipboard is already in the field). A magnet clicked
-in a web page of OpusFM goes to Transmission too. *Open magnet links and .torrent files with OpusFM*
+in a web page of OpusFM goes to Transmission too. *Open magnet links*
 (Settings → Services → Torrents) makes OpusFM the program of the system for magnet links and .torrent files: one
 clicked in Firefox, Tox … is added to Transmission (only the window with its files, see *Torrents*, opens), and a
 desktop notification says what happened ("Torrent added: name"). In Firefox: Settings → Applications → *BitTorrent seed file* → *Use system default* (or
@@ -583,7 +585,7 @@ A **right click** on an application → **Hide**: it is not shown any more (noth
 itself; it shows and controls what Transmission does (its RPC over HTTP).
 
 - The list refreshes every 2 s: name, progress, size, speed ↓ ↑, time left and state. **Columns** like the
-  lister's: Name (the ring before it, like the icon of a file), Speed (↓ ↑ and the time left), Added (date), Progress (%), Size, Priority and Status;
+  lister's: Name (the ring before it, like the icon of a file), Speed (↓ ↑ and the time left), Added (date), Progress (%), Size, Ratio, Priority and Status;
   every value stands under its title. The columns after Name can be **dragged wider / narrower** at the edge of
   their title, and **Fit Columns** fits them to the longest text (*Columns: reset* = the default widths); the
   widths are remembered. In the head: **Find a torrent** (a text in the names), a list of the **trackers** (the
@@ -657,12 +659,14 @@ keyring. When GitHub refuses your SSH key, the clone is repeated over HTTPS with
 
 ## Claude (Claude tab)
 
-**`claude`** opens a tab with **Claude** (Claude Code) working in the folder of the active lister. You write,
+**`claude`** opens a tab with **Claude** (Claude Code) in the active lister, working in the folder of the **other**
+lister (like F5: the folder stays in view there, with its Git letters and the changed files; when the other lister
+shows a module, the folder of this one). You write,
 Claude answers as it writes (formatted Markdown), like on claude.ai: your message in a grey bubble on the right (files
 from OpusFM as small pictures or 📎 names), the answer as plain text beside Claude's orange mark; what it does (reads
 a file, runs a command) is folded into one line, e.g. *Read 2 files, ran 1 command*, with the output to expand. Before it changes anything it asks in the tab: **Allow**, **Always … in this tab** or
 **Do not allow**. **Copy (F5)** of files in the other lister adds them to the next message. Code in an answer is
-shown in a rounded frame with the colors of the editor (Settings → *Syntax colors*), coloured already while Claude
+shown in a rounded frame with the colors of the editor (Settings → Look → Fonts and code colors → *Syntax colors*), coloured already while Claude
 writes it; two buttons on each block **copy** it or **save** it as a file in the folder of the tab (the name asked,
 the extension of its language filled in). Enter sends,
 Shift+Enter starts a new line, Esc (or the pause button) stops it. You can write while Claude works too: **Enter** puts
@@ -767,8 +771,8 @@ On the **first start** (no `buttons.conf` yet) the path buttons take the user's 
 from then on the configuration is yours and nothing is read again. A button whose folder does not exist (set
 for another computer, a renamed folder) says so and where to change it, instead of showing an empty list.
 Every path button has a **lister icon** on each side: the left one opens the folder in the left lister, the right
-one in the right lister; the name itself does the same with the left / right mouse button (Settings → Path column
-→ *Right click opens in the right lister* off: a click opens it in the active lister only). A folder, disk or
+one in the right lister; the name itself does the same with the left / right mouse button (Settings → Tabs & Window → Path
+column → *Right click opens in the right lister* off: a click opens it in the active lister only). A folder, disk or
 connection button opens its place in a **new tab**, so the folder open now is never replaced; when the place is open
 in a tab already, that tab is shown (*Open places in a new tab* off: the current tab). The Permissions dialog has
 presets 600 … 775, 666 and 777.
@@ -972,7 +976,7 @@ GtkDirectoryList (async, monitored)
 ```
 
 The model is lazy, so big folders stay smooth. Everything is event driven: an idle OpusFM uses no CPU.
-The binary holds only OpusFM's own code (about 2.5 MB); GTK, libmpv, GtkSourceView, GVfs and the rest are
+The binary holds only OpusFM's own code (about 4 MB with every part built in); GTK, libmpv, GtkSourceView, GVfs and the rest are
 shared libraries.
 
 The sources are split by what they are (`meson.build` lists them the same way; each module folder has a README):
@@ -982,8 +986,8 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 | `src/main.cc` | the application: the window, functions of the buttons, keys, Settings, the bottom bar |
 | `src/core/` | the file manager itself: a lister (`filepanel`), its tabs (`lister`), copy / move / delete (`fileops`), undo, the setup files (`buttoncfg`, `filetypes`, `state`), archives (`avfs`), servers (`connections`), commands of buttons (`shellcmd`), thumbnails, Git, palettes, the strip of minimized windows (`taskbar`), error reports, the log, the tray |
 | `src/ui/` | shared parts of the look: the button bar and its editor, the file type editor, dialogs, the cards of Settings |
-| `src/tools/` | built-in tools: text editor / viewer, pictures, Markdown, the player (mpv), preview, Find files, compare, checksums, batch rename, permissions, calculator, terminal, YouTube, notes, dictation |
-| `src/modules/` | the optional tabs, each switched by its USE flag: `apps`, `claude`, `github`, `torrent`, `web` (WebKit), `tox` (with the Tox layer in `tox/lib`) |
+| `src/tools/` | built-in tools: text editor / viewer, pictures, Markdown, the player (mpv), preview, Find files, compare, checksums, batch rename, permissions, calculator, the external terminal and SSH windows, YouTube, notes, dictation, Edit Tags, Audio CD, Write image, sharing over the web |
+| `src/modules/` | the optional tabs, each switched by its USE flag: `apps`, `claude`, `github`, `terminal` (VTE), `torrent`, `web` (WebKit), `tox` (with the Tox layer in `tox/lib`) |
 
 ## Status and plans
 

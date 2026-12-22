@@ -172,8 +172,10 @@ funkce jsou nahoře (`~/.config/opusfm/palette-recent`). Tlačítka jde vypnout:
 palette: show the buttons* (`palette_chips=0` v `[ui]`).
 
 **Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude): každý je jen v jedné záložce; když ho otevřeš znovu,
-ukáže se jeho záložka (Claude jednou pro každou složku). Složka otevřená nad modulem (tlačítko cesty, disk …) se
-otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings → General → Modules.
+ukáže se jeho záložka v kterémkoli listeru (Claude: jedna záložka pro každou složku, ve které pracuje). Složka
+otevřená nad modulem (tlačítko cesty, disk …) se otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings
+→ General → Modules (*One tab per module*, *Folders open beside a module*). Settings jsou vždy jen v jedné záložce;
+terminál a webová stránka otevřou pokaždé novou záložku.
 
 | Klávesa / akce | Co dělá |
 |---|---|
@@ -189,7 +191,7 @@ otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings → Ge
 | Ctrl+H | ukáže / skryje skryté soubory |
 | Ctrl+L | pole s cestou; Enter tam přejde (`~` funguje, adresy serverů taky) |
 | ▾ vedle ◀ ▶ (na konci pole s cestou, když jsou skryté), nebo klávesa pod Esc (vlevo od 1) | poslední složky této záložky (nejnovější nahoře, až 200; vidět je 10, zbytek se roluje): klik tam přejde, klik jinam seznam zavře |
-| ◀ ▶ u cesty, Alt+Left / Alt+Right | zpět / vpřed po složkách záložky; kde šipky stojí (vlevo od cesty, vpravo od ní, kolem ní, skryté), se nastavuje pro každý lister v Settings → General (`nav_left` / `nav_right` v `[ui]`) |
+| ◀ ▶ u cesty, Alt+Left / Alt+Right | zpět / vpřed po složkách záložky; kde šipky stojí (vlevo od cesty, vpravo od ní, kolem ní, skryté), se nastavuje pro každý lister v Settings → Listers → Lists → *History arrows* (`nav_left` / `nav_right` v `[ui]`) |
 | klik na nadpis sloupce | řazení (složky zůstávají nahoře) |
 | pravý klik na nadpis sloupce | sloupce **této záložky**: každý sloupec se zaškrtávátkem; *As in Settings* se vrátí na Settings → Listers → Columns. Záložka si své sloupce drží, dokud ji nezavřeš, i po restartu; pozdější změna v Settings ji nechá, jak je |
 | otevření složky | Settings → Listers → Columns → *When another folder opens in a tab*: sloupce se přizpůsobí nejdelším textům (jako Fit Columns, výchozí), výchozí šířky (jako Columns: reset, `fit_auto=reset`), **moje uložené šířky** (`fit_auto=saved`: šířky, které si nastavíš, uložené pravým klikem na nadpisy sloupců → *Save these widths for every folder*, nebo tažením, když je tohle zvolené; každé okno se s nimi otevře; drží se v `columns.conf`), nebo zůstanou, jak jsou (`fit_auto=0`). **Fit Columns** udělá každý sloupec přesně tak široký jako jeho obsah (jako dvojklik na okraj sloupce), **Columns: reset** rozloží sloupce na celou šířku. Šířky upravené myší zůstanou ve své složce (i po restartu), dokud se v té záložce neotevře jiná složka, a stanou se šířkami každé později otevřené záložky; stejně tak řazení zvolené klikem na nadpis sloupce (obojí i po restartu). Fit nikdy nevytlačí sloupce z dohledu: dlouhé jméno se zkrátí („…“), aby Type, Git … zůstaly v listeru |
@@ -205,8 +207,8 @@ tažení** záložky na lister udělá její **kopii**. **Prostřední tlačítk
 záložce. **Žádná složka se neotevře dvakrát:** místo, napsaná cesta nebo nová záložka složky, která už je v tomto
 listeru otevřená, přepne na její záložku.
 
-**Kopie celého listeru:** *Copy this lister (all tabs) to the other side* (**Ctrl+Shift+D**) udělá z druhého listeru
-kopii aktivního (záložky, složky, skryté soubory); *Copy the other lister here* udělá opak.
+**Kopie celého listeru:** *Copy Lister* (`lister_copy`, **Ctrl+Shift+D**) udělá z druhého listeru kopii aktivního
+(záložky, složky, skryté soubory); *Copy Lister Back* (`lister_copy_back`) udělá opak.
 
 **Pruh nadřazené složky:** úzký pruh vedle seznamu funguje jako parent gadget z Directory Opus: levý klik = o složku
 výš, pravý klik = zpět do předchozí složky.
@@ -220,7 +222,7 @@ disku, skryté položky a v repozitáři Gitu větev (`⎇ main ↑2 ↓1`).
 
 **Spodní lišta:** datum a čas, volné místo na disku, RAM, zatížení CPU a jádro. Ukazuje i **běžící příkazy**
 z tlačítek (`Running: zip`); když skončí, oba listery se znovu načtou. Barvu jejího pozadí a textu jde nastavit jako
-u tlačítka (Settings → Colors → Bottom bar).
+u tlačítka (Settings → Look → Colors → *Bottom bar background* / *Bottom bar text*).
 
 ## Operace se soubory
 
@@ -237,7 +239,7 @@ u tlačítka (Settings → Colors → Bottom bar).
 Operace běží na pozadí s oknem průběhu a tlačítkem Cancel; několik kopírování čeká ve frontě. **Minimize** dá okno do
 pruhu hlavního okna (tam, kde je ukotvený přehrávač): malý čip se jménem, malým ukazatelem a procenty; víc čipů se
 o šířku dělí rovným dílem (jeden: levá polovina, dva: každý polovinu), jméno dostane tolik místa, kolik potřebuje,
-ukazatel zbytek; klik na čip vrátí jeho okno. Jejich nejmenší šířka: Settings → Button bar (`chip_width=`). Dotaz
+ukazatel zbytek; klik na čip vrátí jeho okno. Jejich nejmenší šířka: Settings → Tabs & Window → Button bar → *Minimized window: minimal width* (`chip_width=`). Dotaz
 (přepsat?) vrátí okno samo; když úloha skončí, její čip zmizí. Rychlost a zbývající čas jsou vyhlazené a mění se
 dvakrát za sekundu. Při konfliktu se OpusFM zeptá (Overwrite / Skip / Overwrite all / Overwrite all older / Skip all
 / Cancel; *older* přepíše jen cíle starší než kopírovaný soubor). Složky se kopírují i s podsložkami, symbolické
@@ -247,7 +249,7 @@ klik na tlačítko operace udělá opačný směr.
 ## Náhledy a stav Gitu
 
 **Náhledy** (Settings → Listers → Thumbnails):
-- *Mini thumbnails of pictures in the list*: 16px náhled místo ikony,
+- *Thumbnails in the list*: malý náhled (velký jako ikona) místo ikony,
 - **`view_grid`** (tlačítko *Grid / List*) přepne aktivní lister na **mřížku náhledů** a zpět (pamatuje se pro každý
   lister). Velikost: *Small / Medium / Large*, přímo v listeru: tlačítko s obrázkem na konci řádku cesty (v mřížce)
   nebo **Ctrl + kolečko myši** nad mřížkou, plynule po 16 px od 64 do 320 px (také Settings → Listers → Thumbnails).
@@ -371,14 +373,14 @@ s neuloženými soubory se zeptá jednou na všechny. S GtkSourceView 5 je synta
 obsahu a řádku `#!`), v tématu One Dark nebo v barvách tvého terminálu (Settings → Look). Písmo kódu (`font_code`)
 se používá všude, kde se ukazuje kód. Zalamování řádků je přepínací tlačítko a pamatuje se. Uložení obnoví lister,
 který soubor ukazuje. **Hledání** (Ctrl+F, F3 / Shift+F3) obarví každý nález jemně žlutě a aktuální oranžově. Barva
-textového kurzoru: Settings → Colors → Text cursor. Soubor, do kterého nesmíš psát (např. v `/etc`), se otevře
+textového kurzoru: Settings → Look → Colors → *Text cursor*. Soubor, do kterého nesmíš psát (např. v `/etc`), se otevře
 a uloží přes sudo: okno OpusFM se jednou zeptá na heslo, titulek ukáže **(root)**.
 
 ### Prohlížeč obrázků
 
 *View picture* (`@image`): zvětšení, posun tažením, otočení, celá obrazovka, předchozí / další obrázek složky. Delete
 přesune obrázek do koše (zeptá se). Obrázek se otevře ve skutečné velikosti (1:1); větší se zmenší, aby se vešel do
-okna. Zvětšuje se tlačítky + / −, klávesami nebo kolečkem myši; v Settings → *Image viewer* může kolečko místo toho
+okna. Zvětšuje se tlačítky + / −, klávesami nebo kolečkem myši; v Settings → Player & YouTube → *Image viewer* může kolečko místo toho
 přepínat na předchozí / další obrázek (pak zvětšuje Ctrl + kolečko). Velký obrázek se posouvá tažením.
 
 ### Přehrávač (mpv)
@@ -444,7 +446,7 @@ tmavé téma); *Force dark pages* na stejném místě udělá tmavou každou str
 
 *Preview window* (Alt+P, nebo Ctrl+P, když nehraje hudba) sleduje kurzor aktivního listeru: obrázek, začátek textu,
 obsah složky nebo údaje o souboru. Obrázky (i WebP) se ukazují 1:1, jen větší se zmenší, aby se vešly, nikdy se
-neroztahují. Otevře se jako **záložka druhého listeru** (nebo v okně: Settings → Preview); znovu stejná klávesa nebo
+neroztahují. Otevře se jako **záložka druhého listeru** (nebo v okně: Settings → Listers → Lists → *Preview*); znovu stejná klávesa nebo
 zavření záložky ho ukončí.
 
 ### Další
@@ -462,7 +464,7 @@ je jako u kapesní kalkulačky: číslo, které píšeš, nebo výsledek velký,
 nebo `=` vezme výsledek; číslo napsané potom začne znovu, operátor pokračuje s ním. Esc smaže (a když je prázdno,
 zavře), *Copy* (v hlavičce, u ukotvené malé čtvercové tlačítko před displejem) dá výsledek do schránky a blikne
 barvou zvýraznění palety. Číslice displeje jsou ve světlém odstínu barvy palety, klávesy v písmu tlačítek (Settings
-→ Fonts → Buttons). Klávesnice funguje stejně jako klávesy (`,` i `.` jsou desetinná čárka; `2π`, `3(4+1)`,
+→ Look → Fonts and code colors → *Buttons*). Klávesnice funguje stejně jako klávesy (`,` i `.` jsou desetinná čárka; `2π`, `3(4+1)`,
 `200*15%` fungují taky). Displej může mít **digitální písmo** jako skutečná kalkulačka: Settings → Look →
 *Calculator display* → Digital (písmo DSEG, `media-fonts/dseg` z GURU; nainstaluje ho USE flag `dseg`). Digitální
 displej svítí jako LCD, za číslicemi slabě prosvítají zhasnuté segmenty, a to v jedné ze čtyř barev: Settings → Look
@@ -485,7 +487,7 @@ v `~/.config/opusfm/notes/`.
 ### Magnet odkazy
 
 **+** záložky Torrents přidá magnet odkaz (ten ze schránky už je v poli). Magnet kliknutý na webové stránce
-v OpusFM jde taky do Transmission. *Open magnet links and .torrent files with OpusFM* (Settings → Services →
+v OpusFM jde taky do Transmission. *Open magnet links* (Settings → Services →
 Torrents) udělá z OpusFM program systému pro magnet odkazy a soubory .torrent: kliknutý ve Firefoxu, Toxu … se
 přidá do Transmission (otevře se jen okno s jeho soubory, viz *Torrenty*) a oznámení na ploše řekne, co se stalo
 („Torrent added: jméno“). Ve Firefoxu: Nastavení → Aplikace → *BitTorrent seed file* → *Použít výchozí systémovou*
@@ -575,7 +577,7 @@ a řídí, co dělá Transmission (jeho RPC přes HTTP).
 
 - Seznam se obnovuje každé 2 s: jméno, průběh, velikost, rychlost ↓ ↑, zbývající čas a stav. **Sloupce** jako
   v listeru: Name (kroužek před ním, jako ikona souboru), Speed (↓ ↑ a zbývající čas), Added (datum), Progress (%),
-  Size, Priority a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **táhnout širší / užší** za
+  Size, Ratio, Priority a Status; každá hodnota stojí pod svým nadpisem. Sloupce za Name jde **táhnout širší / užší** za
   okraj jejich nadpisu a **Fit Columns** je přizpůsobí nejdelšímu textu (*Columns: reset* = výchozí šířky); šířky se
   pamatují. V hlavičce: **Find a torrent** (text ve jménech), seznam **trackerů** (stránka, odkud torrent přišel;
   *All trackers* ukáže všechny) a **šnek** (pomalý režim): náhradní (pomalé) limity rychlosti celé Transmission
@@ -643,13 +645,15 @@ klíč, klonování se zopakuje přes HTTPS s tokenem (nezapíše se do `.git/co
 
 ## Claude (záložka Claude)
 
-**`claude`** otevře záložku s **Claudem** (Claude Code), který pracuje ve složce aktivního listeru. Píšeš, Claude
+**`claude`** otevře v aktivním listeru záložku s **Claudem** (Claude Code), který pracuje ve složce **druhého**
+listeru (jako F5: složka tam zůstane na očích, s písmeny Gitu a změněnými soubory; když druhý lister ukazuje modul,
+pak ve složce tohoto). Píšeš, Claude
 odpovídá průběžně, jak píše (formátovaný Markdown), jako na claude.ai: tvoje zpráva v šedé bublině vpravo (soubory
 z OpusFM jako malé obrázky nebo 📎 jména), odpověď jako prostý text vedle Claudovy oranžové značky; co dělá (čte
 soubor, spouští příkaz), je sbalené do jednoho řádku, např. *Read 2 files, ran 1 command*, s výstupem k rozbalení.
 Než cokoli změní, zeptá se v záložce: **Allow**, **Always … in this tab** nebo **Do not allow**. **Copy (F5)**
 souborů ve druhém listeru je přidá k další zprávě. Kód v odpovědi je v zaobleném rámečku v barvách editoru (Settings
-→ *Syntax colors*), barevný už ve chvíli, kdy ho Claude píše; dvě tlačítka u každého bloku ho **zkopírují** nebo
+→ Look → Fonts and code colors → *Syntax colors*), barevný už ve chvíli, kdy ho Claude píše; dvě tlačítka u každého bloku ho **zkopírují** nebo
 **uloží** jako soubor do složky záložky (jméno se zeptá, přípona jeho jazyka je doplněná). Enter odešle, Shift+Enter
 začne nový řádek, Esc (nebo tlačítko pauzy) ho zastaví. Psát můžeš i ve chvíli, kdy Claude pracuje: **Enter** dá
 zprávu do fronty (odejde, až Claude skončí; klik na její řádek nad polem ji vezme zpět), **Ctrl+Enter** ji pošle
@@ -753,7 +757,7 @@ vezmou tlačítka cest uživatelovy složky z `~/.config/user-dirs.dirs`: na če
 s popisky DOKUMENTY, STAŽENÉ …; od té doby je nastavení tvoje a nic se znovu nečte. Tlačítko, jehož složka
 neexistuje (nastavené pro jiný počítač, přejmenovaná složka), to řekne a kde to změnit, místo prázdného seznamu.
 Každé tlačítko cesty má na každé straně **ikonu listeru**: levá otevře složku v levém listeru, pravá v pravém; samotné
-jméno dělá totéž levým / pravým tlačítkem myši (Settings → Path column → *Right click opens in the right lister*
+jméno dělá totéž levým / pravým tlačítkem myši (Settings → Tabs & Window → Path column → *Right click opens in the right lister*
 vypnuté: klik otevře jen v aktivním listeru). Tlačítko složky, disku nebo spojení otevře své místo v **nové
 záložce**, takže složka otevřená teď se nikdy nenahradí; když už je to místo otevřené v záložce, ukáže se ta záložka
 (*Open places in a new tab* vypnuté: aktuální záložka). Dialog Permissions má předvolby 600 … 775, 666 a 777.
@@ -957,7 +961,7 @@ GtkDirectoryList (asynchronní, sledovaný)
 ```
 
 Model je líný, takže velké složky zůstanou plynulé. Všechno je řízené událostmi: nečinný OpusFM nebere žádné CPU.
-Binárka obsahuje jen vlastní kód OpusFM (asi 2,5 MB); GTK, libmpv, GtkSourceView, GVfs a ostatní jsou sdílené
+Binárka obsahuje jen vlastní kód OpusFM (asi 4 MB se všemi částmi); GTK, libmpv, GtkSourceView, GVfs a ostatní jsou sdílené
 knihovny.
 
 Zdroje jsou rozdělené podle toho, co jsou (`meson.build` je řadí stejně; každá složka modulu má README):
@@ -967,8 +971,8 @@ Zdroje jsou rozdělené podle toho, co jsou (`meson.build` je řadí stejně; ka
 | `src/main.cc` | aplikace: okno, funkce tlačítek, klávesy, Settings, spodní lišta |
 | `src/core/` | samotný správce souborů: lister (`filepanel`), jeho záložky (`lister`), kopírování / přesun / mazání (`fileops`), undo, soubory nastavení (`buttoncfg`, `filetypes`, `state`), archivy (`avfs`), servery (`connections`), příkazy tlačítek (`shellcmd`), náhledy, Git, palety, pruh minimalizovaných oken (`taskbar`), hlášení chyb, záznam, tray |
 | `src/ui/` | společné části vzhledu: lišta tlačítek a její editor, editor typů souborů, dialogy, karty Settings |
-| `src/tools/` | vestavěné nástroje: editor / prohlížeč textu, obrázky, Markdown, přehrávač (mpv), náhled, Find files, porovnání, kontrolní součty, hromadné přejmenování, práva, kalkulačka, terminál, YouTube, poznámky, diktování |
-| `src/modules/` | volitelné záložky, každá zapnutá svým USE flagem: `apps`, `claude`, `github`, `torrent`, `web` (WebKit), `tox` (s vrstvou Toxu v `tox/lib`) |
+| `src/tools/` | vestavěné nástroje: editor / prohlížeč textu, obrázky, Markdown, přehrávač (mpv), náhled, Find files, porovnání, kontrolní součty, hromadné přejmenování, práva, kalkulačka, okna vnějšího terminálu a SSH, YouTube, poznámky, diktování, Edit Tags, Audio CD, Write image, sdílení přes web |
+| `src/modules/` | volitelné záložky, každá zapnutá svým USE flagem: `apps`, `claude`, `github`, `terminal` (VTE), `torrent`, `web` (WebKit), `tox` (s vrstvou Toxu v `tox/lib`) |
 
 ## Stav a plány
 

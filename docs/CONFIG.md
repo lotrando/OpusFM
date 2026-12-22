@@ -42,9 +42,9 @@ The first start writes the default bar and options into this file; from then on 
 | Key | Values | Meaning |
 |---|---|---|
 | `owned` | `true` | the file describes the whole bar (always so after the first start) |
-| `rows` | number | rows of buttons in a bank (default 7) |
-| `cols` | number | columns of buttons in a bank (default 9) |
-| `banks` | number | how many banks (pages) of buttons (default 2) |
+| `rows` | number | rows of buttons in a bank (a new user: 4, the *Simple* set; *By Author*: 7) |
+| `cols` | number | columns of buttons in a bank (a new user: 8; *By Author*: 10) |
+| `banks` | number | how many banks (pages) of buttons (a new user: 1) |
 | `path_rows` | number | rows of the path column (0 = as many as `rows`); kept in paths.conf |
 | `preset` | `simple` / `author` / `mine` | the button set chosen in Settings → Buttons (`mine` = Custom) |
 | `fonts` | `true` | (in `buttons-mine.conf`) the Custom set keeps its own fonts |
@@ -216,6 +216,8 @@ Settings → Player & YouTube shows the defaults.
 | `user` | your GitHub user name |
 | `token` | only when there is no keyring (otherwise the keyring keeps it) |
 | `https` | `1` = clone with https:// (default: SSH with your key) |
+| `columns` | the widths of the columns after Name (dragged in the tab; empty = the default) |
+| `descriptions` | `0` = the names only, no descriptions (the ≡ button in the head) |
 
 ### [claude] – the Claude tab (Settings → Services)
 
@@ -230,12 +232,13 @@ Settings → Player & YouTube shows the defaults.
 | `voice_language` | the language of dictation (empty = the system's) |
 | `voice_off` | `1` = dictation switched off (no microphones) |
 | `voice_mode` | empty = written after each sentence, `end` = all at once at the end |
-| `voice_pause` | seconds of silence that end a sentence (default 0.8) |
+| `voice_pause` | seconds of silence that end a sentence (empty = 0.8; a new user gets 0.5) |
 
 ### [terminal] – terminals in a tab (Settings → Services → Terminal)
 
 | Key | Meaning |
 |---|---|
+| `tab` | `1` = terminals open in a tab of the lister (default: a terminal window) |
 | `zoom` | the text size of the terminals (1.00 = normal; Ctrl + wheel, smaller / bigger) |
 
 ### [tox] – the Tox chat (Settings → Services)

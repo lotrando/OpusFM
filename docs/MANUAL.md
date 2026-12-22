@@ -83,7 +83,7 @@ come first.
 - **Double click** a folder or file to open it.
 - The **".." strip**: left click = one folder up, right click = back to the previous folder.
 - **◀ ▶ ▾** by the path: back, forward, recent folders. Their place (left of the path, right, around, hidden) is
-  set per lister in Settings → Listers.
+  set per lister in Settings → Listers → Lists (*History arrows*).
 - **Path column:** a folder button has a small lister icon on each side: the left one opens the folder in the
   left lister, the right one in the right lister. A click on the name: left button = left lister, right button =
   right lister. The **middle button** anywhere on the column switches between your labels (DOCUMENTS) and the
@@ -134,7 +134,7 @@ With **nothing selected**, most functions take the file **under the cursor**, on
   the copied file) / Skip all / Cancel.
 - **Minimize** puts the progress window into a **strip of the main window** (where the docked player is): a small
   chip with the name, a little bar and the percentage. The chips share the width equally (one: the left half, two:
-  a half each; their smallest width in Settings → Button bar); a click on one brings its window back. A question
+  a half each; their smallest width in Settings → Tabs & Window → Button bar); a click on one brings its window back. A question
   (overwrite?) brings the window back by itself.
 - A **right click** on the Copy / Move button does the opposite direction (from the other lister here).
 
@@ -236,7 +236,7 @@ What opens a file on **Enter** is decided by its [file type](#file-types). Besid
 ### Pictures
 
 A picture opens at its real size (1:1), a bigger one shrunk to fit. Zoom (+ / −, the wheel), drag, rotate, full
-screen, previous / next picture of the folder; Delete moves the picture to the trash. Settings → *Image viewer* can
+screen, previous / next picture of the folder; Delete moves the picture to the trash. Settings → Player & YouTube → *Image viewer* can
 make the wheel go to the previous / next picture instead (Ctrl + wheel zooms then).
 
 ### Player (mpv)
@@ -249,7 +249,7 @@ make the wheel go to the previous / next picture instead (Ctrl + wheel zooms the
 
 ### Preview (Alt+P)
 
-Opens as a tab of the other lister (or a window: Settings → Listers) and follows the cursor: a picture, the
+Opens as a tab of the other lister (or a window: Settings → Listers → Lists → *Preview*) and follows the cursor: a picture, the
 beginning of a text, a live HTML page, the contents of a folder. Alt+P again closes it.
 
 ### YouTube (Ctrl+Alt+Y)
@@ -321,8 +321,9 @@ file of the same name in the other lister's folder. Added lines green, removed r
 
 Some functions open a **module** in a lister tab instead of a folder. A module is laid out like a lister (a head as
 high as the path line, columns, a status line). By default each module is in **one tab only**: opening it again
-shows its tab; a folder opened over a module (a path button, a disk) opens in a **new** tab and the module stays
-(both: Settings → General → Modules). **✕** of the tab (Ctrl+W) closes a module; in the only tab of a lister its
+shows its tab (Claude: one tab for each folder it works in); a folder opened over a module (a path button, a disk)
+opens in a **new** tab and the module stays (both: Settings → General → Modules). Settings is always one tab only;
+a terminal and a web page open a new tab every time. **✕** of the tab (Ctrl+W) closes a module; in the only tab of a lister its
 folder comes back.
 
 ### Apps
@@ -396,7 +397,8 @@ with a short description of what changed; then **Git Push**.
 
 ### Claude
 
-Claude (Claude Code) as an assistant **in the folder of the active lister**. Write and press Enter (Shift+Enter =
+Claude (Claude Code) as an assistant in a tab of the active lister, working **in the folder of the other
+lister** (like F5; when the other lister shows a module, in the folder of this one). Write and press Enter (Shift+Enter =
 new line, Esc stops), or **dictate** (microphone, Ctrl+M). Before Claude changes anything it asks: **Allow**,
 **Always in this tab**, or **Do not allow**. **F5** of files into the tab adds them to your message. The head shows
 the model, the effort, the permissions and the limits of your subscription; the clock lists earlier conversations.
@@ -465,8 +467,8 @@ lister.
 
 ### General
 
-- **Behavior:** *Always dark* (also on a light desktop), *Remember window and tabs*, *Close to the tray*, *Show the
-  keys pressed*, *Descriptions under options*, *Help on hover*, *Settings in a tab*.
+- **Behavior:** *Always dark* (also on a light desktop), *Remember window and tabs*, *Close to the tray*,
+  *Underscores in names*, *Show the keys pressed*, *Descriptions of options*, *Help on hover*, *Settings in a tab*.
 - **Modules:** *One tab per module*, *Folders open beside a module*.
 - **Bottom bar:** which items it shows (date and time, disk, RAM, CPU, kernel).
 
@@ -501,9 +503,9 @@ lister.
 ### Tabs & Window
 
 - **Tabs:** height, gap, rounded corners, *3D buttons* (raised ✕ + ◀ ▶ ▾ instead of flat), tabs over the whole width.
-- **Button bar:** the height of the buttons.
-- **Path column:** left or right of the buttons, its width, lister icons, device icons, folder icons, folder names
-  as on the disk.
+- **Button bar:** the height of the buttons; the smallest width of a minimized window's chip.
+- **Path column:** left or right of the buttons, its width, *Open places in a new tab*, *Right click opens in the
+  right lister*, lister icons, device icons, folder icons, folder names as on the disk.
 - **Window sizes** of the editor, viewer, picture viewer and Markdown viewer.
 
 ### Player & YouTube
@@ -542,7 +544,8 @@ to tick (`/boot`, `/etc`, `/var` …).
 - **Speech:** dictation on / off, the Whisper model (downloaded here), the language, after each sentence or at the
   end, and how long a pause ends a sentence.
 - **Terminal:** terminals in a tab of the lister instead of a terminal window.
-- **Tox:** your profile and where received files go.
+- **Tox:** your profile (name, status message, state), where received files go (a folder for each contact), the
+  call bar during a call.
 
 Passwords and tokens always go into the **system keyring**, never into a file.
 
@@ -761,7 +764,7 @@ are on the default buttons; the rest you can add where you like.
 | `image` | View picture in the built-in image viewer |
 | `play` | Play in the built-in mpv window |
 | `play_url` | Play a web address (YouTube ...) in the built-in player |
-| `player_stop` | Stop and close the music player (also Ctrl+Esc: Settings → Player → Keys) |
+| `player_stop` | Stop and close the music player (also Ctrl+Esc: Settings → Player & YouTube → Keys) |
 | `youtube` | YouTube: search, play, download |
 
 **Git and GitHub**
@@ -799,7 +802,7 @@ are on the default buttons; the rest you can add where you like.
 | `cmdline` | Command line (run a command in the current folder) |
 | `script_sudo` | Run the selected script as root (sudo, in a terminal) |
 | `apps` | Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor) |
-| `claude` | Claude: an assistant in a new tab, working in the folder of the active lister (F5 adds files; Settings → Services) |
+| `claude` | Claude: an assistant in a tab, working in the folder of the other lister (F5 adds files; Settings → Services) |
 | `calculator` | Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears) |
 | `notes` | Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched) |
 | `as_root` | Open OpusFM as root (sudo) |
