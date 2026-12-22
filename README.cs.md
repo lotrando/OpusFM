@@ -927,7 +927,7 @@ v `[ui]`): nižší tlačítka nechají víc místa listerům.
 **Rozestup řádků** listerů (Settings → Listers → Lists: Normal, Compact, Very compact; `row_spacing=` v `[ui]`):
 hustší řádky ukážou víc souborů najednou. Segmenty „..“ vždy vyplní celou výšku svého řádku.
 
-**Barevný adresní řádek aktivního listeru** (Settings → Listers → Lists, `active_bar=1` v `[ui]`, výchozí vypnuto):
+**Barevný adresní řádek aktivního listeru** (Settings → Listers → Lists, `active_bar=1` v `[ui]`, výchozí zapnuto):
 řádek s cestou aktivního listeru, nebo hlavička záložky modulu (Claude, Torrents, Tox …), dostane barvu nadpisů
 sloupců, takže je aktivní lister vidět hned. Po zapnutí se nic neposune.
 

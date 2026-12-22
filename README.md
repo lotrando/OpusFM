@@ -941,7 +941,7 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 **Row spacing** of the listers (Settings → Listers → Lists: Normal, Compact, Very compact; `row_spacing=`
 in `[ui]`): closer rows show more files at once. The ".." segments always fill the whole height of their row.
 
-**Coloured address line of the active lister** (Settings → Listers → Lists, `active_bar=1` in `[ui]`, off by
+**Coloured address line of the active lister** (Settings → Listers → Lists, `active_bar=1` in `[ui]`, on by
 default): the path line of the active lister, or the head of a module tab (Claude, Torrents, Tox …), gets the colour
 of the column titles, so the active lister is seen at once. Nothing moves when it is switched on.
 

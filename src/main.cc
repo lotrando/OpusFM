@@ -5532,7 +5532,7 @@ void open_default_program(const std::string &path) {
 // A file type rule with its own command opens the file; false = nothing special, use the default.
 bool open_with_rule(FilePanel &, const std::string &path) {
     // The first matching rule that has a command of its own. Rules without a command (only colours, such as
-    // "Symbolic links") do not stop the search: a link to a text file opens like the text file itself.
+    // "Link") do not stop the search: a link to a text file opens like the text file itself.
     const ftypes::Info finfo = ftypes::classify(path);
     int idx = -1;
     for (size_t k = 0; k < g_state.rules.size(); ++k)
