@@ -8,6 +8,8 @@ a spouštěč aplikací.
 
 > *OpusFM je symfonie dirigenta, který neovládá žádný nástroj, ale dokonale řídí filharmonii svobodných programů, které své nástroje ovládají skvěle.*
 
+![OpusFM: dva listery, sloupec cest a lišta tlačítek](docs/screenshots/opusfm.webp)
+
 *English documentation: [README.md](README.md).*
 
 > Dokumentace odpovídá verzi 0.8.x (`opusfm --version`). V programu ji otevře funkce *Documentation* (F1);

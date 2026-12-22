@@ -8,6 +8,8 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 
 > *OpusFM is a symphony led by a conductor who plays no instrument, but perfectly leads a philharmonic of free programs that play theirs brilliantly.*
 
+![OpusFM: two listers, the path column and the button bar](docs/screenshots/opusfm.webp)
+
 *Česká dokumentace: [README.cs.md](README.cs.md).*
 
 > The documentation matches version 0.8.x (`opusfm --version`). In the program it opens with the
