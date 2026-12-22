@@ -1,6 +1,6 @@
 # OpusFM
 
-Moderní dvoupanelový správce souborů pro Linux v GTK 4 a C++17, inspirovaný **Directory Opus 4.17 na Amize**.
+Moderní dvoupanelový správce souborů pro Linux v GTK 4 a C++17, inspirovaný **Directory Opus 4.12 na Amize**.
 Dva listery vedle sebe, každý se záložkami, a lišta tlačítek, kterou si nastavíš úplně celou. Vestavěné: prohlížeč
 a editor textu, prohlížeč obrázků, přehrávač videa a hudby (mpv), Markdown viewer, náhledové okno, archivy jako
 složky, servery (SFTP, FTP, SMB, WebDAV), hromadné přejmenování, Git a GitHub, torrenty přes Transmission, Tox chat
