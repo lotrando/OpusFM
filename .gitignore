@@ -23,3 +23,10 @@ data/naweb/
 
 # the web site opusfm.works: not part of the program, kept outside this repository
 web/
+
+# helpers kept only on this computer: the original Tabler icons (drawn with a stroke) and the script that turns
+# them into the filled icons of data/icons; the web screenshots script; the AUR file
+data/icons_tabler/
+tools/tabler_icons.py
+tools/web-shots.sh
+packaging/arch/.SRCINFO

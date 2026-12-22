@@ -146,7 +146,7 @@ install_data('data/opusfm-askpass', install_dir : get_option('bindir'), install_
 install_data('data/opusfm-root.desktop', install_dir : datadir / 'applications')
 install_data('data/opusfm-magnet.desktop', install_dir : datadir / 'applications')   # magnet links → Transmission
 install_data('README.md', 'README.cs.md', 'docs/MANUAL.md', 'docs/CONFIG.md', install_dir : datadir / 'opusfm')
-# Icons of the Tox chat (Tabler Icons, MIT; outlines from tools/gen_icons.py of toxchat-gtk), as symbolic icons.
+# OpusFM's own symbolic icons (Tabler Icons, MIT; the strokes turned into filled shapes).
 install_subdir('data/icons', install_dir : datadir / 'opusfm')
 install_subdir('data/styles', install_dir : datadir / 'opusfm')   # One Dark for the code views
 install_data('data/opusfm.svg', install_dir : datadir / 'icons' / 'hicolor' / 'scalable' / 'apps')
