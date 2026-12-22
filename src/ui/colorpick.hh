@@ -23,4 +23,7 @@ void on_changed(GtkWidget *button, std::function<void(GtkWidget *)> f);
 // where the name of the palette in use comes from (Settings → Look → Palette; "" = none)
 void set_palette_source(std::function<std::string()> f);
 
+// empties the "Recently used" colours of the box (Settings → Look → Colors); false: the file could not be removed
+bool clear_recent();
+
 }  // namespace colorpick

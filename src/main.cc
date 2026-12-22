@@ -3910,27 +3910,14 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
     gen_add(pc, ui_colour_row("Bottom bar text", &g_state.buttons.ui_status_fg, "#ffffff"));
     gen_add(pc, ui_colour_row("Text cursor", &g_state.buttons.ui_caret, "#ffffff"));
     {
-        // "Vlastní" (custom) colours of the GTK colour picker: GTK keeps them in its own GSettings; this empties the list.
+        // the "Recently used" colours of OpusFM's colour box (~/.config/opusfm/colors-recent): emptied here
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_box_append(GTK_BOX(row), gtk_label_new("Custom colors in the picker"));
+        gtk_box_append(GTK_BOX(row), gtk_label_new("Recently used colors"));
         GtkWidget *hold = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         GtkWidget *clr = gtk_button_new_with_label("Clear");
         gtk_widget_set_halign(clr, GTK_ALIGN_START);
         g_signal_connect(clr, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer) {
-            const char *id = "org.gtk.gtk4.Settings.ColorChooser";
-            GSettingsSchemaSource *src = g_settings_schema_source_get_default();
-            GSettingsSchema *sch = src ? g_settings_schema_source_lookup(src, id, TRUE) : nullptr;
-            if (!sch || !g_settings_schema_has_key(sch, "custom-colors")) {
-                if (sch) g_settings_schema_unref(sch);
-                gtk_button_set_label(b, "Not available");
-                return;
-            }
-            g_settings_schema_unref(sch);
-            GSettings *gs = g_settings_new(id);
-            g_settings_reset(gs, "custom-colors");
-            g_settings_sync();
-            g_object_unref(gs);
-            gtk_button_set_label(b, "Cleared");
+            gtk_button_set_label(b, colorpick::clear_recent() ? "Cleared" : "Could not clear");
         }), nullptr);
         gtk_box_append(GTK_BOX(hold), clr);
         gtk_box_append(GTK_BOX(row), hold);

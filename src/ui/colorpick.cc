@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <glib/gstdio.h>
 #include <vector>
 
 namespace colorpick {
@@ -489,5 +490,10 @@ void on_changed(GtkWidget *button, std::function<void(GtkWidget *)> f) {
 }
 
 void set_palette_source(std::function<std::string()> f) { g_palette_name = std::move(f); }
+
+bool clear_recent() {
+    std::string f = recent_path();
+    return g_remove(f.c_str()) == 0 || !g_file_test(f.c_str(), G_FILE_TEST_EXISTS);
+}
 
 }  // namespace colorpick
