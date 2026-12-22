@@ -830,6 +830,7 @@ int lock_conversation(const std::string &id) {
 
 // Claude runs in one OpusFM only (like Tox): the first one with a Claude tab has it until its last Claude tab closes.
 int g_views = 0;                                   // the Claude tabs of this OpusFM
+std::vector<View *> g_open;                        // the same tabs (to show the limits in all of them)
 int g_app_lock = -1;
 constexpr const char *kElsewhere = "Claude is already open in another running OpusFM. Go on there, or close it there and "
                                    "write here again.";
@@ -2208,6 +2209,7 @@ void on_perm(GObject *dd, GParamSpec *, gpointer p) {
 void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
     v->dead = true;
+    g_open.erase(std::remove(g_open.begin(), g_open.end(), v), g_open.end());
     kill_program(v);
     set_session(v, "", -1);                        // free for another tab
     view_closed();
@@ -2637,7 +2639,18 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     g_signal_connect(v->root, "destroy", G_CALLBACK(on_destroy), v);
     new_conversation(v);
     ++g_views;
+    g_open.push_back(v);
     if (!claude_is_ours()) add_row(v, note(kElsewhere, "claude-error"));
+    else if (!g_usage.known) {                     // the limits right away, not only after the first question (once a run)
+        static bool asked = false;
+        if (!asked) {
+            asked = true;
+            usage_check([](const Usage &, const std::string &) {
+                for (View *o : g_open)
+                    if (o->usage) show_usage(o);
+            });
+        }
+    }
     gchar *base = g_path_get_basename(v->dir.c_str());
     panel->set_chat_title(std::string("Claude · ") + base);
     g_free(base);
