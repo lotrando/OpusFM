@@ -486,9 +486,10 @@ lister.
 ### Look
 
 - **Palette:** the whole look in the five colors of one of 21 palettes: buttons, path column, file colors,
-  selection, frame, bottom bar and GTK's accent. Your colors are kept aside; **Original colors** brings them back exactly.
-  After choosing a palette you can still change single buttons by hand (choosing another palette starts again
-  from your own colors).
+  selection, frame, bottom bar and GTK's accent. The colors you had before the first palette (for a new user: the
+  default colors of OpusFM) are kept aside; **Original colors (before any palette)**, the first item of the list,
+  brings them back exactly. After choosing a palette you can still change single buttons by hand, but choosing
+  another palette starts again from those original colors.
 - **Fonts and code colors:** the fonts of the lists, buttons, tabs, the status line and code; the colors of code;
   the calculator display (system font or a digital one).
 - **Colors:** selected files and their text, the frame of the active lister, the root colors, the bottom bar, the

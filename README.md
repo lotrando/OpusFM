@@ -949,9 +949,10 @@ group gets one color of the palette, a little lighter or darker inside the group
 It colors the buttons of every bank, the path column, disks and system folders, the file type colors, the
 selection, the cursor, the frame of the active lister, the bottom bar and GTK's own accent (check boxes, switches,
 tabs, suggested buttons; only their colors: sizes and flat buttons stay as they are). The text of a colored button is made black or white, whichever reads better. The colors
-are written into the setup, so each can still be changed by hand; your own colors are kept aside
-(`palette-original.conf`), another palette is always made from them, and **Original colors (before any palette)** puts
-them back exactly.
+are written into the setup, so each can still be changed by hand. The colors you had **before the first palette**
+(for a new user: the default colors of OpusFM) are kept aside (`palette-original.conf`): every palette is made from
+them, so a color changed by hand while a palette is on is not kept when you choose another one. **Original colors
+(before any palette)**, the first item of the list, puts them back exactly. A palette of your own colors is planned.
 
 **Choosing a color** (buttons, file types, Settings → Look → Colors, disks): a click on a color opens a small box
 right under it: the colors of the palette in use (each lighter / as is / darker), the 8 colors used last

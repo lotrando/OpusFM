@@ -934,8 +934,10 @@ skupiny o kousek světlejší nebo tmavší, takže co se lišilo, liší se dá
 disky a systémové složky, barvy typů souborů, výběr, kurzor, rámeček aktivního listeru, spodní lištu i vlastní barvu
 zvýraznění GTK (zaškrtávátka, přepínače, záložky, navrhovaná tlačítka; jen jejich barvy: velikosti a plochá tlačítka
 zůstanou, jak jsou). Text na barevném tlačítku je černý nebo bílý, podle toho, co se líp čte. Barvy se zapíšou do
-nastavení, takže každou jde dál měnit ručně; tvoje vlastní barvy se uloží stranou (`palette-original.conf`), jiná
-paleta se vždy počítá z nich a **Original colors (before any palette)** je vrátí přesně.
+nastavení, takže každou jde dál měnit ručně. Barvy, které jsi měl **před první paletou** (u nového uživatele výchozí
+barvy OpusFM), se uloží stranou (`palette-original.conf`): každá paleta se počítá z nich, takže barva změněná ručně,
+zatímco je paleta zapnutá, se po volbě jiné palety neuchová. **Original colors (before any palette)**, první položka
+seznamu, je vrátí přesně. Vlastní paleta z tvých barev je v plánu.
 
 **Výběr barvy** (tlačítka, typy souborů, Settings → Look → Colors, disky): klik na barvu otevře hned pod ní malé
 okénko: barvy palety v použití (každá světlejší / jak je / tmavší), 8 naposledy použitých barev (`colors-recent`), kód
