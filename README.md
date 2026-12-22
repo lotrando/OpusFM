@@ -55,8 +55,7 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 
 ```
 meson setup build && ninja -C build
-./build/opusfm [left_folder] [right_folder]
-sudo ninja -C build install        # optional
+sudo ninja -C build install
 ```
 
 Needs **GTK ≥ 4.12** and meson. Every optional part is a meson feature (`auto` by default: built when its

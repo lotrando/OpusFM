@@ -55,8 +55,7 @@ a spouštěč aplikací.
 
 ```
 meson setup build && ninja -C build
-./build/opusfm [levá_složka] [pravá_složka]
-sudo ninja -C build install        # volitelně
+sudo ninja -C build install
 ```
 
 Potřebuje **GTK ≥ 4.12** a meson. Každá volitelná část je volba mesonu (výchozí `auto`: sestaví se, když se najdou
