@@ -65,6 +65,9 @@ bool embedded() { return true; }
 
 namespace {
 
+void remember_volume(bool audio, double v);   // below: the last volume of music / video
+void flush_volume();
+
 struct Player {
     GtkWidget *win = nullptr, *area = nullptr, *seek = nullptr, *vol = nullptr, *time = nullptr, *play = nullptr;
     mpv_handle *h = nullptr;
@@ -85,6 +88,7 @@ struct Player {
     GtkWidget *list_sw = nullptr;        // the scrolled list: in the popover (docked) or in list_rev (the window)
     GtkWidget *list_rev = nullptr;       // slides up from the bottom of the cover, edge to edge
     bool audio = false;                  // audio file: small window with a track list, bars stay visible
+    double vol_wait = -1;                // the saved volume set at the start: changes are saved only once mpv shows it
     GtkWidget *bar = nullptr;            // the control row (moves between the window and the dock)
     GtkWidget *dock_box = nullptr;       // audio: the docked player: cover, title, [bar], Undock, close
     GtkWidget *bar_slot = nullptr;       // the place of `bar` in dock_box
@@ -397,6 +401,7 @@ void set_fullscreen(Player *p, bool on) {
 void shutdown(Player *p) {
     if (p->closed) return;
     p->closed = true;
+    flush_volume();                              // a change of the last second is not lost
     if (p->hide_timer) { g_source_remove(p->hide_timer); p->hide_timer = 0; }
     if (p->rc) {
         gtk_gl_area_make_current(GTK_GL_AREA(p->area));
@@ -452,8 +457,12 @@ void handle_events(Player *p) {
         case 4:   // volume
             if (prop->format == MPV_FORMAT_DOUBLE) {
                 p->updating = true;
-                gtk_range_set_value(GTK_RANGE(p->vol), *static_cast<double *>(prop->data));
+                double v = *static_cast<double *>(prop->data);
+                gtk_range_set_value(GTK_RANGE(p->vol), v);
                 p->updating = false;
+                // mpv.conf's volume comes first: nothing is saved until the saved volume set at the start shows
+                if (p->vol_wait >= 0 && std::fabs(v - p->vol_wait) < 0.01) p->vol_wait = -1;
+                else if (p->vol_wait < 0 && !p->host) remember_volume(p->audio, v);
             }
             break;
         case 5:   // media-title
@@ -801,6 +810,60 @@ GtkWidget *tool_button(const char *icon, const char *tip, GCallback cb, Player *
 }
 
 // ---- dock: the audio player folded into the bottom of the main window ----
+
+// ---- the last volume, music and video each its own (~/.config/opusfm/player.conf [volume] audio= / video=) ----
+// It wins over mpv.conf's volume=, so every player starts as loud as the last one was left.
+
+std::string volume_path() {
+    gchar *p = g_build_filename(g_get_user_config_dir(), "opusfm", "player.conf", nullptr);
+    std::string s = p;
+    g_free(p);
+    return s;
+}
+
+double saved_volume(bool audio) {        // -1 = none saved yet
+    GKeyFile *kf = g_key_file_new();
+    double v = -1;
+    if (g_key_file_load_from_file(kf, volume_path().c_str(), G_KEY_FILE_NONE, nullptr)) {
+        GError *err = nullptr;
+        double d = g_key_file_get_double(kf, "volume", audio ? "audio" : "video", &err);
+        if (!err && d >= 0 && d <= 130) v = d;
+        g_clear_error(&err);
+    }
+    g_key_file_free(kf);
+    return v;
+}
+
+double g_vol_pending[2] = {-1, -1};     // [video, audio]: waiting to be written
+guint g_vol_timer = 0;
+
+gboolean write_volume(gpointer) {
+    g_vol_timer = 0;
+    std::string path = volume_path();
+    GKeyFile *kf = g_key_file_new();
+    g_key_file_load_from_file(kf, path.c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr);
+    for (int a = 0; a < 2; ++a)
+        if (g_vol_pending[a] >= 0) g_key_file_set_double(kf, "volume", a ? "audio" : "video", g_vol_pending[a]);
+    g_vol_pending[0] = g_vol_pending[1] = -1;
+    gchar *dir = g_path_get_dirname(path.c_str());
+    g_mkdir_with_parents(dir, 0700);
+    g_free(dir);
+    if (!g_key_file_save_to_file(kf, path.c_str(), nullptr)) dlog("mpv: the volume could not be saved to %s", path.c_str());
+    g_key_file_free(kf);
+    return G_SOURCE_REMOVE;
+}
+
+void flush_volume() {
+    if (!g_vol_timer) return;
+    g_source_remove(g_vol_timer);
+    write_volume(nullptr);
+}
+
+void remember_volume(bool audio, double v) {   // written a second after the last change (a drag gives many)
+    g_vol_pending[audio ? 1 : 0] = v;
+    if (g_vol_timer) g_source_remove(g_vol_timer);
+    g_vol_timer = g_timeout_add(1000, write_volume, nullptr);
+}
 
 std::string g_hwdec = "auto-safe";
 int g_title_chars = 40;                // docked: the title is always this wide (Settings → General)
@@ -1304,6 +1367,11 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
             }
             g_free(dirname);
         }
+    }
+
+    if (!host) {                                 // the last volume of music / video (the YouTube viewer keeps mpv's)
+        double v = saved_volume(p->audio);
+        if (v >= 0 && mpv_set_property(h, "volume", MPV_FORMAT_DOUBLE, &v) >= 0) p->vol_wait = v;
     }
 
     if (p->audio) {                              // a new audio player replaces the running one

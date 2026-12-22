@@ -21,6 +21,7 @@ An empty value or a missing key always means **the default**.
 | `colors-recent` | the 8 colors chosen last in the color box, newest first |
 | `palette-recent` | the functions used last in the command palette (Ctrl+Shift+P), newest first, up to 12 |
 | `welcome.conf` | `[welcome] seen` = the last version shown in What's new, `lang` = `en` / `cs` of that window |
+| `player.conf` | `[volume] audio`, `video`: the last volume of the player (0–130), over `volume=` of `mpv.conf` |
 | `choices.conf` | the last choice of each `{Rc{…}}` question of a button |
 | `apps-hidden` | the applications hidden in the Apps tab, one `.desktop` name per line |
 | `notes/` | the notes (Notes, Ctrl+Alt+N): `<id>.note` each (title, dates, pinned, secret, text), its pictures in `<id>/`; the text of a secret note is in the keyring |

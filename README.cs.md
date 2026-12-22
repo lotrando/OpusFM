@@ -402,6 +402,8 @@ přepínat na předchozí / další obrázek (pak zvětšuje Ctrl + kolečko). V
 *Play* (`@play`) používá **libmpv** uvnitř OpusFM s tvým `~/.config/mpv` (`mpv.conf`, `input.conf`, skripty).
 - Ovládání se po chvilce bez myši samo schová, i na celé obrazovce.
 - Soubory složky tvoří playlist. **Esc** zavře (nejdřív opustí celou obrazovku).
+- **Hlasitost** si přehrávač pamatuje, hudba a video každé zvlášť: nový přehrávač začne tak nahlas, jak byl ten
+  poslední (má přednost před `volume=` v `mpv.conf`; drží se v `~/.config/opusfm/player.conf`).
 - **Zvuk** se otevře v malém okně s obalem (`cover`, `folder` nebo `front` .jpg / .png / .webp ve složce).
 - Vedle názvu a v náhledu (F9): formát a datový tok, např. *MP3 320 kbit/s*, *MP3 variable ~245 kbit/s*,
   *FLAC lossless 16 bit / 44.1 kHz* (potřebuje `ffprobe` z ffmpeg).
@@ -916,6 +918,7 @@ hodnotami a výchozím stavem, jsou sepsané v [docs/CONFIG.md](docs/CONFIG.md) 
 | `filetypes.conf` | pravidla typů souborů | `OPUSFM_FILETYPES` |
 | `paths.conf` | sloupec cest (jeho složky, barvy médií a systémových složek) | |
 | `columns.conf` | šířky sloupců pro *My saved widths* | |
+| `player.conf` | poslední hlasitost přehrávače, hudba a video | |
 | `connections.conf` | uložené servery (v klíčence, když to jde) | |
 | `welcome.conf` | poslední verze viděná v *What's new*, její jazyk | |
 | `notes/` | poznámky | |

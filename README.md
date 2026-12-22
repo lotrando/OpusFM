@@ -407,6 +407,8 @@ go to the previous / next picture instead (Ctrl + wheel zooms then). A big pictu
 *Play* (`@play`) uses **libmpv** inside OpusFM with your `~/.config/mpv` (`mpv.conf`, `input.conf`, scripts).
 - The controls hide themselves after a moment without the mouse, in full screen too.
 - The files of the folder form the playlist. **Esc** closes (leaves full screen first).
+- The **volume** is remembered, music and video each its own: a new player starts as loud as the last one was left
+  (over `volume=` of `mpv.conf`; kept in `~/.config/opusfm/player.conf`).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
 - Beside the title and in the preview (F9): the format and bit rate, e.g. *MP3 320 kbit/s*, *MP3 variable ~245 kbit/s*,
   *FLAC lossless 16 bit / 44.1 kHz* (needs `ffprobe` of ffmpeg).
@@ -930,6 +932,7 @@ values and defaults, is listed in [docs/CONFIG.md](docs/CONFIG.md) (installed as
 | `filetypes.conf` | file type rules | `OPUSFM_FILETYPES` |
 | `paths.conf` | the path column (its folders, the colors of media and system folders) | |
 | `columns.conf` | the column widths of *My saved widths* | |
+| `player.conf` | the last volume of the player, music and video | |
 | `connections.conf` | saved servers (in the keyring when possible) | |
 | `welcome.conf` | the last version seen in *What's new*, its language | |
 | `notes/` | the notes | |
