@@ -323,7 +323,8 @@ Some functions open a **module** in a lister tab instead of a folder. A module i
 high as the path line, columns, a status line). By default each module is in **one tab only**: opening it again
 shows its tab (Claude: one tab for each folder it works in); a folder opened over a module (a path button, a disk)
 opens in a **new** tab and the module stays (both: Settings → General → Modules). Settings is always one tab only;
-a terminal and a web page open a new tab every time. **✕** of the tab (Ctrl+W) closes a module; in the only tab of a lister its
+a web page opens a new tab every time; **Terminal Here** opens over the list of the same tab, other terminals in a
+new tab. **✕** of the tab (Ctrl+W) closes a module; in the only tab of a lister its
 folder comes back.
 
 ### Apps

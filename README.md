@@ -177,8 +177,8 @@ last come first (`~/.config/opusfm/palette-recent`). The buttons can be switched
 **Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
 in either lister (Claude: one tab for each folder it works in). A folder opened over a module (a path button, a
 disk …) opens in a new tab, the module stays. Both can be changed in Settings → General → Modules (*One tab per
-module*, *Folders open beside a module*). Settings is always one tab only; a terminal and a web page open a new tab
-every time.
+module*, *Folders open beside a module*). Settings is always one tab only; a web page opens a new tab every time; *Terminal Here*
+opens over the list of the same tab (see [Terminal](#terminal-command-line-ssh)), other terminals in a new tab.
 
 | Key / action | What it does |
 |---|---|

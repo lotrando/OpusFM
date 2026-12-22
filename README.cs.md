@@ -175,7 +175,8 @@ palette: show the buttons* (`palette_chips=0` v `[ui]`).
 ukáže se jeho záložka v kterémkoli listeru (Claude: jedna záložka pro každou složku, ve které pracuje). Složka
 otevřená nad modulem (tlačítko cesty, disk …) se otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings
 → General → Modules (*One tab per module*, *Folders open beside a module*). Settings jsou vždy jen v jedné záložce;
-terminál a webová stránka otevřou pokaždé novou záložku.
+webová stránka otevře pokaždé novou záložku; *Terminal Here* se otevře přes seznam téže záložky (viz
+[Terminál](#terminál-příkazová-řádka-ssh)), ostatní terminály v nové záložce.
 
 | Klávesa / akce | Co dělá |
 |---|---|
