@@ -48,10 +48,9 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 24. [Running as root](#running-as-root)
 25. [Configuration files and variables](#configuration-files-and-variables)
 26. [Architecture](#architecture)
-27. [Status and plans](#status-and-plans)
-28. [Troubleshooting](#troubleshooting)
-29. [Authors](#authors)
-30. [License](#license)
+27. [Troubleshooting](#troubleshooting)
+28. [Authors](#authors)
+29. [License](#license)
 
 ## Installation
 
@@ -993,15 +992,6 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 | `src/ui/` | shared parts of the look: the button bar and its editor, the file type editor, dialogs, the cards of Settings |
 | `src/tools/` | built-in tools: text editor / viewer, pictures, Markdown, the player (mpv), preview, Find files, compare, checksums, batch rename, permissions, calculator, the external terminal and SSH windows, YouTube, notes, dictation, Edit Tags, Audio CD, Write image, sharing over the web |
 | `src/modules/` | the optional tabs, each switched by its USE flag: `apps`, `claude`, `github`, `terminal` (VTE), `torrent`, `web` (WebKit), `tox` (with the Tox layer in `tox/lib`) |
-
-## Status and plans
-
-**Ideas waiting their turn:**
-- **Check Fit** (as in Directory Opus on the Amiga): will the selection fit on the target disk?
-- Folder bookmarks and folder synchronisation.
-- Torrents of several computers (one tab per Transmission server).
-
-**Known:** AV1 is decoded in software when the graphics card cannot do it.
 
 ## Troubleshooting
 

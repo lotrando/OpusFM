@@ -48,10 +48,9 @@ a spouštěč aplikací.
 24. [Spuštění jako root](#spuštění-jako-root)
 25. [Konfigurační soubory a proměnné](#konfigurační-soubory-a-proměnné)
 26. [Architektura](#architektura)
-27. [Stav a plány](#stav-a-plány)
-28. [Řešení potíží](#řešení-potíží)
-29. [Autoři](#autoři)
-30. [Licence](#licence)
+27. [Řešení potíží](#řešení-potíží)
+28. [Autoři](#autoři)
+29. [Licence](#licence)
 
 ## Instalace
 
@@ -979,15 +978,6 @@ Zdroje jsou rozdělené podle toho, co jsou (`meson.build` je řadí stejně; ka
 | `src/ui/` | společné části vzhledu: lišta tlačítek a její editor, editor typů souborů, dialogy, karty Settings |
 | `src/tools/` | vestavěné nástroje: editor / prohlížeč textu, obrázky, Markdown, přehrávač (mpv), náhled, Find files, porovnání, kontrolní součty, hromadné přejmenování, práva, kalkulačka, okna vnějšího terminálu a SSH, YouTube, poznámky, diktování, Edit Tags, Audio CD, Write image, sdílení přes web |
 | `src/modules/` | volitelné záložky, každá zapnutá svým USE flagem: `apps`, `claude`, `github`, `terminal` (VTE), `torrent`, `web` (WebKit), `tox` (s vrstvou Toxu v `tox/lib`) |
-
-## Stav a plány
-
-**Nápady, které čekají na řadu:**
-- **Check Fit** (jako v Directory Opus na Amize): vejde se výběr na cílový disk?
-- Záložky složek a synchronizace složek.
-- Torrenty z více počítačů (jedna záložka na server Transmission).
-
-**Známé:** AV1 se dekóduje programově, když to grafická karta neumí.
 
 ## Řešení potíží
 
