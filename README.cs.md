@@ -53,9 +53,11 @@ a spouštěč aplikací.
 
 ### Ze zdrojů
 
-    meson setup build && ninja -C build
-    ./build/opusfm [levá_složka] [pravá_složka]
-    sudo ninja -C build install        # volitelně
+```
+meson setup build && ninja -C build
+./build/opusfm [levá_složka] [pravá_složka]
+sudo ninja -C build install        # volitelně
+```
 
 Potřebuje **GTK ≥ 4.12** a meson. Každá volitelná část je volba mesonu (výchozí `auto`: sestaví se, když se najdou
 její knihovny); vypneš ji např. `-Dmpv=disabled`. Bez nich OpusFM funguje, jen umí míň.
@@ -76,7 +78,16 @@ její knihovny); vypneš ji např. `-Dmpv=disabled`. Bez nich OpusFM funguje, je
 
 ### Gentoo
 
-Ebuild `app-misc/OpusFM` je v lokálním overlayi. USE flagy zapnuté ve výchozím stavu: `avfs`, `fonts`, `gif`,
+Ebuild `app-misc/OpusFM` je v overlayi **lotrando** (na opusfm.works). Jednou overlay přidáš; pak se OpusFM
+aktualizuje s ostatními balíčky:
+
+```sh
+sudo curl -o /etc/portage/repos.conf/lotrando.conf https://opusfm.works/lotrando.conf
+sudo emaint sync -r lotrando
+sudo emerge --ask app-misc/OpusFM
+```
+
+USE flagy zapnuté ve výchozím stavu: `avfs`, `fonts`, `gif`,
 `github`, `keyring`, `lto` (menší program), `mpv`, `share`, `sourceview`, `svg`, `taglib`, `torrent`, `vte`, `webp`,
 `yt-dlp`; vypnuté: `avif`, `cdda` (zvukové CD s cdparanoia), `cdr` (vypalování disků), `claude`, `dseg` (digitální
 písmo kalkulačky), `heif`, `jpegxl`, `tox`, `webkit`, `whisper` (diktování).
@@ -120,10 +131,12 @@ Jejich verze a programy, které chybějí, ukáže Settings → About.
 
 ## Spuštění
 
-    opusfm [levá_složka] [pravá_složka]
-    opusfm --version
-    opusfm --edit SOUBOR…            # jen editor
-    opusfm --askpass [dotaz]         # grafické okno pro heslo (sudo -A, SSH_ASKPASS)
+```
+opusfm [levá_složka] [pravá_složka]
+opusfm --version
+opusfm --edit SOUBOR…            # jen editor
+opusfm --askpass [dotaz]         # grafické okno pro heslo (sudo -A, SSH_ASKPASS)
+```
 
 Složka zadaná na příkazové řádce má přednost před uloženými záložkami toho listeru. Systém OpusFM nabízí jako
 program pro otevírání složek, takže ho jde zvolit jako výchozí.
@@ -301,12 +314,14 @@ mazání, prohlížeč, editor i přehrávač fungují jako na místním disku.
 
 **Do pole s cestou** (Ctrl+L) napiš adresu a dej Enter:
 
-    sftp://uzivatel@server/slozka
-    sftp://uzivatel@server:2222/slozka   (jiný port)
-    ssh://uzivatel@server/               (totéž co sftp)
-    ftp://server/
-    smb://server/sdileni
-    dav://server/cesta   davs://server/cesta
+```
+sftp://uzivatel@server/slozka
+sftp://uzivatel@server:2222/slozka   (jiný port)
+ssh://uzivatel@server/               (totéž co sftp)
+ftp://server/
+smb://server/sdileni
+dav://server/cesta   davs://server/cesta
+```
 
 O heslo se zeptá okno GTK (SFTP použije i tvůj SSH klíč a agenta). Server se pak ukáže ve sloupci médií (⏏ = odpojit).
 
@@ -533,9 +548,11 @@ S vypnutou volbou je terminál vnější: `$TERMINAL`, `x-terminal-emulator`, ko
 kitty, alacritty, foot, wezterm, lxterminal nebo xterm. kitty, alacritty a foot dostanou třídu okna
 **`opusfm-terminal`**, takže je dlaždicový správce oken může nechat plovoucí. Hyprland:
 
-    windowrule = float on, match:class ^(opusfm-terminal)$
-    windowrule = size 1000 600, match:class ^(opusfm-terminal)$
-    windowrule = center on, match:class ^(opusfm-terminal)$
+```
+windowrule = float on, match:class ^(opusfm-terminal)$
+windowrule = size 1000 600, match:class ^(opusfm-terminal)$
+windowrule = center on, match:class ^(opusfm-terminal)$
+```
 
 ## Aplikace (záložka Apps)
 
@@ -798,9 +815,11 @@ Jména se dávají do uvozovek samy, takže mezery a diakritika nevadí.
 vysoký pruh s procenty uvnitř, jako u kopírování; stahování z YouTube pojmenuje okno a jeho čip po videu; **Minimize**
 nebo Esc ho dá do pruhu hlavního okna, jako kopírování); `terminalwait:` (nebo `terminal:`) běží v okně terminálu.
 
-    Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
-    Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
-    Audio to Text shell progress:ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/a.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin {Rc{What to make}{Text=-otxt|Subtitles=-osrt}} -l {Rc{Language}{Czech=cs|Detect=auto|English=en}{Create}} -f /tmp/a.wav -of {FE}
+```
+Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
+Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+Audio to Text shell progress:ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/a.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin {Rc{What to make}{Text=-otxt|Subtitles=-osrt}} -l {Rc{Language}{Czech=cs|Detect=auto|English=en}{Create}} -f /tmp/a.wav -of {FE}
+```
 
 Všechno je uložené v `~/.config/opusfm/buttons.conf`, který jde upravit i ručně:
 
@@ -923,11 +942,13 @@ Další proměnné: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archivy), `OPUSFM_DOC` (soubo
 
 ## Architektura
 
-    GtkDirectoryList (asynchronní, sledovaný)
-      → GtkFilterListModel (skryté soubory)
-      → GtkSortListModel (složky první + sloupec)
-      → GtkFlattenListModel [řádek ".." + seznam]
-      → GtkMultiSelection → GtkColumnView (nebo GtkGridView pro náhledy)
+```
+GtkDirectoryList (asynchronní, sledovaný)
+  → GtkFilterListModel (skryté soubory)
+  → GtkSortListModel (složky první + sloupec)
+  → GtkFlattenListModel [řádek ".." + seznam]
+  → GtkMultiSelection → GtkColumnView (nebo GtkGridView pro náhledy)
+```
 
 Model je líný, takže velké složky zůstanou plynulé. Všechno je řízené událostmi: nečinný OpusFM nebere žádné CPU.
 Binárka obsahuje jen vlastní kód OpusFM (asi 2,5 MB); GTK, libmpv, GtkSourceView, GVfs a ostatní jsou sdílené

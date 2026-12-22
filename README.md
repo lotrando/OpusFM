@@ -53,9 +53,11 @@ Git and GitHub, Transmission torrents, Tox chat and an application launcher.
 
 ### From source
 
-    meson setup build && ninja -C build
-    ./build/opusfm [left_folder] [right_folder]
-    sudo ninja -C build install        # optional
+```
+meson setup build && ninja -C build
+./build/opusfm [left_folder] [right_folder]
+sudo ninja -C build install        # optional
+```
 
 Needs **GTK ≥ 4.12** and meson. Every optional part is a meson feature (`auto` by default: built when its
 libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them OpusFM works, only with less.
@@ -76,7 +78,16 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 
 ### Gentoo
 
-An ebuild `app-misc/OpusFM` lives in a local overlay. USE flags, on by default: `avfs`, `fonts`, `gif`, `github`,
+An ebuild `app-misc/OpusFM` is in the overlay **lotrando** (on opusfm.works). Once, add the overlay; then OpusFM
+updates with your other packages:
+
+```sh
+sudo curl -o /etc/portage/repos.conf/lotrando.conf https://opusfm.works/lotrando.conf
+sudo emaint sync -r lotrando
+sudo emerge --ask app-misc/OpusFM
+```
+
+USE flags, on by default: `avfs`, `fonts`, `gif`, `github`,
 `keyring`, `lto` (a smaller program), `mpv`, `share`, `sourceview`, `svg`, `taglib`, `torrent`, `vte`, `webp`,
 `yt-dlp`; off by default: `avif`, `cdda` (audio CD with cdparanoia), `cdr` (burning discs), `claude`, `dseg` (the
 digital calculator font), `heif`, `jpegxl`, `tox`, `webkit`, `whisper` (dictation).
@@ -120,10 +131,12 @@ Settings → About shows their versions and which programs are missing.
 
 ## Starting
 
-    opusfm [left_folder] [right_folder]
-    opusfm --version
-    opusfm --edit FILE…              # only the editor
-    opusfm --askpass [question]      # graphical password window (sudo -A, SSH_ASKPASS)
+```
+opusfm [left_folder] [right_folder]
+opusfm --version
+opusfm --edit FILE…              # only the editor
+opusfm --askpass [question]      # graphical password window (sudo -A, SSH_ASKPASS)
+```
 
 A folder given on the command line wins over the saved tabs of that lister. OpusFM is offered by the system as a
 program that opens folders, so it can be chosen as the default one.
@@ -304,12 +317,14 @@ deleting, the viewer, the editor and the player work as on a local disk.
 
 **In the path field** (Ctrl+L) type an address and press Enter:
 
-    sftp://user@server/folder
-    sftp://user@server:2222/folder      (another port)
-    ssh://user@server/                  (same as sftp)
-    ftp://server/
-    smb://server/share
-    dav://server/path   davs://server/path
+```
+sftp://user@server/folder
+sftp://user@server:2222/folder      (another port)
+ssh://user@server/                  (same as sftp)
+ftp://server/
+smb://server/share
+dav://server/path   davs://server/path
+```
 
 A GTK window asks for the password (SFTP also uses your SSH key and agent). The server then shows in the
 column of media (⏏ = unmount).
@@ -541,9 +556,11 @@ With the option off the terminal is external: `$TERMINAL`, `x-terminal-emulator`
 alacritty, foot, wezterm, lxterminal or xterm. kitty, alacritty and foot get the window class
 **`opusfm-terminal`**, so a tiling window manager can float them. Hyprland:
 
-    windowrule = float on, match:class ^(opusfm-terminal)$
-    windowrule = size 1000 600, match:class ^(opusfm-terminal)$
-    windowrule = center on, match:class ^(opusfm-terminal)$
+```
+windowrule = float on, match:class ^(opusfm-terminal)$
+windowrule = size 1000 600, match:class ^(opusfm-terminal)$
+windowrule = center on, match:class ^(opusfm-terminal)$
+```
 
 ## Applications (Apps tab)
 
@@ -813,9 +830,11 @@ Names are quoted automatically, so spaces and accents are fine.
 --info=progress2`, `ffmpeg` …; a tall bar with the percentage inside, like a copy; a YouTube download names the
 window and its chip after the video; **Minimize** or Esc puts it into the strip of the main window, like a copy); `terminalwait:` (or `terminal:`) runs in a terminal window.
 
-    Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
-    Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
-    Audio to Text shell progress:ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/a.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin {Rc{What to make}{Text=-otxt|Subtitles=-osrt}} -l {Rc{Language}{Czech=cs|Detect=auto|English=en}{Create}} -f /tmp/a.wav -of {FE}
+```
+Unpack        shell for f in {a}; do 7z x "$f" -o{op}; done
+Create ZIP    shell zip -r {op}/{Rs{Name of the archive}{archive}}.zip {a}
+Audio to Text shell progress:ffmpeg -y -i {F} -ar 16000 -ac 1 /tmp/a.wav && whisper-cli -m ~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin {Rc{What to make}{Text=-otxt|Subtitles=-osrt}} -l {Rc{Language}{Czech=cs|Detect=auto|English=en}{Create}} -f /tmp/a.wav -of {FE}
+```
 
 Everything is stored in `~/.config/opusfm/buttons.conf`, which can be edited by hand:
 
@@ -938,11 +957,13 @@ Other variables: `OPUSFM_AVFS`, `OPUSFM_AVFSD` (archives), `OPUSFM_DOC` (the doc
 
 ## Architecture
 
-    GtkDirectoryList (async, monitored)
-      → GtkFilterListModel (hidden files)
-      → GtkSortListModel (folders first + the column)
-      → GtkFlattenListModel [the ".." row + the list]
-      → GtkMultiSelection → GtkColumnView (or GtkGridView for thumbnails)
+```
+GtkDirectoryList (async, monitored)
+  → GtkFilterListModel (hidden files)
+  → GtkSortListModel (folders first + the column)
+  → GtkFlattenListModel [the ".." row + the list]
+  → GtkMultiSelection → GtkColumnView (or GtkGridView for thumbnails)
+```
 
 The model is lazy, so big folders stay smooth. Everything is event driven: an idle OpusFM uses no CPU.
 The binary holds only OpusFM's own code (about 2.5 MB); GTK, libmpv, GtkSourceView, GVfs and the rest are
