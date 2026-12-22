@@ -22,6 +22,14 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.273", {
+        {false, {"Choosing a colour no longer opens GTK's window: a small box right under the colour shows the colours of "
+                 "your palette, the ones used last, the colour code and R / G / B sliders; Esc gives the old colour back.",
+                 "Výběr barvy už neotevírá okno GTK: malé okénko hned pod barvou ukáže barvy tvé palety, naposledy "
+                 "použité, kód barvy a posuvníky R / G / B; Esc vrátí původní barvu."}},
+        {false, {"The documentation is complete and up to date, the Czech README says the same as the English one.",
+                 "Dokumentace je úplná a aktuální, český README říká totéž co anglický."}},
+    }},
     {"0.8.272", {
         {false, {"OpusFM can be chosen as the program that opens folders.",
                  "OpusFM jde zvolit jako program, který otevírá složky."}},
