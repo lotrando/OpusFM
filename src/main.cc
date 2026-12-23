@@ -2112,8 +2112,10 @@ GtkWidget *card_page(int n, GtkWidget **cols);
 bool g_settings_narrow = false;     // Settings built for a tab of the lister: the cards in one column
 
 // ---- magnet links of the system → OpusFM (Settings → Services → Torrents): ~/.config/mimeapps.list, the key of
-// x-scheme-handler/magnet in [Default Applications] points to opusfm-magnet.desktop (installed with OpusFM).
-constexpr const char *kMagnetDesktop = "opusfm-magnet.desktop";
+// x-scheme-handler/magnet in [Default Applications] points to org.example.OpusFM.magnet.desktop (installed with
+// OpusFM). Its old name opusfm-magnet.desktop (up to 0.8.275) is moved to the new one at the start.
+constexpr const char *kMagnetDesktop = "org.example.OpusFM.magnet.desktop";
+constexpr const char *kMagnetDesktopOld = "opusfm-magnet.desktop";
 
 std::string mimeapps_file() {
     gchar *f = g_build_filename(g_get_user_config_dir(), "mimeapps.list", nullptr);
@@ -2127,11 +2129,26 @@ bool magnet_is_ours() {
     bool ours = false;
     if (g_key_file_load_from_file(kf, mimeapps_file().c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr)) {
         gchar *v = g_key_file_get_string(kf, "Default Applications", "x-scheme-handler/magnet", nullptr);
-        ours = v && std::strstr(v, kMagnetDesktop) == v;
+        ours = v && (std::strstr(v, kMagnetDesktop) == v || std::strstr(v, kMagnetDesktopOld) == v);
         g_free(v);
     }
     g_key_file_free(kf);
     return ours;
+}
+
+bool set_magnet_handler(bool on, std::string *err);
+
+// The magnet links went to the old name of the desktop file: the same choice with the new name.
+void move_old_magnet_handler() {
+    GKeyFile *kf = g_key_file_new();
+    bool old = false;
+    if (g_key_file_load_from_file(kf, mimeapps_file().c_str(), G_KEY_FILE_NONE, nullptr)) {
+        gchar *v = g_key_file_get_string(kf, "Default Applications", "x-scheme-handler/magnet", nullptr);
+        old = v && std::strstr(v, kMagnetDesktopOld) == v;
+        g_free(v);
+    }
+    g_key_file_free(kf);
+    if (old) set_magnet_handler(true, nullptr);
 }
 
 // on: OpusFM opens magnet links; off: the entry goes away (what the system had before applies again).
@@ -8224,7 +8241,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
                               return i < 0 ? std::string() : g_state.rules[static_cast<size_t>(i)].fg;
                           },
                           [] { return ftypes::generation() * 31u + static_cast<unsigned>(std::hash<std::string>()(g_state.buttons.ui_active)); });
-    const bool new_user = bcfg::ensure_default();                     // the first start: the welcome window (below)
+    const bool new_user = bcfg::ensure_default();
+    move_old_magnet_handler();                                        // opusfm-magnet.desktop → its new name                     // the first start: the welcome window (below)
     if (new_user && calc::digital_font_installed()) {                 // first start: the default layout becomes buttons.conf
         bcfg::Config fresh;                                             // (before anything reads it); the calculator in
         if (bcfg::load(fresh)) { fresh.calc_font = "digital"; bcfg::save(fresh); }   // DSEG when it is there

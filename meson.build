@@ -144,7 +144,7 @@ install_data('data/org.example.OpusFM.desktop', install_dir : datadir / 'applica
 install_data('data/opusfm-root', install_dir : get_option('bindir'), install_mode : 'rwxr-xr-x')
 install_data('data/opusfm-askpass', install_dir : get_option('bindir'), install_mode : 'rwxr-xr-x')
 install_data('data/org.example.OpusFM.root.desktop', install_dir : datadir / 'applications')
-install_data('data/opusfm-magnet.desktop', install_dir : datadir / 'applications')   # magnet links → Transmission
+install_data('data/org.example.OpusFM.magnet.desktop', install_dir : datadir / 'applications')   # magnet links → Transmission
 install_data('README.md', 'README.cs.md', 'docs/MANUAL.md', 'docs/CONFIG.md', install_dir : datadir / 'opusfm')
 # OpusFM's own symbolic icons (Tabler Icons, MIT; the strokes turned into filled shapes).
 install_subdir('data/icons', install_dir : datadir / 'opusfm')
@@ -157,5 +157,5 @@ desktop_validate = find_program('desktop-file-validate', required : false)
 if desktop_validate.found()
   test('desktop-file', desktop_validate, args : [files('data/org.example.OpusFM.desktop')])
   test('desktop-file-root', desktop_validate, args : [files('data/org.example.OpusFM.root.desktop')])
-  test('desktop-file-magnet', desktop_validate, args : [files('data/opusfm-magnet.desktop')])
+  test('desktop-file-magnet', desktop_validate, args : [files('data/org.example.OpusFM.magnet.desktop')])
 endif
