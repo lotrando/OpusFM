@@ -972,7 +972,7 @@ tabs, suggested buttons; only their colors: sizes and flat buttons stay as they 
 are written into the setup, so each can still be changed by hand. The colors you had **before the first palette**
 (for a new user: the default colors of OpusFM) are kept aside (`palette-original.conf`): every palette is made from
 them, so a color changed by hand while a palette is on is not kept when you choose another one. **Original colors
-(before any palette)**, the first item of the list, puts them back exactly. A palette of your own colors is planned.
+(before any palette)**, the first item of the list, puts them back exactly.
 
 **Choosing a color** (buttons, file types, Settings → Look → Colors, disks): a click on a color opens a small box
 right under it: the colors of the palette in use (each lighter / as is / darker), the 8 colors used last

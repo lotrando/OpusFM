@@ -1,6 +1,6 @@
 # Apps tab
 
-The applications of the system (desktop files) as tiles, by category; a click starts one.
+The applications of the system (desktop files) as tiles, by category; Enter or a double click starts one.
 
 | | |
 |---|---|
