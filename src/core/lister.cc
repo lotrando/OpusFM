@@ -252,6 +252,14 @@ bool Lister::select_dir_tab(GFile *dir, bool inside) {
     return false;
 }
 
+std::vector<FilePanel *> Lister::dir_tabs(const std::function<bool(GFile *dir)> &inside) const {
+    std::vector<FilePanel *> out;
+    for (const Tab &t : tabs_)
+        if (t.panel && !t.panel->is_chat())
+            if (GFile *cur = t.panel->current_dir(); cur && inside(cur)) out.push_back(t.panel.get());
+    return out;
+}
+
 bool Lister::close_chat_tab(const std::string &pk) {
     for (const Tab &t : tabs_)
         if (t.panel && t.panel->is_chat() && t.panel->chat_pk() == pk) {

@@ -7320,8 +7320,24 @@ void unmount_medium(const std::shared_ptr<GMount> &mount) {
         g_clear_object(&root);
     }
     if (remote) {
-        for (auto &l : g_state.lister)
-            if (l) leave_mount(l->current(), mp);
+        // Every tab on that server goes (not only the shown one): a tab left there would still look connected.
+        // The only tab of a lister cannot be closed: it goes home.
+        GFile *root = g_mount_get_root(mount.get());
+        auto inside = [&](GFile *dir) {
+            if (g_file_equal(dir, root) || g_file_has_prefix(dir, root)) return true;
+            char *cur = g_file_get_path(dir);             // the same server through the gvfs FUSE folder
+            std::string c = cur ? cur : "";
+            g_free(cur);
+            return !mp.empty() && (c == mp || c.compare(0, mp.size() + 1, mp + "/") == 0);
+        };
+        for (auto &l : g_state.lister) {
+            if (!l) continue;
+            for (FilePanel *p : l->dir_tabs(inside)) {
+                if (l->tab_count() > 1) l->close_tab_of(p);
+                else goto_path(*p, g_get_home_dir());
+            }
+        }
+        g_object_unref(root);
         GMountOperation *op = gtk_mount_operation_new(GTK_WINDOW(g_state.win));
         g_mount_unmount_with_operation(mount.get(), G_MOUNT_UNMOUNT_FORCE, op, nullptr, unmounted_cb, nullptr);
         g_object_unref(op);

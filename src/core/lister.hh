@@ -33,6 +33,9 @@ public:
     // Selects the tab (not a module) showing `dir` (`inside`: or a folder inside it, e.g. on a disk or a server);
     // the current tab first. false = none here.
     bool select_dir_tab(GFile *dir, bool inside);
+    // The tabs (not modules) for which `inside` says yes, e.g. those showing a server that is being disconnected.
+    std::vector<FilePanel *> dir_tabs(const std::function<bool(GFile *dir)> &inside) const;
+    int tab_count() const { return static_cast<int>(tabs_.size()); }
     static inline bool tabs_expand_ = true;      // tabs share the width of the lister
     void apply_tabs_expand();                   // after a change of tabs_expand_
     void next_tab();
