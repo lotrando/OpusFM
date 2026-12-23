@@ -122,6 +122,34 @@ void notify_play() { if (g_play_hook) g_play_hook(); }
 
 extern std::set<Player *> g_live;
 
+// While a video or music plays, the desktop must not lock, switch the monitors off or sleep: OpusFM asks for it over
+// org.freedesktop.ScreenSaver (hypridle, KDE, Xfce, GNOME's proxy). mpv cannot do it itself here, it has no window.
+// Short synchronous calls: no answer can come after the pause / close it belongs to.
+void update_inhibit() {
+    static guint32 cookie = 0;
+    static bool held = false;                    // an inhibit is held (its cookie may be any number)
+    bool playing = false;
+    for (Player *q : g_live)
+        if (q->h && !q->closed && !q->paused) { playing = true; break; }
+    if (playing == held) return;
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return;
+    GError *err = nullptr;
+    GVariant *r = g_dbus_connection_call_sync(bus, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver",
+                                              "org.freedesktop.ScreenSaver", playing ? "Inhibit" : "UnInhibit",
+                                              playing ? g_variant_new("(ss)", "OpusFM", "Playing a video or music")
+                                                      : g_variant_new("(u)", cookie),
+                                              playing ? G_VARIANT_TYPE("(u)") : nullptr,
+                                              G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, nullptr, &err);
+    if (playing && r) { g_variant_get(r, "(u)", &cookie); held = true; }
+    else if (!playing) held = false;
+    dlog("mpv: no sleep while playing %s%s%s%s", playing ? "on" : "off", err ? " (" : "", err ? err->message : "",
+         err ? ")" : "");
+    if (r) g_variant_unref(r);
+    g_clear_error(&err);
+    g_object_unref(bus);
+}
+
 void fill_page(Player *p);
 // Music: "MP3 320 kbit/s", "FLAC lossless …" beside the title.
 void show_quality(Player *p) {
@@ -412,6 +440,7 @@ void shutdown(Player *p) {
         mpv_terminate_destroy(p->h);
         p->h = nullptr;
     }
+    update_inhibit();                            // the last one playing: the desktop may sleep again
 }
 
 void handle_events(Player *p) {
@@ -451,6 +480,7 @@ void handle_events(Player *p) {
                                                                   ? "media-playback-start-symbolic"
                                                                   : "media-playback-pause-symbolic");
                 p->paused = *static_cast<int *>(prop->data) != 0;
+                update_inhibit();
                 if (p == g_cur_audio) notify_play();
             }
             break;
