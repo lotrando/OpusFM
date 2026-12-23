@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.274-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.275-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -338,7 +338,8 @@ smb://server/sdileni
 dav://server/cesta   davs://server/cesta
 ```
 
-O heslo se zeptá okno GTK (SFTP použije i tvůj SSH klíč a agenta). Server se pak ukáže ve sloupci médií (pravý klik na jeho tlačítko ho odpojí).
+O heslo se zeptá okno GTK (SFTP použije i tvůj SSH klíč a agenta). Server se pak ukáže ve sloupci médií (pravý klik na jeho tlačítko ho odpojí; zavřou se všechny záložky na tom serveru, jediná záložka listeru přejde
+domů).
 
 **Connections** (`connect`, Ctrl+Shift+K) je seznam uložených serverů: jméno, **skupina**, protokol, host, port,
 uživatel, počáteční složka a **heslo**.
@@ -402,6 +403,10 @@ přepínat na předchozí / další obrázek (pak zvětšuje Ctrl + kolečko). V
 *Play* (`@play`) používá **libmpv** uvnitř OpusFM s tvým `~/.config/mpv` (`mpv.conf`, `input.conf`, skripty).
 - Ovládání se po chvilce bez myši samo schová, i na celé obrazovce.
 - Soubory složky tvoří playlist. **Esc** zavře (nejdřív opustí celou obrazovku).
+- **Hlasitost** se pamatuje, hudba a video každé svou: nový přehrávač začne tak hlasitě, jak ten poslední skončil
+  (přednost před `volume=` z `mpv.conf`; uložená v `~/.config/opusfm/player.conf`).
+- Když hraje video nebo hudba (ne v pauze), plocha se nezamkne, nevypne monitory ani neuspí (OpusFM o to požádá přes
+  `org.freedesktop.ScreenSaver`, který poslouchá hypridle, KDE, Xfce i GNOME).
 - **Hlasitost** si přehrávač pamatuje, hudba a video každé zvlášť: nový přehrávač začne tak nahlas, jak byl ten
   poslední (má přednost před `volume=` v `mpv.conf`; drží se v `~/.config/opusfm/player.conf`).
 - **Zvuk** se otevře v malém okně s obalem (`cover`, `folder` nebo `front` .jpg / .png / .webp ve složce).

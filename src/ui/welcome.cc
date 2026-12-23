@@ -22,6 +22,16 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.275", {
+        {false, {"The player remembers the volume, music and video each its own: a new player starts as loud as the last one.",
+                 "Přehrávač si pamatuje hlasitost, hudba a video každé svou: nový přehrávač začne tak hlasitě jako ten poslední."}},
+        {false, {"New users start with the coloured address line of the active lister and short names of the file types.",
+                 "Noví uživatelé začínají s barevným řádkem adresy aktivního listeru a krátkými názvy typů souborů."}},
+        {true, {"While a video or music plays, the desktop no longer locks, switches the monitors off or sleeps.",
+                "Když hraje video nebo hudba, plocha se už nezamkne, nevypne monitory ani neuspí."}},
+        {true, {"Disconnecting a server closes every tab that shows it, in both listers.",
+                "Odpojení serveru zavře všechny záložky, které ho ukazují, v obou listerech."}},
+    }},
     {"0.8.274", {
         {false, {"The documentation checked against the program line by line, with the logo and a picture of OpusFM.",
                  "Dokumentace zkontrolovaná proti programu řádek po řádku, s logem a obrázkem OpusFM."}},

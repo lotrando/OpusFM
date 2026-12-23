@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.274-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.275-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -341,7 +341,8 @@ dav://server/path   davs://server/path
 ```
 
 A GTK window asks for the password (SFTP also uses your SSH key and agent). The server then shows in the
-column of media (a right click on its button disconnects it).
+column of media (a right click on its button disconnects it; every tab on that server closes, the only tab of a
+lister goes home).
 
 **Connections** (`connect`, Ctrl+Shift+K) is a list of saved servers: name, **group**, protocol, host, port,
 user, start folder and **password**.
@@ -409,6 +410,8 @@ go to the previous / next picture instead (Ctrl + wheel zooms then). A big pictu
 - The files of the folder form the playlist. **Esc** closes (leaves full screen first).
 - The **volume** is remembered, music and video each its own: a new player starts as loud as the last one was left
   (over `volume=` of `mpv.conf`; kept in `~/.config/opusfm/player.conf`).
+- While a video or music plays (not paused), the desktop does not lock, switch the monitors off or sleep (OpusFM asks
+  for it over `org.freedesktop.ScreenSaver`, which hypridle, KDE, Xfce and GNOME obey).
 - **Audio** opens in a small window with the cover (`cover`, `folder` or `front` .jpg / .png / .webp in the folder).
 - Beside the title and in the preview (F9): the format and bit rate, e.g. *MP3 320 kbit/s*, *MP3 variable ~245 kbit/s*,
   *FLAC lossless 16 bit / 44.1 kHz* (needs `ffprobe` of ffmpeg).
