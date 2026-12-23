@@ -1019,7 +1019,7 @@ Zdroje jsou rozdělené podle toho, co jsou (`meson.build` je řadí stejně; ka
 
 ## Autoři
 
-OpusFM navrhl, vede a testuje **Miroslav Klika**, který rozhoduje, co se postaví a jak se to má chovat, a každou verzi
+OpusFM navrhl, vede a testuje **Miroslav Klika** ([lotrando](https://github.com/lotrando) na GitHubu), který rozhoduje, co se postaví a jak se to má chovat, a každou verzi
 zkouší na skutečném systému (Gentoo, Hyprland). Kód napsal **Claude** (AI od společnosti Anthropic) podle jeho
 pokynů. *Opus napsaný Opusem.*
 

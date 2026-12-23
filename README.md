@@ -1032,7 +1032,7 @@ The sources are split by what they are (`meson.build` lists them the same way; e
 
 ## Authors
 
-OpusFM was designed, directed and tested by **Miroslav Klika**, who decides what gets built and how it should
+OpusFM was designed, directed and tested by **Miroslav Klika** ([lotrando](https://github.com/lotrando) on GitHub), who decides what gets built and how it should
 behave, and tries every version on a real system (Gentoo, Hyprland).
 The code was written by **Claude** (an AI by Anthropic) from his instructions. *Opus written by Opus.*
 
