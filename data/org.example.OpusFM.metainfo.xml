@@ -32,6 +32,13 @@
   <launchable type="desktop-id">org.example.OpusFM.desktop</launchable>
   <icon type="stock">opusfm</icon>
   <url type="homepage">https://opusfm.works</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Two listers, the path column and the button bar</caption>
+      <caption xml:lang="cs">Dva listery, sloupec cest a lišta tlačítek</caption>
+      <image type="source" width="1600" height="900">https://opusfm.works/screenshots/opusfm.png</image>
+    </screenshot>
+  </screenshots>
   <categories>
     <category>System</category>
     <category>FileTools</category>
