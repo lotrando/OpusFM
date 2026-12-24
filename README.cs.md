@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.275-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.276-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -146,14 +146,15 @@ Jejich verze a programy, které chybějí, ukáže Settings → About.
 ```
 opusfm [levá_složka] [pravá_složka]
 opusfm --version
-opusfm --edit SOUBOR…            # jen editor
+opusfm --edit SOUBOR…  (-e …)     # jen editor
 opusfm --askpass [dotaz]         # grafické okno pro heslo (sudo -A, SSH_ASKPASS)
 ```
 
 Složka zadaná na příkazové řádce má přednost před uloženými záložkami toho listeru. Systém OpusFM nabízí jako
 program pro otevírání složek, takže ho jde zvolit jako výchozí.
 
-**Jen editor:** `opusfm --edit SOUBOR…` otevře soubory v editoru OpusFM (F4) bez správce souborů, s tvým písmem
+**Jen editor:** `opusfm --edit SOUBOR…` (zkráceně `opusfm -e SOUBOR…`) otevře soubory v editoru OpusFM (F4) bez správce
+souborů; soubor, který ještě neexistuje, otevře prázdný a Uložit ho vytvoří; s tvým písmem
 editoru a zalamováním; soubory roota uloží přes sudo s oknem pro heslo. Nastavení Portage ve FUGIS (fugis-portage)
 s ním upravuje `/etc/portage`.
 

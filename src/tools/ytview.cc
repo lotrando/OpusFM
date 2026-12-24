@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Miroslav Klika
 
+#include "dlgframe.hh"
 #include "ytview.hh"
 
 #include "mpvview.hh"
@@ -230,7 +231,8 @@ void open(GtkWindow *parent, Actions actions) {
     auto *d = new Dlg;
     d->act = std::move(actions);
     d->win = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(d->win), "YouTube");
+    dlgframe::header(GTK_WINDOW(d->win), "YouTube");          // the title bar of all OpusFM windows
+    g_object_set_data(G_OBJECT(d->win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // its keys as before: Esc is not "close" here
     gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
     gtk_window_set_default_size(GTK_WINDOW(d->win), d->act.side ? d->act.side_w : d->act.top_w, d->act.side ? d->act.side_h : d->act.top_h);
     g_object_set_data_full(G_OBJECT(d->win), "dlg", d, [](gpointer p) {

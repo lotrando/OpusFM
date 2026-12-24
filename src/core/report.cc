@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Miroslav Klika
 
+#include "dlgframe.hh"
 #include "report.hh"
 
 #include "debuglog.hh"
@@ -349,7 +350,8 @@ void open(GtkWindow *parent, bool after_crash) {
     }
 
     d->win = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(d->win), after_crash ? "OpusFM ended unexpectedly" : "Report a problem");
+    dlgframe::header(GTK_WINDOW(d->win), after_crash ? "OpusFM ended unexpectedly" : "Report a problem");   // as all OpusFM windows
+    g_object_set_data(G_OBJECT(d->win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // its keys as before: Esc is not "close" here
     gtk_window_set_transient_for(GTK_WINDOW(d->win), parent);
     gtk_window_set_modal(GTK_WINDOW(d->win), TRUE);
     // wide: the lines of the log fit whole (about 110 characters of monospace), as wide as the main window allows

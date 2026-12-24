@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Miroslav Klika
 
+#include "dlgframe.hh"
 #include "textedit.hh"
 #include "askpass.hh"
 #include "syntaxtheme.hh"
@@ -189,7 +190,7 @@ void update_title(Doc *d) {
     if (d->w && current_doc(d->w) == d) {           // the window shows the name of the tab in front
         std::string t = std::string(mod ? "* " : "") + base + (d->root ? " (root)" : "") +
                         (d->w->edit ? " - OpusFM editor" : " - OpusFM viewer");
-        gtk_window_set_title(GTK_WINDOW(d->win), t.c_str());
+        dlgframe::set_title(GTK_WINDOW(d->win), t.c_str());
     }
     g_free(base);
 }
@@ -209,8 +210,13 @@ void update_status(Doc *d) {
 // Puts the content of the file (`data`, freed here) into the buffer. False (and a message in *err): it cannot be shown.
 bool load(Doc *d, gchar *data, gsize len, std::string *err) {
     // the editor on a file of root (/etc …): it is saved through sudo, the password window asks then
-    if (d->edit && access(d->path.c_str(), W_OK) != 0) d->root = true;
+    // (a new file, not there yet: root's only when its folder is not writable)
+    bool fresh = d->edit && !g_file_test(d->path.c_str(), G_FILE_TEST_EXISTS);
+    gchar *dir = g_path_get_dirname(d->path.c_str());
+    if (d->edit && access(fresh ? dir : d->path.c_str(), W_OK) != 0) d->root = true;
+    g_free(dir);
     if (d->root) d->note = "root's file: Save asks for your password";
+    else if (fresh) d->note = "new file: Save creates it";
     std::string text;
     bool truncated = false;
     if (len > kMaxEdit) {
@@ -572,6 +578,10 @@ Win *new_window(GtkWindow *parent, bool edit) {
     int ww = 0, wh = 0;
     winsize::get(edit ? winsize::Editor : winsize::Viewer, 1000, 720, &ww, &wh);
     gtk_window_set_default_size(GTK_WINDOW(w->win), ww, wh);
+    // the title bar of all OpusFM windows (on Hyprland inside the window: no gap while it is dragged); the title is set
+    // with the file
+    dlgframe::header(GTK_WINDOW(w->win), "OpusFM");
+    g_object_set_data(G_OBJECT(w->win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // its keys as before: Esc is not "close" here
     static bool css = false;
     if (!css) {                                  // tabs easy to read and to hit
         css = true;
@@ -787,6 +797,17 @@ void open(GtkWindow *parent, const std::string &path, bool edit) {
     }
     std::string err = e->message;
     bool denied = g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_ACCES);
+    // the editor on a file that is not there yet (opusfm --edit new.txt): an empty one, Save creates it (as nano, vim)
+    if (edit && g_error_matches(e, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+        gchar *dir = g_path_get_dirname(path.c_str());
+        bool folder = g_file_test(dir, G_FILE_TEST_IS_DIR);
+        g_free(dir);
+        if (folder) {
+            g_error_free(e);
+            open_doc(parent, path, edit, false, g_strdup(""), 0);
+            return;
+        }
+    }
     g_error_free(e);
     if (!denied || !edit) {
         fileops::show_message(parent, "Cannot open", path + ": " + err);

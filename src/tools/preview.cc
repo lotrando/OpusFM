@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Miroslav Klika
 
+#include "dlgframe.hh"
 #include "preview.hh"
 #include "sizefmt.hh"
 #include "syntaxtheme.hh"
@@ -166,7 +167,7 @@ void show(Preview *p, const std::string &path) {
     p->shown = path;
     if (path.empty()) {
         set_text(p, "(nothing selected)");
-        if (p->win) gtk_window_set_title(GTK_WINDOW(p->win), "Preview - OpusFM");
+        if (p->win) dlgframe::set_title(GTK_WINDOW(p->win), "Preview - OpusFM");
         if (p->title) gtk_label_set_text(GTK_LABEL(p->title), "Preview");
         return;
     }
@@ -174,7 +175,7 @@ void show(Preview *p, const std::string &path) {
     std::string title = std::string(base) + " - preview";
     if (p->title) gtk_label_set_text(GTK_LABEL(p->title), base);
     g_free(base);
-    if (p->win) gtk_window_set_title(GTK_WINDOW(p->win), title.c_str());
+    if (p->win) dlgframe::set_title(GTK_WINDOW(p->win), title.c_str());
 
     GFile *f = g_file_new_for_path(path.c_str());
     GFileInfo *info = g_file_query_info(f, "standard::type,standard::size,standard::content-type,time::modified",
@@ -430,7 +431,8 @@ void toggle(GtkWindow *parent, std::function<std::string()> current, int width, 
     p->win = gtk_window_new();
     if (parent) gtk_window_set_transient_for(GTK_WINDOW(p->win), parent);
     gtk_window_set_default_size(GTK_WINDOW(p->win), width > 100 ? width : 520, height > 100 ? height : 620);
-    gtk_window_set_title(GTK_WINDOW(p->win), "Preview - OpusFM");
+    dlgframe::header(GTK_WINDOW(p->win), "Preview - OpusFM");   // the title bar of all OpusFM windows
+    g_object_set_data(G_OBJECT(p->win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // its keys as before: Esc is not "close" here
     // the size is remembered (the position is up to the compositor on Wayland)
     g_signal_connect(p->win, "close-request", G_CALLBACK(+[](GtkWindow *w, gpointer pp) -> gboolean {
         auto *q = static_cast<Preview *>(pp);

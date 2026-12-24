@@ -8812,7 +8812,7 @@ int run_edit_cli(int n, char **files) {
         g_free(abs);
     }
     if (paths.empty()) {
-        std::fprintf(stderr, "usage: opusfm --edit FILE…\n");
+        std::fprintf(stderr, "usage: opusfm --edit FILE…  (or -e FILE…)\n");
         return 2;
     }
     GtkApplication *app = gtk_application_new("org.example.OpusFM.Editor", G_APPLICATION_NON_UNIQUE);
@@ -9038,7 +9038,8 @@ int main(int argc, char **argv) {
     // WebKit draws by a timer, not by the vblank of a monitor (which may disconnect in its sleep)
     g_setenv("WEBKIT_FORCE_VBLANK_TIMER", "1", FALSE);
     if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
-    if (argc > 1 && std::string(argv[1]) == "--edit") return run_edit_cli(argc - 2, argv + 2);
+    // the editor alone: opusfm --edit FILE…, or short -e (his wish); a file not there yet opens empty, Save creates it
+    if (argc > 1 && (std::string(argv[1]) == "--edit" || std::string(argv[1]) == "-e")) return run_edit_cli(argc - 2, argv + 2);
     if (argc > 1 && std::string(argv[1]) == "--version") {
         std::printf("OpusFM %s\n", OPUSFM_VERSION);
         return 0;

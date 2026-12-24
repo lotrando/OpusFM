@@ -22,6 +22,20 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.276", {
+        {true, {"Hyprland: a window dragged by its title bar (copying, settings, every dialog) no longer leaves a grey "
+                "gap with a shadow on the left and at the bottom.",
+                "Hyprland: okno tažené za hlavičku (kopírování, nastavení, všechny dialogy) už nenechává vlevo a dole "
+                "šedou díru se stínem."}},
+        {true, {"The player, the preview, the editor, YouTube and Report a problem have the title bar of the other "
+                "windows: the name on the left, ✕ on the right.",
+                "Přehrávač, náhled, editor, YouTube a Nahlásit problém mají hlavičku jako ostatní okna: název vlevo, "
+                "✕ vpravo."}},
+        {false, {"opusfm -e FILE (short for --edit) opens only the editor; a file that is not there yet opens empty "
+                 "and Save creates it.",
+                 "opusfm -e SOUBOR (zkráceně --edit) otevře jen editor; soubor, který ještě neexistuje, otevře prázdný "
+                 "a Uložit ho vytvoří."}},
+    }},
     {"0.8.275", {
         {false, {"The first public release of OpusFM. Thank you for trying it: every idea and every reported problem "
                  "helps (Settings → About → Report a problem…).",

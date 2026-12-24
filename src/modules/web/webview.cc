@@ -980,7 +980,7 @@ void open(GtkWindow *parent, const std::string &path) {
     gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
     g_signal_connect(key, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey *, guint kv, guint, GdkModifierType m, gpointer p) -> gboolean {
         GtkWidget *win = GTK_WIDGET(p);
-        WebKitWebView *v = WEBKIT_WEB_VIEW(gtk_window_get_child(GTK_WINDOW(win)));
+        WebKitWebView *v = WEBKIT_WEB_VIEW(dlgframe::content(GTK_WINDOW(win)));
         bool ctrl = (m & GDK_CONTROL_MASK) != 0;
         if (kv == GDK_KEY_Escape) { gtk_window_destroy(GTK_WINDOW(win)); return TRUE; }
         if (kv == GDK_KEY_F5) { webkit_web_view_reload(v); return TRUE; }

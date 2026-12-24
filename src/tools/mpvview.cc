@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Miroslav Klika
 
+#include "dlgframe.hh"
 #include "mpvview.hh"
 
 #include "debuglog.hh"
@@ -204,7 +205,7 @@ void update_info(Player *p) {
         }
     }
     std::string w = (top.empty() ? std::string("OpusFM player") : top + " - OpusFM player");
-    gtk_window_set_title(GTK_WINDOW(p->win), w.c_str());
+    dlgframe::set_title(GTK_WINDOW(p->win), w.c_str());
     fill_page(p);
     if (p == g_cur_audio) notify_play();
 }
@@ -1421,7 +1422,9 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         gtk_widget_add_css_class(p->win, "player-win");
         if (p->audio) gtk_window_set_default_size(GTK_WINDOW(p->win), 480, -1);
         else gtk_window_set_default_size(GTK_WINDOW(p->win), 1100, 680);
-        gtk_window_set_title(GTK_WINDOW(p->win), "OpusFM player");
+        // the title bar of all OpusFM windows (on Hyprland inside the window: no gap while it is dragged)
+        dlgframe::header(GTK_WINDOW(p->win), "OpusFM player");
+        g_object_set_data(G_OBJECT(p->win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // its keys as before: Esc is not "close" here
     }
 
     p->area = gtk_gl_area_new();

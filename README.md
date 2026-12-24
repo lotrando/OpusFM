@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.275-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.276-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -146,14 +146,15 @@ Settings → About shows their versions and which programs are missing.
 ```
 opusfm [left_folder] [right_folder]
 opusfm --version
-opusfm --edit FILE…              # only the editor
+opusfm --edit FILE…   (-e FILE…)  # only the editor
 opusfm --askpass [question]      # graphical password window (sudo -A, SSH_ASKPASS)
 ```
 
 A folder given on the command line wins over the saved tabs of that lister. OpusFM is offered by the system as a
 program that opens folders, so it can be chosen as the default one.
 
-**Only the editor:** `opusfm --edit FILE…` opens the files in the editor of OpusFM (F4) without the file manager,
+**Only the editor:** `opusfm --edit FILE…` (short `opusfm -e FILE…`) opens the files in the editor of OpusFM (F4) without
+the file manager; a file that is not there yet opens empty and Save creates it;
 with your editor font and word wrap; files of root are saved through sudo with a password window. FUGIS's Portage
 settings (fugis-portage) edit `/etc/portage` with it.
 
