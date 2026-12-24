@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.276-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.277-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -83,6 +83,7 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 | `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
 | `claude` | Claude tab (an assistant working in the folder) | json-glib ≥ 1.6; the `claude` program (Claude Code) |
+| `ollama` | Ollama tab (a local AI model) | libsoup 3, json-glib ≥ 1.6; a running Ollama server |
 | `vte` | terminals in a tab of the lister | VTE for GTK 4 (`vte-2.91-gtk4`) |
 | `webkit` | HTML pages live in the preview and the HTML viewer | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
@@ -102,7 +103,7 @@ sudo emerge --ask app-misc/OpusFM
 USE flags, on by default: `avfs`, `fonts`, `gif`, `github`,
 `keyring`, `lto` (a smaller program), `mpv`, `share`, `sourceview`, `svg`, `taglib`, `torrent`, `vte`, `webp`,
 `yt-dlp`; off by default: `avif`, `cdda` (audio CD with cdparanoia), `cdr` (burning discs), `claude`, `dseg` (the
-digital calculator font), `heif`, `jpegxl`, `tox`, `webkit`, `whisper` (dictation).
+digital calculator font), `heif`, `jpegxl`, `ollama` (the Ollama tab), `tox`, `webkit`, `whisper` (dictation).
 
 For SFTP, FTP and SMB you need `gnome-base/gvfs` with `USE=fuse` (and `sftp` / `samba`).
 
@@ -147,6 +148,7 @@ Settings → About shows their versions and which programs are missing.
 opusfm [left_folder] [right_folder]
 opusfm --version
 opusfm --edit FILE…   (-e FILE…)  # only the editor
+opusfm --view FILE…   (-v FILE…)  # only the viewer (pictures, Markdown, video, text)
 opusfm --askpass [question]      # graphical password window (sudo -A, SSH_ASKPASS)
 ```
 
@@ -157,6 +159,11 @@ program that opens folders, so it can be chosen as the default one.
 the file manager; a file that is not there yet opens empty and Save creates it;
 with your editor font and word wrap; files of root are saved through sudo with a password window. FUGIS's Portage
 settings (fugis-portage) edit `/etc/portage` with it.
+
+**Only the viewer:** `opusfm --view FILE…` (short `opusfm -v FILE…`) opens what OpusFM itself opens for the file,
+without the file manager: pictures in the image viewer (with the other pictures of the folder), Markdown in the
+Markdown viewer, video and music in the player, anything else in the text viewer. The system offers OpusFM as a
+program for pictures ("OpusFM image viewer"): choose it as the default one and every picture opens there.
 
 **Welcome and what's new:** the first start opens a welcome window (a thank you, help, links); after every update
 it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ); the
@@ -188,8 +195,8 @@ with two functions has a line for each click); the keyboard shortcut stands on t
 last come first (`~/.config/opusfm/palette-recent`). The buttons can be switched off: Settings → Listers → Lists →
 *Command palette: show the buttons* (`palette_chips=0` in `[ui]`).
 
-**Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude): each is in one tab only; opening it again shows its tab
-in either lister (Claude: one tab for each folder it works in). A folder opened over a module (a path button, a
+**Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude, Ollama): each is in one tab only; opening it again shows its tab
+in either lister (Claude, Ollama: one tab for each folder). A folder opened over a module (a path button, a
 disk …) opens in a new tab, the module stays. Both can be changed in Settings → General → Modules (*One tab per
 module*, *Folders open beside a module*). Settings is always one tab only; a web page opens a new tab every time; *Terminal Here*
 opens over the list of the same tab (see [Terminal](#terminal-command-line-ssh)), other terminals in a new tab.
@@ -720,8 +727,23 @@ model in `~/.local/share/whisper`: **Settings → Services → Speech** download
 shows what is missing and turns dictation on / off. Until all is there, no microphone is shown (Claude, notes, report, Tox).
 A quiet recording is not written down, and the sentences Whisper makes up in silence ("Subtitles by …") are left out.
 
-A local model (Ollama with Open WebUI …) needs no code: a button with **Web page in a new tab** and its address
-(e.g. `http://localhost:8080`).
+### Ollama tab (a local model)
+
+**`ollama`** opens a tab with a **local AI model** (Ollama) in the active lister, named after the folder of the other
+lister, like the Claude tab (one tab for each folder). The model runs on this computer: nothing you write leaves it.
+The tab looks like the Claude tab: your message in a grey bubble on the right, the answer as it is written (formatted
+Markdown, code blocks coloured with the copy and save buttons) beside a round mark in the colour of the theme. The
+thinking of thinking models (qwen3, deepseek-r1 …) is folded under the line *Thought for N s*. Enter sends, Shift+Enter
+starts a new line, Esc (or the pause button) stops the answer, **+** starts a new conversation (it is kept only while the
+tab is open). The **model** is chosen in the head: the models Ollama has, with their size and quantisation (new ones:
+`ollama pull NAME`); the choice is kept for new tabs. **F5** of files of the other lister puts them into the next
+message: text files (up to 256 KB) as their contents, pictures (JPEG, PNG, WebP, GIF, BMP) as pictures for the models that
+see them; a click on a file above the field leaves it out. The model cannot open files or run anything itself. The
+status line shows the speed of the last answer (tokens/s) and how much of the context it took. The microphone (Ctrl+M)
+dictates as in the Claude tab.
+
+**Settings → Services → Ollama**: the address of the server (empty = `http://127.0.0.1:11434`), Save and Check (which
+version of Ollama answers there).
 
 ## Tox chat
 

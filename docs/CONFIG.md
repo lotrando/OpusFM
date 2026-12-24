@@ -235,6 +235,13 @@ Settings → Player & YouTube shows the defaults.
 | `voice_mode` | empty = written after each sentence, `end` = all at once at the end |
 | `voice_pause` | seconds of silence that end a sentence (empty = 0.8; a new user gets 0.5) |
 
+### [ollama] – the Ollama tab (Settings → Services)
+
+| Key | Meaning |
+|---|---|
+| `url` | the address of the Ollama server (empty = `http://127.0.0.1:11434`) |
+| `model` | the model of new tabs (empty = the first one Ollama has; a model chosen in a tab is kept here) |
+
 ### [terminal] – terminals in a tab (Settings → Services → Terminal)
 
 | Key | Meaning |

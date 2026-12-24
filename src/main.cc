@@ -16,6 +16,7 @@
 #include "torrentpane.hh"
 #include "githubpane.hh"
 #include "claudepane.hh"
+#include "ollamapane.hh"
 #include "report.hh"
 #include "welcome.hh"
 #include "cmdpalette.hh"
@@ -259,7 +260,8 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
             g_object_unref(f);
         }
         if (paths.empty() && (appspane::is_apps(dst.chat_pk()) || torrentpane::is_torrents(dst.chat_pk()) ||
-                              claudepane::is_claude(dst.chat_pk()) || termpane::is_term(dst.chat_pk())))
+                              claudepane::is_claude(dst.chat_pk()) || ollamapane::is_ollama(dst.chat_pk()) ||
+                              termpane::is_term(dst.chat_pk())))
             // the file under the cursor will do too
             if (GFile *f = src.cursor_file()) {
                 if (char *p = g_file_get_path(f)) { paths.push_back(p); g_free(p); }
@@ -269,6 +271,7 @@ void op_run(fileops::Kind kind, FilePanel &src, FilePanel &dst) {
         else if (appspane::is_apps(dst.chat_pk())) appspane::open_files(&dst, paths, src.window());   // "open with"
         else if (torrentpane::is_torrents(dst.chat_pk())) torrentpane::add_files(&dst, paths, src.window());
         else if (claudepane::is_claude(dst.chat_pk())) claudepane::add_files(&dst, paths, src.window());
+        else if (ollamapane::is_ollama(dst.chat_pk())) ollamapane::add_files(&dst, paths, src.window());
         else if (termpane::is_term(dst.chat_pk())) termpane::insert(&dst, paths);
         else toxpane::send_files(&dst, paths, src.window());
         refocus();
@@ -3115,6 +3118,58 @@ GtkWidget *build_services_page() {
     about_text(ac, g_clui.found);
     about_text(ac, cn);
     claude_show_status();
+
+    GenCard ol = shared(gen_card(P[0], "Ollama"));
+    GtkWidget *aol = about_card(ol);
+    static GtkWidget *ol_state = nullptr;
+    GtkWidget *ourl = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(ourl), "http://127.0.0.1:11434");
+    gtk_editable_set_text(GTK_EDITABLE(ourl), g_state.buttons.ollama_url.c_str());
+    gen_add(ol, entry_row("Address", ourl));
+    GtkWidget *orow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(orow), gtk_label_new(""));
+    GtkWidget *obtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    auto ol_check = [] {
+        if (!ol_state) return;
+        gtk_label_set_text(GTK_LABEL(ol_state), "Asking Ollama…");
+        ollamapane::check([](const std::string &version, const std::string &err) {
+            if (ol_state)
+                gtk_label_set_text(GTK_LABEL(ol_state), err.empty() ? ("Ollama " + version + " answers at " + ollamapane::url()).c_str()
+                                                                    : err.c_str());
+        });
+    };
+    static void (*ol_check_f)() = ol_check;
+    GtkWidget *osave = gtk_button_new_with_label("Save");
+    g_signal_connect(osave, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer e) {
+        std::string u = gtk_editable_get_text(GTK_EDITABLE(e));
+        while (!u.empty() && (u.back() == '/' || u.back() == ' ')) u.pop_back();
+        g_state.buttons.ollama_url = u;
+        std::string err;
+        if (bcfg::save(g_state.buttons, &err)) settingsui::flash_saved(GTK_WIDGET(b));
+        ollamapane::set_config(g_state.buttons.ollama_url, g_state.buttons.ollama_model);
+        ol_check_f();
+    }), ourl);
+    GtkWidget *ocheck = gtk_button_new_with_label("Check");
+    g_signal_connect(ocheck, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) { ol_check_f(); }), nullptr);
+    gtk_box_append(GTK_BOX(obtns), osave);
+    gtk_box_append(GTK_BOX(obtns), ocheck);
+    gtk_box_append(GTK_BOX(orow), obtns);
+    gen_add(ol, orow);
+    ol_state = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(ol_state), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(ol_state), TRUE);
+    g_object_add_weak_pointer(G_OBJECT(ol_state), reinterpret_cast<gpointer *>(&ol_state));
+    gen_add_field(ol, ol_state);
+    GtkWidget *on = gtk_label_new(ollamapane::available()
+        ? "The Ollama tab (the function \"ollama\") talks with a model that runs on this computer: nothing you write "
+          "leaves it. The model is chosen in the head of the tab (the models Ollama has; new ones: ollama pull NAME). "
+          "Copy (F5) puts the selected files into the message: text files as their contents, pictures for the models "
+          "that see them. The model cannot open files or run commands itself. The microphone (Ctrl+M) as in the Claude tab."
+        : "This OpusFM was built without Ollama (USE flag \"ollama\").");
+    gtk_label_set_xalign(GTK_LABEL(on), 0.0f);
+    gtk_label_set_wrap(GTK_LABEL(on), TRUE);
+    about_text(aol, on);
+    if (ollamapane::available()) ol_check();
     build_speech_card(shared(gen_card(P[0], "Speech (Whisper)")));
     g_object_unref(labs);                              // the widgets in them keep them
     g_object_unref(flds);
@@ -3644,7 +3699,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         g_state.buttons.module_single = on ? "" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
-    }), "Tox, Torrents, GitHub, Apps (Claude: one for each folder) in one tab only: opening a module again shows its tab"));
+    }), "Tox, Torrents, GitHub, Apps (Claude, Ollama: one for each folder) in one tab only: opening a module again shows its tab"));
     gen_add(modules, tip(check("Folders open beside a module", g_state.buttons.module_path != "replace", [](bool on) {
         g_state.buttons.module_path = on ? "" : "replace";
         std::string err;
@@ -5162,10 +5217,13 @@ void apply_ui_css() {
                // the Torrents, Apps and Tox tabs too (the titles stay bold, the round initials keep their size)
                ".torrent-head label, .torrent-row label, .torrent-state, .apps-head label, .apps-tile label, "
                ".tox-head label, .tox-row label:not(.tox-initial), .tox-lrow label:not(.tox-initial), .tox-bubble label, .tox-input, "
-               ".tox-input text, .claude-input textview, .claude-input textview text, .claude-placeholder { " + f + " }\n"
+               ".tox-input text, .claude-input textview, .claude-input textview text, .claude-placeholder, "
+               ".ollama-input textview, .ollama-input textview text, .ollama-placeholder { " + f + " }\n"
                // the Claude tab all through (its answers, the head, the tools, the status), not the code and the commands
                ".claude-root label:not(.md-code):not(.claude-tool-out):not(.claude-ask-body), "
                ".claude-root textview.md-inline, .claude-root textview.md-inline text { " + f + " }\n"
+               // the Ollama tab the same way (not the code)
+               ".ollama-root label:not(.md-code), .ollama-root textview.md-inline, .ollama-root textview.md-inline text { " + f + " }\n"
                ".torrent-head label.title, .apps-head label.title, .tox-head label.title, .gh-head label.title { font-weight: 700; }\n";
     // the spacing of the rows in the listers (Settings → General → Lists); "" = the theme's (normal)
     {
@@ -5182,11 +5240,11 @@ void apply_ui_css() {
             std::string ph = std::to_string(pad == 1 ? 22 : 26);
             // the heads of the module tabs stand in its place: their buttons, fields and drop-downs as low as its own
             for (const char *row : {".pane .path-row", ".pane .torrent-head", ".pane .gh-head", ".pane .tox-head",
-                                    ".pane .apps-head", ".pane .claude-head"})   // (the Settings head has no controls)
+                                    ".pane .apps-head", ".pane .claude-head", ".pane .ollama-head"})   // (the Settings head has no controls)
                 heads += std::string(row) + " button { min-height: " + ph + "px; min-width: " + ph + "px; padding: 0 2px; }\n" +
                          row + " entry { min-height: " + ph + "px; padding-top: 0; padding-bottom: 0; }\n";
             heads += ".pane .tox-head { padding-top: 0; padding-bottom: 0; }\n"
-                     ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn, "
+                     ".pane .claude-head .claude-chip-dd > button, .pane .claude-head .claude-chip-btn, .pane .ollama-head .ollama-chip-btn, "
                      ".pane .torrent-head dropdown > button, .pane .gh-head .linked > button { padding: 0 10px; }\n";   // labels: not the icons' 2 px
             // the title bar of the dialogs (dlgframe: Settings, Copy, Rename …) lower too; its round ✕ held it high
             if (pad == 1)
@@ -5213,7 +5271,7 @@ void apply_ui_css() {
         // the heads of the module tabs (in the path line's place), once for the rules below: "<pre> .torrent-head, …"
         auto mod_heads = [](const char *pre) {
             std::string s;
-            for (const char *h : {"torrent", "gh", "tox", "apps", "claude", "settings"})
+            for (const char *h : {"torrent", "gh", "tox", "apps", "claude", "ollama", "settings"})
                 s += std::string(s.empty() ? "" : ", ") + pre + " ." + h + "-head";
             return s;
         };
@@ -5640,6 +5698,7 @@ const Cmd kCommands[] = {
     {"apps",           "Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor)", nullptr},
     {"torrents",       "Torrents of Transmission in a new tab (F5 of .torrent files into it adds them; Settings → Services)", nullptr},
     {"claude",         "Claude: an assistant in a new tab, working in the folder of the other lister (F5 adds files; Settings → Services)", nullptr},
+    {"ollama",         "Ollama: a local AI model in a new tab, nothing leaves the computer (F5 puts files into the message; Settings → Services)", nullptr},
     {"github",         "Your GitHub repositories in a new tab (Enter clones one into the other lister; Settings → Services)", nullptr},
     {"git_pull",       "Git: pull (the repository of the active lister)", nullptr},
     {"git_push",       "Git: push (the repository of the active lister)", nullptr},
@@ -5738,7 +5797,7 @@ int cmd_group(const std::string &id) {
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "share_web", "tox", "torrents"},
-            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "calculator", "notes", "as_root"},
+            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "ollama", "calculator", "notes", "as_root"},
             {"settings", "buttons_editor", "documentation", "shortcuts", "palette", "welcome", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
@@ -6703,6 +6762,20 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
                 if (char *d = g_file_get_path(p->current_dir())) { dir = d; g_free(d); break; }
         std::string ck = claudepane::pk_for(dir);       // one Claude tab for each folder
         open_module(ck, [ck](const std::string &pk) { return pk == ck; });
+    };
+    if (id == "ollama")    return [] {
+        if (!ollamapane::available()) {
+            fileops::show_message(active_panel().window(), "Ollama",
+                                  "This OpusFM was built without Ollama (USE flag \"ollama\", meson option -Dollama=enabled).");
+            return;
+        }
+        // like Claude: the tab in this lister, named after the folder of the other one (one tab for each folder)
+        std::string dir = g_get_home_dir();
+        for (FilePanel *p : {&other_panel(), &active_panel()})
+            if (!p->is_chat() && p->current_dir())
+                if (char *d = g_file_get_path(p->current_dir())) { dir = d; g_free(d); break; }
+        std::string ok = ollamapane::pk_for(dir);
+        open_module(ok, [ok](const std::string &pk) { return pk == ok; });
     };
     if (id == "torrents")  return [] {
         if (!torrentpane::available()) {
@@ -8346,6 +8419,12 @@ void on_app_activate(GtkApplication *app, gpointer) {
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
         claudepane::set_voice_enabled(early.voice_off != "1");
         voice_mode_apply(early);
+        ollamapane::set_config(early.ollama_url, early.ollama_model);
+        ollamapane::on_choice([](const std::string &model) {
+            g_state.buttons.ollama_model = model;     // a model chosen in an Ollama tab: the default of new tabs
+            std::string err;
+            bcfg::save(g_state.buttons, &err);
+        });
         torrentpane::set_progress(early.torrent_compact);
         torrentpane::set_columns(early.torrent_cols, [](const std::string &w) {   // the widths of its columns
             g_state.buttons.torrent_cols = w;
@@ -8372,6 +8451,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         if (appspane::is_apps(pk)) return appspane::create(p, pk);
         if (pk == kSettingsPk) return g_state.win ? settings_tab(p) : nullptr;   // not before the window is there
         if (claudepane::is_claude(pk)) return claudepane::create(p, pk);
+        if (ollamapane::is_ollama(pk)) return ollamapane::create(p, pk);
         if (githubpane::is_github(pk)) {
             github_account(false);
             return githubpane::create(p, pk);
@@ -8804,7 +8884,24 @@ void on_app_activate(GtkApplication *app, gpointer) {
 // typed password on stdout; exit code 1 when cancelled.
 // opusfm --edit FILE…: only the editor of OpusFM (F4), each file in its own window; OpusFM's editor font and word
 // wrap; root files are saved through sudo (the password window). Used by fugis-portage for /etc/portage.
-int run_edit_cli(int n, char **files) {
+// opusfm -v FILE…: the built-in viewer that OpusFM itself opens for that file (pictures, Markdown, video and music,
+// else the text viewer), without the file manager; the system can take OpusFM as the program for pictures
+// (org.example.OpusFM.viewer.desktop)
+bool g_cli_view = false;
+
+void cli_view(const std::string &p) {
+    gchar *ct = g_content_type_guess(p.c_str(), nullptr, 0, nullptr);
+    bool image = ct && g_str_has_prefix(ct, "image/");
+    bool media = ct && (g_str_has_prefix(ct, "video/") || g_str_has_prefix(ct, "audio/"));
+    g_free(ct);
+    if (mdview::is_markdown(p)) mdview::open(nullptr, p);
+    else if (media && mpvview::embedded()) mpvview::open(nullptr, p);
+    else if (image) imageview::open(nullptr, p);
+    else textedit::open(nullptr, p, false);
+}
+
+int run_edit_cli(int n, char **files, bool view = false) {
+    g_cli_view = view;
     static std::vector<std::string> paths;
     for (int i = 0; i < n; ++i) {
         char *abs = g_canonicalize_filename(files[i], nullptr);
@@ -8812,10 +8909,11 @@ int run_edit_cli(int n, char **files) {
         g_free(abs);
     }
     if (paths.empty()) {
-        std::fprintf(stderr, "usage: opusfm --edit FILE…  (or -e FILE…)\n");
+        std::fprintf(stderr, view ? "usage: opusfm --view FILE…  (or -v FILE…)\n" : "usage: opusfm --edit FILE…  (or -e FILE…)\n");
         return 2;
     }
-    GtkApplication *app = gtk_application_new("org.example.OpusFM.Editor", G_APPLICATION_NON_UNIQUE);
+    GtkApplication *app = gtk_application_new(view ? "org.example.OpusFM.Viewer" : "org.example.OpusFM.Editor",
+                                              G_APPLICATION_NON_UNIQUE);
     g_signal_connect(app, "activate", G_CALLBACK(+[](GApplication *a, gpointer) {
         bcfg::Config c;
         bcfg::load(c);
@@ -8836,7 +8934,10 @@ int run_edit_cli(int n, char **files) {
         gtk_icon_theme_add_search_path(th, OPUSFM_DOCDIR "/icons");
 #endif
         gtk_icon_theme_add_search_path(th, "/usr/share/opusfm/icons");
-        for (const auto &p : paths) textedit::open(nullptr, p, true);
+        for (const auto &p : paths) {
+            if (g_cli_view) cli_view(p);
+            else textedit::open(nullptr, p, true);
+        }
         g_application_hold(a);                        // the editor windows are not the application's: it waits for them
         g_timeout_add(500, [](gpointer app) -> gboolean {
             if (g_list_model_get_n_items(gtk_window_get_toplevels()) > 0 || textedit::waiting()) return G_SOURCE_CONTINUE;
@@ -9002,6 +9103,9 @@ std::string built_parts() {
 #ifdef HAVE_CLAUDE
     add("claude");
 #endif
+#ifdef HAVE_OLLAMA
+    add("ollama");
+#endif
 #ifdef HAVE_GITHUB
     add("github");
 #endif
@@ -9040,6 +9144,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && std::string(argv[1]) == "--askpass") return run_askpass(argc > 2 ? argv[2] : nullptr);
     // the editor alone: opusfm --edit FILE…, or short -e (his wish); a file not there yet opens empty, Save creates it
     if (argc > 1 && (std::string(argv[1]) == "--edit" || std::string(argv[1]) == "-e")) return run_edit_cli(argc - 2, argv + 2);
+    // only the viewer: opusfm --view FILE…, or -v (his wish: OpusFM as the system's program for pictures)
+    if (argc > 1 && (std::string(argv[1]) == "--view" || std::string(argv[1]) == "-v")) return run_edit_cli(argc - 2, argv + 2, true);
     if (argc > 1 && std::string(argv[1]) == "--version") {
         std::printf("OpusFM %s\n", OPUSFM_VERSION);
         return 0;

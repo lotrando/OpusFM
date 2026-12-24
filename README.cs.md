@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.276-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.277-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -83,6 +83,7 @@ její knihovny); vypneš ji např. `-Dmpv=disabled`. Bez nich OpusFM funguje, je
 | `github` | záložka GitHub (tvoje repozitáře, hledání, klonování) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | záložka Torrents (Transmission přes RPC) | libsoup 3, json-glib ≥ 1.6 |
 | `claude` | záložka Claude (asistent pracující ve složce) | json-glib ≥ 1.6; program `claude` (Claude Code) |
+| `ollama` | záložka Ollama (místní model AI) | libsoup 3, json-glib ≥ 1.6; běžící server Ollama |
 | `vte` | terminály v záložce listeru | VTE pro GTK 4 (`vte-2.91-gtk4`) |
 | `webkit` | HTML stránky živě v náhledu a v HTML vieweru | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat s posíláním souborů a hovory | toxcore (s toxav), PipeWire, libsoup 3, qrencode |
@@ -102,7 +103,7 @@ sudo emerge --ask app-misc/OpusFM
 USE flagy zapnuté ve výchozím stavu: `avfs`, `fonts`, `gif`,
 `github`, `keyring`, `lto` (menší program), `mpv`, `share`, `sourceview`, `svg`, `taglib`, `torrent`, `vte`, `webp`,
 `yt-dlp`; vypnuté: `avif`, `cdda` (zvukové CD s cdparanoia), `cdr` (vypalování disků), `claude`, `dseg` (digitální
-písmo kalkulačky), `heif`, `jpegxl`, `tox`, `webkit`, `whisper` (diktování).
+písmo kalkulačky), `heif`, `jpegxl`, `ollama` (záložka Ollama), `tox`, `webkit`, `whisper` (diktování).
 
 Pro SFTP, FTP a SMB je potřeba `gnome-base/gvfs` s `USE=fuse` (a `sftp` / `samba`).
 
@@ -147,6 +148,7 @@ Jejich verze a programy, které chybějí, ukáže Settings → About.
 opusfm [levá_složka] [pravá_složka]
 opusfm --version
 opusfm --edit SOUBOR…  (-e …)     # jen editor
+opusfm --view SOUBOR…  (-v …)     # jen prohlížeč (obrázky, Markdown, video, text)
 opusfm --askpass [dotaz]         # grafické okno pro heslo (sudo -A, SSH_ASKPASS)
 ```
 
@@ -157,6 +159,11 @@ program pro otevírání složek, takže ho jde zvolit jako výchozí.
 souborů; soubor, který ještě neexistuje, otevře prázdný a Uložit ho vytvoří; s tvým písmem
 editoru a zalamováním; soubory roota uloží přes sudo s oknem pro heslo. Nastavení Portage ve FUGIS (fugis-portage)
 s ním upravuje `/etc/portage`.
+
+**Jen prohlížeč:** `opusfm --view SOUBOR…` (zkráceně `opusfm -v SOUBOR…`) otevře to, co pro ten soubor otevírá
+samotný OpusFM, bez správce souborů: obrázky v prohlížeči obrázků (s ostatními obrázky složky), Markdown v prohlížeči
+Markdownu, video a hudbu v přehrávači, cokoli jiného v prohlížeči textu. Systém nabízí OpusFM jako program pro
+obrázky („Prohlížeč obrázků OpusFM“): vyber ho jako výchozí a každý obrázek se otevře v něm.
 
 **Uvítání a co je nového:** první spuštění otevře uvítací okno (poděkování, pomoc, odkazy); po každé aktualizaci
 jednou ukáže, co je v té verzi nového (`welcome.conf` si pamatuje verzi a jazyk EN / CZ); starší verze rozbalí
@@ -185,8 +192,8 @@ každým řádkem stojí tlačítko tvé lišty, které tu funkci má, stejně v
 funkce jsou nahoře (`~/.config/opusfm/palette-recent`). Tlačítka jde vypnout: Settings → Listers → Lists → *Command
 palette: show the buttons* (`palette_chips=0` v `[ui]`).
 
-**Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude): každý je jen v jedné záložce; když ho otevřeš znovu,
-ukáže se jeho záložka v kterémkoli listeru (Claude: jedna záložka pro každou složku, ve které pracuje). Složka
+**Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude, Ollama): každý je jen v jedné záložce; když ho otevřeš znovu,
+ukáže se jeho záložka v kterémkoli listeru (Claude, Ollama: jedna záložka pro každou složku). Složka
 otevřená nad modulem (tlačítko cesty, disk …) se otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings
 → General → Modules (*One tab per module*, *Folders open beside a module*). Settings jsou vždy jen v jedné záložce;
 webová stránka otevře pokaždé novou záložku; *Terminal Here* se otevře přes seznam téže záložky (viz
@@ -709,8 +716,22 @@ v `~/.local/share/whisper`: **Settings → Services → Speech** ho stáhne (Lar
 ukáže, co chybí, a diktování zapne / vypne. Dokud tam všechno není, mikrofon se neukáže (Claude, poznámky, hlášení,
 Tox). Tichá nahrávka se nepřepíše a věty, které si Whisper v tichu vymyslí („Titulky vytvořil …“), se vynechají.
 
-Místní model (Ollama s Open WebUI …) nepotřebuje žádný kód: tlačítko s **Web page in a new tab** a jeho adresou
-(např. `http://localhost:8080`).
+### Záložka Ollama (místní model)
+
+**`ollama`** otevře v aktivním listeru záložku s **místním modelem AI** (Ollama), pojmenovanou podle složky druhého
+listeru, stejně jako záložka Claude (jedna záložka pro každou složku). Model běží na tomto počítači: nic z toho, co
+napíšeš, z něj neodejde. Záložka vypadá jako záložka Claude: tvoje zpráva v šedé bublině vpravo, odpověď průběžně, jak
+se píše (formátovaný Markdown, bloky kódu barevně s tlačítky kopírovat a uložit), vedle kulaté značky v barvě motivu.
+Přemýšlení přemýšlivých modelů (qwen3, deepseek-r1 …) je sbalené pod řádkem *Thought for N s*. Enter odešle,
+Shift+Enter začne nový řádek, Esc (nebo tlačítko pauzy) odpověď zastaví, **+** začne novou konverzaci (drží se jen,
+dokud je záložka otevřená). **Model** se vybírá v hlavičce: modely, které Ollama má, s velikostí a kvantizací (nové:
+`ollama pull JMÉNO`); výběr platí i pro nové záložky. **F5** souborů z druhého listeru je vloží do další zprávy:
+textové soubory (do 256 KB) jejich obsahem, obrázky (JPEG, PNG, WebP, GIF, BMP) jako obrázky pro modely, které vidí;
+klik na soubor nad polem ho vynechá. Model sám soubory neotevírá a nic nespouští. Stavový řádek ukazuje rychlost
+poslední odpovědi (tokeny/s) a kolik kontextu zabrala. Mikrofon (Ctrl+M) diktuje jako v záložce Claude.
+
+**Settings → Services → Ollama**: adresa serveru (prázdná = `http://127.0.0.1:11434`), Save a Check (která verze
+Ollamy tam odpovídá).
 
 ## Tox chat
 

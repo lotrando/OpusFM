@@ -404,6 +404,16 @@ new line, Esc stops), or **dictate** (microphone, Ctrl+M). Before Claude changes
 **Always in this tab**, or **Do not allow**. **F5** of files into the tab adds them to your message. The head shows
 the model, the effort, the permissions and the limits of your subscription; the clock lists earlier conversations.
 
+### Ollama
+
+A local AI model (Ollama) in a tab of the active lister: nothing you write leaves the computer. Write and press Enter
+(Shift+Enter = new line, Esc stops), or **dictate** (microphone, Ctrl+M). The **model** is chosen in the head (the models
+Ollama has; new ones: `ollama pull NAME`). **F5** of files into the tab puts them into your message: text files as
+their contents, pictures for the models that see them; the model cannot open files or run anything itself. The
+thinking of thinking models is folded under *Thought for N s*; **+** starts a new conversation. The status line shows
+the speed (tokens/s) and the context. Ollama must run (`rc-service ollama start`); another address: Settings →
+Services → Ollama.
+
 ### Tox
 
 A private chat without servers. The contacts look like a lister; a click opens a conversation.
@@ -542,6 +552,7 @@ to tick (`/boot`, `/etc`, `/var` …).
 - **Web pages:** ad blocking and its lists, dark pages.
 - **GitHub:** user and token, clone with SSH or HTTPS.
 - **Claude:** the program, the account, the model, effort, permissions; the limits of your subscription.
+- **Ollama:** the address of the server; Check says which version answers there.
 - **Speech:** dictation on / off, the Whisper model (downloaded here), the language, after each sentence or at the
   end, and how long a pause ends a sentence.
 - **Terminal:** terminals in a tab of the lister instead of a terminal window.
@@ -662,6 +673,7 @@ so your report finds what the developer never would.
 | Torrents | Space pause / resume, Delete remove, Enter open the folder |
 | GitHub | Enter clone, F2 description, Delete delete |
 | Claude | Enter send (while Claude works: into the queue), Ctrl+Enter send at once, Shift+Enter new line, Esc stop, Ctrl+M dictate |
+| Ollama | Enter send, Shift+Enter new line, Esc stop, Ctrl+M dictate |
 | notes | Ctrl+N new, Ctrl+F search, Ctrl+D date, Esc close |
 | calculator | Enter result, Esc clear |
 
@@ -804,6 +816,7 @@ are on the default buttons; the rest you can add where you like.
 | `script_sudo` | Run the selected script as root (sudo, in a terminal) |
 | `apps` | Applications in a new tab (Enter starts; F5 into it opens files with the one under the cursor) |
 | `claude` | Claude: an assistant in a tab, working in the folder of the other lister (F5 adds files; Settings → Services) |
+| `ollama` | Ollama: a local AI model in a tab, nothing leaves the computer (F5 puts files into the message; Settings → Services) |
 | `calculator` | Calculator (normal and scientific: sin, cos, ln, √, powers …; Enter computes, Esc clears) |
 | `notes` | Notes: your notebook (written or dictated, pictures, pinned and secret notes; sorted, searched) |
 | `as_root` | Open OpusFM as root (sudo) |

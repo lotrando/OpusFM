@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.276',
+  version : '0.8.277',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2', 'b_lto=true'])
 
@@ -83,6 +83,13 @@ if jsonglib_c.found()
   add_project_arguments('-DHAVE_CLAUDE=1', language : 'cpp')
 endif
 
+# A local AI model (Ollama) in a lister tab (optional): its HTTP API (libsoup) with JSON lines (json-glib).
+soup_o = dependency('libsoup-3.0', required : get_option('ollama'))
+jsonglib_o = dependency('json-glib-1.0', version : '>=1.6', required : get_option('ollama'))
+if soup_o.found() and jsonglib_o.found()
+  add_project_arguments('-DHAVE_OLLAMA=1', language : 'cpp')
+endif
+
 webkit = dependency('webkitgtk-6.0', required : get_option('webkit'))
 soup_w = dependency('libsoup-3.0', required : get_option('webkit'))     # downloads of the ad blocking lists
 if webkit.found() and soup_w.found()
@@ -126,13 +133,13 @@ executable('opusfm',
    'src/tools/webshare.cc', 'src/tools/writeimage.cc', 'src/tools/ytview.cc',
    # src/modules/: the optional tabs (each switched by its USE flag)
    'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',
-   'src/modules/terminal/termpane.cc', 'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
+   'src/modules/ollama/ollamapane.cc', 'src/modules/terminal/termpane.cc', 'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
   ] + tox_src,
-  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, webkit, soup_w, vte, soup_s, qrencode_s],
+  dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, soup_o, jsonglib_o, webkit, soup_w, vte, soup_s, qrencode_s],
   # the sources: src/core (the file manager itself), src/ui (shared parts of the look), src/tools (built-in tools),
-  # src/modules/* (the optional tabs: apps, claude, github, torrent, web, tox); headers are included by their name
+  # src/modules/* (the optional tabs: apps, claude, github, ollama, torrent, web, tox); headers are included by their name
   include_directories : include_directories('src', 'src/core', 'src/ui', 'src/tools', 'src/modules/apps',
-                                            'src/modules/claude', 'src/modules/github', 'src/modules/torrent',
+                                            'src/modules/claude', 'src/modules/github', 'src/modules/ollama', 'src/modules/torrent',
                                             'src/modules/web', 'src/modules/tox', 'src/modules/terminal'),
   link_args : ['-rdynamic'],          # the names of the functions in the backtrace of a crash (debug.log)
   install : true)
@@ -145,6 +152,7 @@ install_data('data/opusfm-root', install_dir : get_option('bindir'), install_mod
 install_data('data/opusfm-askpass', install_dir : get_option('bindir'), install_mode : 'rwxr-xr-x')
 install_data('data/org.example.OpusFM.root.desktop', install_dir : datadir / 'applications')
 install_data('data/org.example.OpusFM.magnet.desktop', install_dir : datadir / 'applications')   # magnet links → Transmission
+install_data('data/org.example.OpusFM.viewer.desktop', install_dir : datadir / 'applications')   # pictures: opusfm --view (the system's image viewer)
 install_data('README.md', 'README.cs.md', 'docs/MANUAL.md', 'docs/CONFIG.md', install_dir : datadir / 'opusfm')
 # OpusFM's own symbolic icons (Tabler Icons, MIT; the strokes turned into filled shapes).
 install_subdir('data/icons', install_dir : datadir / 'opusfm')
@@ -158,4 +166,5 @@ if desktop_validate.found()
   test('desktop-file', desktop_validate, args : [files('data/org.example.OpusFM.desktop')])
   test('desktop-file-root', desktop_validate, args : [files('data/org.example.OpusFM.root.desktop')])
   test('desktop-file-magnet', desktop_validate, args : [files('data/org.example.OpusFM.magnet.desktop')])
+  test('desktop-file-viewer', desktop_validate, args : [files('data/org.example.OpusFM.viewer.desktop')])
 endif

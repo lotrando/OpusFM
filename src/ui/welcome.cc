@@ -22,6 +22,18 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.277", {
+        {true, {"The Ollama tab (the function \"ollama\"): talk with an AI model that runs on this computer, nothing "
+                "leaves it. The model is chosen in the head; Copy (F5) puts files into the message, pictures too for the "
+                "models that see them (Settings → Services → Ollama; USE flag \"ollama\").",
+                "Záložka Ollama (funkce \"ollama\"): povídání s modelem AI, který běží na tomto počítači, nic z něj "
+                "neodejde. Model se vybírá v hlavičce; Kopírovat (F5) vloží soubory do zprávy, obrázky i pro modely, "
+                "které vidí (Settings → Services → Ollama; USE flag \"ollama\")."}},
+        {false, {"opusfm -v FILE (short for --view) opens only the viewer OpusFM uses for the file; the system offers "
+                 "OpusFM as a program for pictures.",
+                 "opusfm -v SOUBOR (zkráceně --view) otevře jen prohlížeč, který OpusFM pro soubor používá; systém "
+                 "nabízí OpusFM jako program pro obrázky."}},
+    }},
     {"0.8.276", {
         {true, {"Hyprland: a window dragged by its title bar (copying, settings, every dialog) no longer leaves a grey "
                 "gap with a shadow on the left and at the bottom.",

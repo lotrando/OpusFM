@@ -1352,6 +1352,8 @@ void parse(GKeyFile *kf, Config &out) {
     out.claude_model = get(kf, "claude", "model");
     out.claude_perm = get(kf, "claude", "permissions");
     out.claude_effort = get(kf, "claude", "effort");
+    out.ollama_url = get(kf, "ollama", "url");
+    out.ollama_model = get(kf, "ollama", "model");
     out.claude_voice_model = get(kf, "claude", "voice_model");
     out.voice_off = get(kf, "claude", "voice_off");
     out.voice_mode = get(kf, "claude", "voice_mode");
@@ -1506,6 +1508,8 @@ bool save(const Config &in, std::string *error) {
     if (!in.claude_model.empty()) g_key_file_set_string(kf, "claude", "model", in.claude_model.c_str());
     if (!in.claude_perm.empty())  g_key_file_set_string(kf, "claude", "permissions", in.claude_perm.c_str());
     if (!in.claude_effort.empty()) g_key_file_set_string(kf, "claude", "effort", in.claude_effort.c_str());
+    if (!in.ollama_url.empty()) g_key_file_set_string(kf, "ollama", "url", in.ollama_url.c_str());
+    if (!in.ollama_model.empty()) g_key_file_set_string(kf, "ollama", "model", in.ollama_model.c_str());
     if (!in.claude_voice_model.empty()) g_key_file_set_string(kf, "claude", "voice_model", in.claude_voice_model.c_str());
     if (in.voice_off == "1") g_key_file_set_string(kf, "claude", "voice_off", "1");
     if (in.voice_mode == "end") g_key_file_set_string(kf, "claude", "voice_mode", "end");
