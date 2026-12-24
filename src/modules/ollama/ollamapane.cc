@@ -23,29 +23,53 @@
 namespace ollamapane {
 
 namespace {
-std::string g_url;                                 // "" = http://127.0.0.1:11434
-std::string g_model;                               // the model of new tabs ("" = the first one Ollama has)
-std::function<void(const std::string &)> g_save;
+struct Model { std::string name, params, quant; gint64 size = 0; };
+
+// A server of a tab: Ollama (its own API) or Radiance (the OpenAI API), each with its settings and its models.
+struct Server {
+    const char *name, *prefix, *def_url;
+    bool openai;
+    std::string url, model, key;                   // "" = def_url / the first model / no key
+    std::vector<Model> models;
+    bool known = false;                            // the models were read at least once
+};
+Server g_srv[2] = {{"Ollama", "@ollama", "http://127.0.0.1:11434", false, "", "", "", {}, false},
+                   {"Radiance", "@radiance", "http://127.0.0.1:8000", true, "", "", "", {}, false}};
+std::function<void(Kind, const std::string &)> g_save;
+
+Server &srv(Kind k) { return g_srv[k == Kind::Radiance ? 1 : 0]; }
+[[maybe_unused]] Kind kind_of(const Server *s) { return s == &g_srv[1] ? Kind::Radiance : Kind::Ollama; }
+std::string addr(const Server *s) { return s->url.empty() ? std::string(s->def_url) : s->url; }
+Server *server_of(const std::string &pk) {
+    for (auto &s : g_srv) {
+        std::string p = s.prefix;
+        if (pk == p || pk.rfind(p + ":", 0) == 0) return &s;
+    }
+    return nullptr;
+}
 }  // namespace
 
-void set_config(const std::string &u, const std::string &model) {
-    g_url = u;
-    while (!g_url.empty() && g_url.back() == '/') g_url.pop_back();
-    g_model = model;
+void set_config(Kind k, const std::string &u, const std::string &model, const std::string &key) {
+    Server &s = srv(k);
+    s.url = u;
+    while (!s.url.empty() && (s.url.back() == '/' || s.url.back() == ' ')) s.url.pop_back();
+    if (s.openai && s.url.size() > 3 && s.url.compare(s.url.size() - 3, 3, "/v1") == 0) s.url.resize(s.url.size() - 3);
+    s.model = model;
+    s.key = key;
 }
 
-std::string url() { return g_url.empty() ? std::string("http://127.0.0.1:11434") : g_url; }
-void on_choice(std::function<void(const std::string &)> save) { g_save = std::move(save); }
-bool is_ollama(const std::string &pk) { return pk == kPrefix || pk.rfind(std::string(kPrefix) + ":", 0) == 0; }
-std::string pk_for(const std::string &dir) { return std::string(kPrefix) + ":" + dir; }
+std::string url(Kind k) { return addr(&srv(k)); }
+void on_choice(std::function<void(Kind, const std::string &)> save) { g_save = std::move(save); }
+bool is_ollama(const std::string &pk) { return server_of(pk) != nullptr; }
+std::string pk_for(const std::string &dir, Kind k) { return std::string(srv(k).prefix) + ":" + dir; }
 
 #ifndef HAVE_OLLAMA
 
 bool available() { return false; }
 GtkWidget *create(FilePanel *, const std::string &) { return nullptr; }
 void add_files(FilePanel *, const std::vector<std::string> &, GtkWindow *) {}
-void check(std::function<void(const std::string &, const std::string &)> done) {
-    if (done) done("", "This OpusFM was built without Ollama (USE flag \"ollama\").");
+void check(Kind, std::function<void(const std::string &, const std::string &)> done) {
+    if (done) done("", "This OpusFM was built without Ollama and Radiance (USE flag \"ollama\").");
 }
 
 #else  // HAVE_OLLAMA
@@ -64,6 +88,14 @@ SoupSession *session() {
         soup_session_set_timeout(s, 0);            // a big model may load for a minute before its first word
     }
     return s;
+}
+
+// A request to the server of a tab; the API key (Radiance) as "Authorization: Bearer". nullptr: not an address.
+SoupMessage *request(const Server *s, const char *method, const char *path) {
+    SoupMessage *m = soup_message_new(method, (addr(s) + path).c_str());
+    if (m && !s->key.empty())
+        soup_message_headers_replace(soup_message_get_request_headers(m), "Authorization", ("Bearer " + s->key).c_str());
+    return m;
 }
 
 const char *jstr(JsonObject *o, const char *k) {
@@ -95,28 +127,30 @@ std::string k_tokens(gint64 n) {                   // 999 · 45k
     return n >= 1000 ? std::to_string((n + 500) / 1000) + "k" : std::to_string(n);
 }
 
-// ---- the models Ollama has (/api/tags) ----
-struct Model { std::string name, params, quant; gint64 size = 0; };
-std::vector<Model> g_models;
-bool g_models_known = false;
+// ---- the models of a server: Ollama /api/tags (with sizes), OpenAI /v1/models (only the names) ----
+struct ModelsJob { Server *s; std::function<void(const std::string &)> done; };
 
-void load_models(std::function<void(const std::string &err)> done) {
-    SoupMessage *msg = soup_message_new("GET", (url() + "/api/tags").c_str());
+void load_models(Server *srv_, std::function<void(const std::string &err)> done) {
+    SoupMessage *msg = request(srv_, "GET", srv_->openai ? "/v1/models" : "/api/tags");
     if (!msg) {
-        if (done) done("Not an address: " + url());
+        if (done) done("Not an address: " + addr(srv_));
         return;
     }
-    auto *cb = new std::function<void(const std::string &)>(std::move(done));
+    auto *job = new ModelsJob{srv_, std::move(done)};
     soup_session_send_and_read_async(session(), msg, G_PRIORITY_DEFAULT, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
-        auto *cb = static_cast<std::function<void(const std::string &)> *>(d);
+        auto *job = static_cast<ModelsJob *>(d);
+        Server *sv = job->s;
         SoupMessage *m = soup_session_get_async_result_message(SOUP_SESSION(src), res);
         GError *e = nullptr;
         GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(src), res, &e);
         std::string err;
+        guint code = body ? soup_message_get_status(m) : 0;
         if (!body) {
-            err = std::string("Ollama does not answer at ") + url() + " (" + (e ? e->message : "?") + ").";
-        } else if (soup_message_get_status(m) != SOUP_STATUS_OK) {
-            err = "Ollama answered " + std::to_string(soup_message_get_status(m)) + ".";
+            err = std::string(sv->name) + " does not answer at " + addr(sv) + " (" + (e ? e->message : "?") + ").";
+        } else if (code == SOUP_STATUS_UNAUTHORIZED || code == SOUP_STATUS_FORBIDDEN) {
+            err = std::string(sv->name) + " wants an API key (Settings → Services → " + sv->name + ").";
+        } else if (code != SOUP_STATUS_OK) {
+            err = std::string(sv->name) + " answered " + std::to_string(code) + " at " + addr(sv) + ".";
         } else {
             JsonParser *p = json_parser_new();
             gsize n = 0;
@@ -124,32 +158,38 @@ void load_models(std::function<void(const std::string &err)> done) {
             if (json_parser_load_from_data(p, data, static_cast<gssize>(n), nullptr) &&
                 JSON_NODE_HOLDS_OBJECT(json_parser_get_root(p))) {
                 JsonObject *o = json_node_get_object(json_parser_get_root(p));
-                g_models.clear();
-                if (json_object_has_member(o, "models")) {
-                    JsonArray *a = json_object_get_array_member(o, "models");
-                    for (guint i = 0; a && i < json_array_get_length(a); ++i) {
-                        JsonObject *mo = json_array_get_object_element(a, i);
+                const char *list = sv->openai ? "data" : "models";
+                sv->models.clear();
+                if (json_object_has_member(o, list) && JSON_NODE_HOLDS_ARRAY(json_object_get_member(o, list))) {
+                    JsonArray *a = json_object_get_array_member(o, list);
+                    for (guint i = 0; i < json_array_get_length(a); ++i) {
+                        JsonNode *en = json_array_get_element(a, i);
+                        if (!JSON_NODE_HOLDS_OBJECT(en)) continue;
+                        JsonObject *mo = json_node_get_object(en);
                         Model md;
-                        if (const char *s = jstr(mo, "name")) md.name = s;
+                        if (const char *s = jstr(mo, sv->openai ? "id" : "name")) md.name = s;
                         md.size = jint(mo, "size");
                         JsonObject *det = jobj(mo, "details");
                         if (const char *s = jstr(det, "parameter_size")) md.params = s;
                         if (const char *s = jstr(det, "quantization_level")) md.quant = s;
-                        if (!md.name.empty()) g_models.push_back(md);
+                        if (sv->openai)
+                            if (const char *s = jstr(mo, "owned_by")) md.params = s;
+                        if (!md.name.empty()) sv->models.push_back(md);
                     }
                 }
-                std::sort(g_models.begin(), g_models.end(), [](const Model &a, const Model &b) { return a.name < b.name; });
-                g_models_known = true;
+                std::sort(sv->models.begin(), sv->models.end(), [](const Model &a, const Model &b) { return a.name < b.name; });
+                sv->known = true;
             } else {
-                err = "Ollama sent something that is not a list of models.";
+                err = std::string("Something answers at ") + addr(sv) + ", but it is not " +
+                      (sv->openai ? "a server with the OpenAI API." : "Ollama.");
             }
             g_object_unref(p);
         }
         if (body) g_bytes_unref(body);
         g_clear_error(&e);
-        if (*cb) (*cb)(err);
-        delete cb;
-    }, cb);
+        if (job->done) job->done(err);
+        delete job;
+    }, job);
     g_object_unref(msg);
 }
 
@@ -158,10 +198,12 @@ void load_models(std::function<void(const std::string &err)> done) {
 struct Msg {                                       // one message of the conversation, as Ollama gets it
     std::string role, content;
     std::vector<std::string> images;               // base64
+    std::vector<std::string> mimes;                // of the images (the OpenAI API wants data: addresses)
 };
 
 struct View {
     FilePanel *panel = nullptr;
+    Server *srv = nullptr;
     std::string dir, model;
     GtkWidget *root = nullptr, *title = nullptr, *list = nullptr, *scroll = nullptr, *input = nullptr;
     GtkWidget *send = nullptr, *stop = nullptr, *busy = nullptr, *busy_label = nullptr, *chips = nullptr;
@@ -173,6 +215,7 @@ struct View {
     GDataInputStream *reader = nullptr;
     bool busy_now = false, stopped = false, got_done = false;
     bool discard = false;                          // a new conversation while it wrote: the rest is thrown away
+    bool asked = false;                            // the server was asked for its models when the tab opened
     gint64 turn_start = 0, think_start = 0;
     std::string answer, thought;                   // the whole answer (without the thinking) / the thinking
     bool in_think = false;                         // inside <think> … </think> of the content
@@ -184,11 +227,20 @@ struct View {
     bool skip_line = false;
 
     double speed = 0;                              // tokens per second of the last answer
+    gint64 first_token = 0;                        // (OpenAI API: the speed from the time of the first piece)
+    int pieces = 0;                                // pieces of the answer (OpenAI API without usage: about tokens)
     gint64 context = 0;                            // tokens the conversation took in the last answer
 
     GtkWidget *mic = nullptr;
     listen::Session *listen = nullptr;
     bool heard = false;
+
+    // downloading a model (Ollama /api/pull): its row in the conversation, the progress, Cancel
+    GCancellable *pull_cancel = nullptr;
+    GDataInputStream *pull_reader = nullptr;
+    GtkWidget *pull_label = nullptr, *pull_bar = nullptr, *pull_btn = nullptr;
+    std::string pull_name, pull_error;
+    bool pull_ok = false;
 
     int pending = 0;                               // requests on the way (the View lives until they come back)
     bool dead = false;
@@ -315,7 +367,7 @@ void update_status(View *v) {
         t += std::string("  ·  ") + buf;
     }
     if (v->context > 0) t += "  ·  Context " + k_tokens(v->context);
-    t += "  ·  " + url();
+    t += "  ·  " + addr(v->srv);
     gtk_label_set_text(GTK_LABEL(v->status), t.c_str());
 }
 
@@ -549,12 +601,18 @@ void finish(View *v, const std::string &err) {
     }
     stream_final(v);
     think_done(v);
+    if (v->srv->openai && v->first_token && v->pieces > 1) {
+        double secs = (g_get_monotonic_time() - v->first_token) / 1e6;
+        if (secs > 0.05) v->speed = (v->pieces - 1) / secs;
+    }
+    v->first_token = 0;
+    v->pieces = 0;
     if (v->reader) {
         g_object_unref(v->reader);
         v->reader = nullptr;
     }
     g_clear_object(&v->cancel);
-    if (!v->answer.empty()) v->history.push_back({"assistant", v->answer, {}});
+    if (!v->answer.empty()) v->history.push_back({"assistant", v->answer, {}, {}});
     else if (!v->history.empty() && v->history.back().role == "user" && err.empty() && !v->stopped)
         gtk_box_append(GTK_BOX(answer_box(v)), note("(no answer)", "ollama-done"));
     if (v->stopped) gtk_box_append(GTK_BOX(answer_box(v)), note("Stopped.", "ollama-done"));
@@ -569,6 +627,52 @@ void finish(View *v, const std::string &err) {
 }
 
 void read_next(View *v);
+
+std::string error_text(JsonObject *o) {            // {"error": "…"} (Ollama) or {"error": {"message": "…"}} (OpenAI)
+    if (const char *er = jstr(o, "error")) return er;
+    if (const char *er = jstr(jobj(o, "error"), "message")) return er;
+    return "";
+}
+
+// One line of an OpenAI stream. "" = go on; else the error that ends it.
+std::string openai_line(View *v, const char *line) {
+    if (std::strncmp(line, "data:", 5) != 0) return "";   // empty lines, ": keep-alive", "event: …"
+    const char *data = line + 5;
+    while (*data == ' ') ++data;
+    if (!std::strcmp(data, "[DONE]")) {
+        v->got_done = true;
+        return "";
+    }
+    JsonParser *jp = json_parser_new();
+    std::string err;
+    if (json_parser_load_from_data(jp, data, -1, nullptr) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
+        JsonObject *o = json_node_get_object(json_parser_get_root(jp));
+        err = error_text(o);
+        if (json_object_has_member(o, "choices") && JSON_NODE_HOLDS_ARRAY(json_object_get_member(o, "choices"))) {
+            JsonArray *ch = json_object_get_array_member(o, "choices");
+            if (json_array_get_length(ch) > 0 && JSON_NODE_HOLDS_OBJECT(json_array_get_element(ch, 0))) {
+                JsonObject *d = jobj(json_array_get_object_element(ch, 0), "delta");
+                const char *think = jstr(d, "reasoning_content");
+                if (!think) think = jstr(d, "reasoning");
+                const char *text = jstr(d, "content");
+                if ((think && *think) || (text && *text)) {
+                    if (!v->first_token) v->first_token = g_get_monotonic_time();
+                    ++v->pieces;
+                }
+                if (think) think_delta(v, think);
+                if (text) content_delta(v, text);
+            }
+        }
+        if (JsonObject *u = jobj(o, "usage")) {      // the last piece (stream_options.include_usage)
+            gint64 ct = jint(u, "completion_tokens"), pt = jint(u, "prompt_tokens");
+            if (ct > 0) v->pieces = static_cast<int>(ct);
+            if (pt + ct > 0) v->context = pt + ct;
+        }
+    }
+    g_object_unref(jp);
+    if (!err.empty()) err = std::string(v->srv->name) + ": " + err;
+    return err;
+}
 
 void on_line(GObject *src, GAsyncResult *res, gpointer p) {
     auto *v = static_cast<View *>(p);
@@ -586,7 +690,7 @@ void on_line(GObject *src, GAsyncResult *res, gpointer p) {
         std::string err;
         if (e && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED))
             err = std::string("The answer broke off: ") + e->message;
-        else if (!e && !v->got_done && !v->stopped)
+        else if (!e && !v->got_done && !v->stopped && !v->srv->openai)
             err = "The answer broke off (Ollama ended it).";
         g_clear_error(&e);
         finish(v, err);
@@ -595,6 +699,16 @@ void on_line(GObject *src, GAsyncResult *res, gpointer p) {
     if (v->discard) {
         g_free(line);
         read_next(v);                              // until the cancelled stream ends
+        return;
+    }
+    if (v->srv->openai) {                          // server-sent events: "data: {…}", "data: [DONE]", empty lines
+        std::string err = openai_line(v, line);
+        g_free(line);
+        if (!err.empty()) {
+            finish(v, err);
+            return;
+        }
+        read_next(v);
         return;
     }
     JsonParser *jp = json_parser_new();
@@ -637,7 +751,7 @@ std::string body_error(GInputStream *s) {          // {"error": "model 'x' not f
     std::string err;
     if (json_parser_load_from_data(jp, out.c_str(), static_cast<gssize>(out.size()), nullptr) &&
         JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp)))
-        if (const char *er = jstr(json_node_get_object(json_parser_get_root(jp)), "error")) err = er;
+        err = error_text(json_node_get_object(json_parser_get_root(jp)));
     g_object_unref(jp);
     return err;
 }
@@ -656,8 +770,8 @@ void on_sent(GObject *src, GAsyncResult *res, gpointer p) {
     }
     if (!s) {
         std::string err = e && g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? std::string()
-                        : std::string("Ollama does not answer at ") + url() + " (" + (e ? e->message : "?") +
-                          "). Is it running? (rc-service ollama start / systemctl start ollama)";
+                        : std::string(v->srv->name) + " does not answer at " + addr(v->srv) + " (" + (e ? e->message : "?") +
+                          (v->srv->openai ? "). Is the server running?" : "). Is it running? (rc-service ollama start / systemctl start ollama)");
         g_clear_error(&e);
         finish(v, err);
         return;
@@ -666,7 +780,9 @@ void on_sent(GObject *src, GAsyncResult *res, gpointer p) {
     if (code != SOUP_STATUS_OK) {
         std::string why = body_error(s);
         g_object_unref(s);
-        finish(v, "Ollama refused it (" + std::to_string(code) + ")" + (why.empty() ? "." : ": " + why));
+        if (why.empty() && (code == SOUP_STATUS_UNAUTHORIZED || code == SOUP_STATUS_FORBIDDEN))
+            why = std::string("an API key is needed (Settings → Services → ") + v->srv->name + ")";
+        finish(v, std::string(v->srv->name) + " refused it (" + std::to_string(code) + ")" + (why.empty() ? "." : ": " + why));
         return;
     }
     v->reader = g_data_input_stream_new(s);
@@ -681,6 +797,13 @@ void start_request(View *v) {
     json_builder_add_string_value(b, v->model.c_str());
     json_builder_set_member_name(b, "stream");
     json_builder_add_boolean_value(b, TRUE);
+    if (v->srv->openai) {                          // the counts of tokens in the last piece
+        json_builder_set_member_name(b, "stream_options");
+        json_builder_begin_object(b);
+        json_builder_set_member_name(b, "include_usage");
+        json_builder_add_boolean_value(b, TRUE);
+        json_builder_end_object(b);
+    }
     json_builder_set_member_name(b, "messages");
     json_builder_begin_array(b);
     for (const auto &m : v->history) {
@@ -688,6 +811,29 @@ void start_request(View *v) {
         json_builder_set_member_name(b, "role");
         json_builder_add_string_value(b, m.role.c_str());
         json_builder_set_member_name(b, "content");
+        if (v->srv->openai && !m.images.empty()) {  // OpenAI: the text and the pictures as parts of the content
+            json_builder_begin_array(b);
+            json_builder_begin_object(b);
+            json_builder_set_member_name(b, "type");
+            json_builder_add_string_value(b, "text");
+            json_builder_set_member_name(b, "text");
+            json_builder_add_string_value(b, m.content.c_str());
+            json_builder_end_object(b);
+            for (size_t i = 0; i < m.images.size(); ++i) {
+                json_builder_begin_object(b);
+                json_builder_set_member_name(b, "type");
+                json_builder_add_string_value(b, "image_url");
+                json_builder_set_member_name(b, "image_url");
+                json_builder_begin_object(b);
+                json_builder_set_member_name(b, "url");
+                json_builder_add_string_value(b, ("data:" + m.mimes[i] + ";base64," + m.images[i]).c_str());
+                json_builder_end_object(b);
+                json_builder_end_object(b);
+            }
+            json_builder_end_array(b);
+            json_builder_end_object(b);
+            continue;
+        }
         json_builder_add_string_value(b, m.content.c_str());
         if (!m.images.empty()) {
             json_builder_set_member_name(b, "images");
@@ -708,10 +854,10 @@ void start_request(View *v) {
     g_object_unref(g);
     g_object_unref(b);
 
-    SoupMessage *msg = soup_message_new("POST", (url() + "/api/chat").c_str());
+    SoupMessage *msg = request(v->srv, "POST", v->srv->openai ? "/v1/chat/completions" : "/api/chat");
     if (!msg) {
         g_free(body);
-        add_row(v, note("Not an address: " + url() + " (Settings → Services → Ollama).", "ollama-error"));
+        add_row(v, note("Not an address: " + addr(v->srv) + " (Settings → Services → " + v->srv->name + ").", "ollama-error"));
         return;
     }
     GBytes *bytes = g_bytes_new_take(body, len);
@@ -720,6 +866,8 @@ void start_request(View *v) {
     v->cancel = g_cancellable_new();
     v->got_done = false;
     v->stopped = false;
+    v->first_token = 0;
+    v->pieces = 0;
     v->turn = v->think = v->think_label = nullptr;
     set_busy(v, true, "Waiting for " + v->model + "… (a model that is not loaded yet takes a while)");
     ++v->pending;
@@ -768,7 +916,14 @@ void show_chips(View *v) {
 
 // The files into the message: text as its contents (in a code block with the file name), pictures as base64.
 // What cannot go (too big, not text) is said and left out.
-void pack_files(View *v, const std::vector<std::string> &files, std::string &text, std::vector<std::string> &images) {
+std::string picture_mime(const std::string &path) {
+    std::string e = path.substr(path.rfind('.') + 1);
+    for (char &c : e) c = static_cast<char>(g_ascii_tolower(c));
+    return e == "jpg" ? "image/jpeg" : "image/" + e;
+}
+
+void pack_files(View *v, const std::vector<std::string> &files, std::string &text, std::vector<std::string> &images,
+                std::vector<std::string> &mimes) {
     for (const auto &f : files) {
         gchar *data = nullptr;
         gsize len = 0;
@@ -789,6 +944,7 @@ void pack_files(View *v, const std::vector<std::string> &files, std::string &tex
             }
             gchar *b64 = g_base64_encode(reinterpret_cast<const guchar *>(data), len);
             images.push_back(b64);
+            mimes.push_back(picture_mime(f));
             g_free(b64);
             g_free(data);
             continue;
@@ -826,7 +982,8 @@ void send_message(View *v) {
     while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
     if (text.empty() && v->attach.empty()) return;
     if (v->model.empty()) {
-        add_row(v, note("No model: choose one in the head (or get one: ollama pull qwen3).", "ollama-error"));
+        add_row(v, note(v->srv->openai ? "No model: choose one in the head (the server has none loaded?)."
+                                       : "No model: choose one in the head (or get one: ollama pull qwen3).", "ollama-error"));
         return;
     }
     std::vector<std::string> files = v->attach;
@@ -835,8 +992,8 @@ void send_message(View *v) {
     gtk_text_buffer_set_text(buf, "", -1);
     v->turn = nullptr;
     add_row(v, user_bubble(text, files));
-    Msg m{"user", text, {}};
-    pack_files(v, files, m.content, m.images);
+    Msg m{"user", text, {}, {}};
+    pack_files(v, files, m.content, m.images, m.mimes);
     if (m.content.empty() && m.images.empty()) return;   // nothing of it could go
     v->history.push_back(std::move(m));
     start_request(v);
@@ -857,12 +1014,25 @@ void new_conversation(View *v) {
     }
     v->turn = v->think = v->think_label = nullptr;
     end_stream(v);
-    v->welcome = note("A model that runs on this computer (Ollama): nothing you write leaves it.\n"
+    v->welcome = note(std::string("A model that runs on this computer (") + v->srv->name + " at " + addr(v->srv) +
+                      "): nothing you write leaves it.\n"
                       "Copy (F5) in the other lister puts the selected files into the message: text files as their "
                       "contents, pictures for the models that see them. The model cannot open files or run anything itself.",
                       "ollama-welcome");
     gtk_box_append(GTK_BOX(v->list), v->welcome);
     update_status(v);
+    if (v->model.empty() && v->asked) {            // + after the server came up: its models again
+        ++v->pending;
+        load_models(v->srv, [v](const std::string &err) {
+            --v->pending;
+            if (v->dead) { release(v); return; }
+            if (!err.empty()) add_row(v, note(err, "ollama-error"));
+            else if (v->model.empty() && !v->srv->models.empty()) {
+                v->model = v->srv->models.front().name;
+                update_chip(v);
+            }
+        });
+    }
     if (gtk_widget_get_root(v->input)) gtk_widget_grab_focus(v->input);
 }
 
@@ -881,8 +1051,8 @@ void fill_models(View *v, GtkWidget *box, GtkWidget *pop, const std::string &err
     gtk_label_set_max_width_chars(GTK_LABEL(head), 50);
     gtk_box_append(GTK_BOX(box), head);
     if (!err.empty()) return;
-    if (g_models.empty()) {
-        GtkWidget *l = gtk_label_new("Ollama has no models yet. In a terminal: ollama pull qwen3");
+    if (v->srv->models.empty()) {
+        GtkWidget *l = gtk_label_new(v->srv->openai ? "The server has no models." : "Ollama has no models yet. In a terminal: ollama pull qwen3");
         gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
         gtk_box_append(GTK_BOX(box), l);
         return;
@@ -890,7 +1060,7 @@ void fill_models(View *v, GtkWidget *box, GtkWidget *pop, const std::string &err
     GtkWidget *list = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
-    for (const auto &m : g_models) {
+    for (const auto &m : v->srv->models) {
         GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
         GtkWidget *texts = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
         gtk_widget_set_hexpand(texts, TRUE);
@@ -916,12 +1086,562 @@ void fill_models(View *v, GtkWidget *box, GtkWidget *pop, const std::string &err
     g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox *l, GtkListBoxRow *row, gpointer pv) {
         auto *v = static_cast<View *>(pv);
         v->model = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "name"));
-        g_model = v->model;
-        if (g_save) g_save(v->model);
+        v->srv->model = v->model;
+        if (g_save) g_save(kind_of(v->srv), v->model);
         update_chip(v);
         gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(l), "popover")));
     }), v);
     gtk_box_append(GTK_BOX(box), list);
+}
+
+// ---- downloading a model: Ollama /api/pull, from its library (qwen3, llama3.2:3b …) or from Hugging Face ----
+
+// What was typed as Ollama wants it: a Hugging Face address (https://huggingface.co/USER/REPO, also of a .gguf file
+// in it) → hf.co/USER/REPO[:QUANT], the quantisation taken from the name of the file (…-Q4_K_M.gguf → Q4_K_M).
+std::string pull_name(std::string t) {
+    while (!t.empty() && (t.back() == ' ' || t.back() == '/' || t.back() == '\n')) t.pop_back();
+    while (!t.empty() && t.front() == ' ') t.erase(0, 1);
+    for (const char *pre : {"https://huggingface.co/", "http://huggingface.co/", "https://hf.co/", "huggingface.co/"})
+        if (t.rfind(pre, 0) == 0) {
+            t = "hf.co/" + t.substr(std::strlen(pre));
+            break;
+        }
+    if (t.rfind("hf.co/", 0) != 0) return t;
+    std::string rest = t.substr(6);
+    if (size_t q = rest.find('?'); q != std::string::npos) rest.resize(q);
+    std::vector<std::string> parts;
+    for (size_t a = 0; a <= rest.size();) {
+        size_t b = rest.find('/', a);
+        if (b == std::string::npos) b = rest.size();
+        if (b > a) parts.push_back(rest.substr(a, b - a));
+        a = b + 1;
+    }
+    if (parts.size() < 2) return t;
+    std::string name = "hf.co/" + parts[0] + "/" + parts[1];
+    if (parts[1].find(':') == std::string::npos && parts.size() > 2) {   // …/blob/main/Model-Q4_K_M.gguf
+        std::string file = parts.back();
+        std::string low = file;
+        for (char &c : low) c = static_cast<char>(g_ascii_tolower(c));
+        if (low.size() > 5 && low.compare(low.size() - 5, 5, ".gguf") == 0) {
+            file.resize(file.size() - 5);
+            size_t cut = file.find_last_of("-.");
+            if (cut != std::string::npos && cut + 1 < file.size()) name += ":" + file.substr(cut + 1);
+        }
+    }
+    return name;
+}
+
+// The row of the download may go with a new conversation: its parts are watched (weak pointers), forgotten at the end.
+void pull_watch(View *v, bool on) {
+    for (GtkWidget **w : {&v->pull_label, &v->pull_bar, &v->pull_btn})
+        if (*w) {
+            if (on) g_object_add_weak_pointer(G_OBJECT(*w), reinterpret_cast<gpointer *>(w));
+            else g_object_remove_weak_pointer(G_OBJECT(*w), reinterpret_cast<gpointer *>(w));
+        }
+}
+
+void pull_end(View *v) {
+    if (v->pull_reader) {
+        g_object_unref(v->pull_reader);
+        v->pull_reader = nullptr;
+    }
+    g_clear_object(&v->pull_cancel);
+    if (v->pull_btn) gtk_widget_set_visible(v->pull_btn, FALSE);
+    if (!v->pull_label || !v->pull_bar) {          // the row went with a new conversation: the result as a line
+        GtkWidget *l = note(v->pull_ok ? "Downloaded: " + v->pull_name + "." : v->pull_error.empty()
+                            ? "Download of " + v->pull_name + " cancelled." : v->pull_error,
+                            v->pull_ok ? "ollama-done" : "ollama-error");
+        pull_watch(v, false);
+        v->pull_label = v->pull_bar = v->pull_btn = nullptr;
+        add_row(v, l);
+    }
+    if (v->pull_ok) {
+        if (v->pull_label) {
+            gtk_label_set_text(GTK_LABEL(v->pull_label), ("Downloaded: " + v->pull_name + ". It is the model of this tab now.").c_str());
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(v->pull_bar), 1.0);
+        }
+        v->model = v->srv->model = v->pull_name;
+        if (g_save) g_save(kind_of(v->srv), v->model);
+        update_chip(v);
+        ++v->pending;
+        load_models(v->srv, [v](const std::string &) {
+            --v->pending;
+            if (v->dead) release(v);
+        });
+    } else if (v->pull_label) {
+        gtk_widget_set_visible(v->pull_bar, FALSE);
+        gtk_label_set_text(GTK_LABEL(v->pull_label), v->pull_error.empty() ? ("Download of " + v->pull_name + " cancelled.").c_str()
+                                                                           : v->pull_error.c_str());
+        gtk_widget_add_css_class(v->pull_label, v->pull_error.empty() ? "ollama-done" : "ollama-error");
+    }
+    pull_watch(v, false);
+    v->pull_label = v->pull_bar = v->pull_btn = nullptr;
+    scroll_down(v);
+}
+
+void pull_read(View *v);
+
+void pull_line(GObject *src, GAsyncResult *res, gpointer p) {
+    auto *v = static_cast<View *>(p);
+    GError *e = nullptr;
+    gsize n = 0;
+    char *line = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(src), res, &n, &e);
+    --v->pending;
+    if (v->dead) {
+        g_free(line);
+        g_clear_error(&e);
+        release(v);
+        return;
+    }
+    if (!line) {
+        if (e && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED) && v->pull_error.empty())
+            v->pull_error = std::string("The download broke off: ") + e->message;
+        else if (!e && !v->pull_ok && v->pull_error.empty())
+            v->pull_error = "The download broke off (Ollama ended it).";
+        g_clear_error(&e);
+        pull_end(v);
+        return;
+    }
+    JsonParser *jp = json_parser_new();
+    if (n > 0 && json_parser_load_from_data(jp, line, static_cast<gssize>(n), nullptr) &&
+        JSON_NODE_HOLDS_OBJECT(json_parser_get_root(jp))) {
+        JsonObject *o = json_node_get_object(json_parser_get_root(jp));
+        std::string er = error_text(o);
+        if (!er.empty()) v->pull_error = "Ollama cannot download " + v->pull_name + ": " + er;
+        const char *st = jstr(o, "status");
+        gint64 total = jint(o, "total"), done = jint(o, "completed");
+        if (st && !std::strcmp(st, "success")) v->pull_ok = true;
+        if (st && v->pull_label && v->pull_bar) {
+            std::string t = "Downloading " + v->pull_name + ": ";
+            if (total > 0) {
+                double f = std::clamp(static_cast<double>(done) / total, 0.0, 1.0);
+                gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(v->pull_bar), f);
+                char buf[96];
+                g_snprintf(buf, sizeof buf, "%.0f %%  (%s of %s)", f * 100, human_size(done).c_str(), human_size(total).c_str());
+                t += buf;
+            } else {
+                t += st;                           // "pulling manifest", "verifying sha256 digest", "writing manifest"
+                gtk_progress_bar_pulse(GTK_PROGRESS_BAR(v->pull_bar));
+            }
+            gtk_label_set_text(GTK_LABEL(v->pull_label), t.c_str());
+        }
+    }
+    g_object_unref(jp);
+    g_free(line);
+    if (!v->pull_error.empty()) {
+        pull_end(v);
+        return;
+    }
+    pull_read(v);
+}
+
+void pull_read(View *v) {
+    ++v->pending;
+    g_data_input_stream_read_line_async(v->pull_reader, G_PRIORITY_DEFAULT, v->pull_cancel, pull_line, v);
+}
+
+void start_pull(View *v, const std::string &typed) {
+    std::string name = pull_name(typed);
+    if (name.empty()) return;
+    if (v->pull_cancel) {
+        add_row(v, note("A model is being downloaded already: one at a time.", "ollama-error"));
+        return;
+    }
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "model");
+    json_builder_add_string_value(b, name.c_str());
+    json_builder_set_member_name(b, "stream");
+    json_builder_add_boolean_value(b, TRUE);
+    json_builder_end_object(b);
+    JsonGenerator *g = json_generator_new();
+    JsonNode *root = json_builder_get_root(b);
+    json_generator_set_root(g, root);
+    gsize len = 0;
+    gchar *body = json_generator_to_data(g, &len);
+    json_node_unref(root);
+    g_object_unref(g);
+    g_object_unref(b);
+    SoupMessage *msg = request(v->srv, "POST", "/api/pull");
+    if (!msg) {
+        g_free(body);
+        add_row(v, note("Not an address: " + addr(v->srv), "ollama-error"));
+        return;
+    }
+    GBytes *bytes = g_bytes_new_take(body, len);
+    soup_message_set_request_body_from_bytes(msg, "application/json", bytes);
+    g_bytes_unref(bytes);
+
+    // the row of the download in the conversation: the text, the bar, Cancel
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class(row, "ollama-pull");
+    GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    v->pull_label = note("Downloading " + name + "…", "ollama-pull-text");
+    gtk_widget_set_hexpand(v->pull_label, TRUE);
+    gtk_box_append(GTK_BOX(top), v->pull_label);
+    v->pull_btn = gtk_button_new_with_label("Cancel");
+    gtk_widget_set_valign(v->pull_btn, GTK_ALIGN_CENTER);
+    g_signal_connect(v->pull_btn, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        if (v->pull_cancel) g_cancellable_cancel(v->pull_cancel);
+    }), v);
+    gtk_box_append(GTK_BOX(top), v->pull_btn);
+    gtk_box_append(GTK_BOX(row), top);
+    v->pull_bar = gtk_progress_bar_new();
+    gtk_progress_bar_set_pulse_step(GTK_PROGRESS_BAR(v->pull_bar), 0.1);
+    gtk_box_append(GTK_BOX(row), v->pull_bar);
+    v->turn = nullptr;
+    add_row(v, row);
+    pull_watch(v, true);
+
+    v->pull_name = name;
+    v->pull_error.clear();
+    v->pull_ok = false;
+    v->pull_cancel = g_cancellable_new();
+    ++v->pending;
+    soup_session_send_async(session(), msg, G_PRIORITY_DEFAULT, v->pull_cancel, [](GObject *src, GAsyncResult *res, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        GError *e = nullptr;
+        GInputStream *s = soup_session_send_finish(SOUP_SESSION(src), res, &e);
+        SoupMessage *m = soup_session_get_async_result_message(SOUP_SESSION(src), res);
+        --v->pending;
+        if (v->dead) {
+            if (s) g_object_unref(s);
+            g_clear_error(&e);
+            release(v);
+            return;
+        }
+        if (!s) {
+            if (e && !g_error_matches(e, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+                v->pull_error = std::string("Ollama does not answer at ") + addr(v->srv) + " (" + e->message + ").";
+            g_clear_error(&e);
+            pull_end(v);
+            return;
+        }
+        if (soup_message_get_status(m) != SOUP_STATUS_OK) {
+            std::string why = body_error(s);
+            g_object_unref(s);
+            v->pull_error = "Ollama cannot download " + v->pull_name + (why.empty() ? "." : ": " + why);
+            pull_end(v);
+            return;
+        }
+        v->pull_reader = g_data_input_stream_new(s);
+        g_object_unref(s);
+        pull_read(v);
+    }, v);
+    g_object_unref(msg);
+}
+
+// ---- searching Hugging Face: its public API (no account), the GGUF models, most downloaded first; a card in the
+// conversation: a click on a model shows its quantisations with their sizes, a click on one downloads it ----
+
+using HfDone = void (*)(View *, GtkWidget *target, const std::string &id, JsonNode *root, const std::string &err);
+struct HfJob { View *v; GWeakRef target; std::string id; HfDone done; };
+
+// GET of a Hugging Face address; `done` only while the tab and `target` are still there.
+void hf_get(View *v, const std::string &address, GtkWidget *target, const std::string &id, HfDone done) {
+    SoupMessage *m = soup_message_new("GET", address.c_str());
+    if (!m) return;
+    auto *j = new HfJob{v, {}, id, done};
+    g_weak_ref_init(&j->target, target);
+    ++v->pending;
+    soup_session_send_and_read_async(session(), m, G_PRIORITY_DEFAULT, nullptr, [](GObject *src, GAsyncResult *res, gpointer d) {
+        auto *j = static_cast<HfJob *>(d);
+        View *v = j->v;
+        SoupMessage *msg = soup_session_get_async_result_message(SOUP_SESSION(src), res);
+        GError *e = nullptr;
+        GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(src), res, &e);
+        --v->pending;
+        auto *t = static_cast<GtkWidget *>(g_weak_ref_get(&j->target));
+        if (!v->dead && t) {
+            std::string err;
+            JsonParser *p = json_parser_new();
+            JsonNode *root = nullptr;
+            if (!body) {
+                err = std::string("Hugging Face does not answer (") + (e ? e->message : "?") + ").";
+            } else if (soup_message_get_status(msg) != SOUP_STATUS_OK) {
+                err = "Hugging Face answered " + std::to_string(soup_message_get_status(msg)) + ".";
+            } else {
+                gsize n = 0;
+                const char *data = static_cast<const char *>(g_bytes_get_data(body, &n));
+                if (json_parser_load_from_data(p, data, static_cast<gssize>(n), nullptr)) root = json_parser_get_root(p);
+                else err = "Hugging Face sent something unreadable.";
+            }
+            j->done(v, t, j->id, root, err);
+            g_object_unref(p);
+        }
+        if (t) g_object_unref(t);
+        if (body) g_bytes_unref(body);
+        g_clear_error(&e);
+        g_weak_ref_clear(&j->target);
+        delete j;
+        if (v->dead) release(v);
+    }, j);
+    g_object_unref(m);
+}
+
+std::string count_text(gint64 n) {                 // 950 · 12.3k · 1.4M
+    char buf[32];
+    if (n >= 1000000) g_snprintf(buf, sizeof buf, "%.1fM", n / 1e6);
+    else if (n >= 1000) g_snprintf(buf, sizeof buf, "%.1fk", n / 1e3);
+    else g_snprintf(buf, sizeof buf, "%" G_GINT64_FORMAT, n);
+    return buf;
+}
+
+// The quantisation of a GGUF file: "Qwen3-8B-Q4_K_M.gguf" → "Q4_K_M", "x-Q8_0-00001-of-00002.gguf" → "Q8_0" (*part:
+// the number of the part of a split model, 0 = not split). "" = not a model (mmproj: the eyes of a vision model).
+std::string quant_of(const std::string &path, int *part) {
+    *part = 0;
+    std::string f = path.substr(path.rfind('/') + 1), low = f;
+    for (char &c : low) c = static_cast<char>(g_ascii_tolower(c));
+    if (low.size() < 6 || low.compare(low.size() - 5, 5, ".gguf") != 0 || low.find("mmproj") != std::string::npos) return "";
+    f.resize(f.size() - 5);
+    // -00001-of-00003
+    if (f.size() > 15 && f.compare(f.size() - 9, 4, "-of-") == 0 && f[f.size() - 15] == '-') {
+        *part = std::atoi(f.c_str() + f.size() - 14);
+        f.resize(f.size() - 15);
+    }
+    size_t cut = f.find_last_of("-.");
+    std::string q = cut == std::string::npos ? f : f.substr(cut + 1);
+    if (q.empty() || !(q[0] == 'Q' || q[0] == 'q' || q[0] == 'I' || q[0] == 'i' || q[0] == 'F' || q[0] == 'f' ||
+                       q[0] == 'B' || q[0] == 'b')) {
+        size_t slash = path.rfind('/');                   // the quantisation as a folder: Q4_K_M/model-00001-of-2.gguf
+        if (slash != std::string::npos) {
+            size_t a = path.rfind('/', slash - 1);
+            q = path.substr(a == std::string::npos ? 0 : a + 1, slash - (a == std::string::npos ? 0 : a + 1));
+        }
+    }
+    return q;
+}
+
+void hf_files(View *v, GtkWidget *box, const std::string &id, JsonNode *root, const std::string &err) {
+    for (GtkWidget *c = gtk_widget_get_first_child(box); c;) {
+        GtkWidget *next = gtk_widget_get_next_sibling(c);
+        gtk_box_remove(GTK_BOX(box), c);
+        c = next;
+    }
+    // parts: of a split model (0 = one file); folder: in a subfolder of the repository (Ollama takes only the top)
+    struct Quant { std::string name; gint64 size = 0; int parts = 0; bool folder = false; };
+    std::vector<Quant> quants;                               // in the order of their size
+    if (err.empty() && root && JSON_NODE_HOLDS_OBJECT(root)) {
+        JsonObject *o = json_node_get_object(root);
+        if (json_object_has_member(o, "siblings") && JSON_NODE_HOLDS_ARRAY(json_object_get_member(o, "siblings"))) {
+            JsonArray *a = json_object_get_array_member(o, "siblings");
+            for (guint i = 0; i < json_array_get_length(a); ++i) {
+                JsonNode *en = json_array_get_element(a, i);
+                if (!JSON_NODE_HOLDS_OBJECT(en)) continue;
+                JsonObject *f = json_node_get_object(en);
+                const char *name = jstr(f, "rfilename");
+                int part = 0;
+                std::string q = name ? quant_of(name, &part) : "";
+                if (q.empty()) continue;
+                gint64 size = jint(f, "size");
+                bool folder = std::strchr(name, '/') != nullptr;
+                auto it = std::find_if(quants.begin(), quants.end(), [&q](const Quant &x) { return x.name == q; });
+                if (it != quants.end() && it->folder && !folder && part == 0) {   // the same at the top: that one
+                    *it = {q, size, 0, false};
+                    continue;
+                }
+                if (it == quants.end()) quants.push_back({q, size, part > 0 ? 1 : 0, folder});
+                else if (part > 0) {                     // the parts of a split model together
+                    it->size += size;
+                    ++it->parts;
+                }
+            }
+        }
+    }
+    std::sort(quants.begin(), quants.end(), [](const Quant &a, const Quant &b) { return a.size < b.size; });
+    bool any_split = false, any_whole = false;
+    if (!err.empty() || quants.empty()) {
+        gtk_box_append(GTK_BOX(box), note(!err.empty() ? err : "No GGUF files here (Ollama needs a GGUF model).",
+                                          !err.empty() ? "ollama-error" : "ollama-done"));
+        return;
+    }
+    GtkWidget *flow = gtk_flow_box_new();
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(flow), GTK_SELECTION_NONE);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(flow), 6);
+    gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(flow), 4);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(flow), 4);
+    for (const auto &[q, size, parts, folder] : quants) {
+        std::string label = q + (size > 0 ? "  ·  " + human_size(size) : std::string());
+        GtkWidget *b = gtk_button_new_with_label(label.c_str());
+        gtk_widget_add_css_class(b, "ollama-hf-quant");
+        if (parts > 0 || folder) {                 // Ollama cannot pull a split model, nor one in a subfolder
+            any_split = true;
+            gtk_widget_set_sensitive(b, FALSE);
+            gtk_widget_set_tooltip_text(b, parts > 0 ? ("Split into " + std::to_string(parts) + " files: Ollama cannot download it").c_str()
+                                                     : "In a subfolder of the repository: Ollama takes only the files at its top");
+            gtk_flow_box_append(GTK_FLOW_BOX(flow), b);
+            continue;
+        }
+        any_whole = true;
+        gtk_widget_set_tooltip_text(b, ("Download hf.co/" + id + ":" + q + " into Ollama").c_str());
+        g_object_set_data_full(G_OBJECT(b), "name", g_strdup(("hf.co/" + id + ":" + q).c_str()), g_free);
+        g_signal_connect(b, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+            start_pull(static_cast<View *>(p), static_cast<const char *>(g_object_get_data(G_OBJECT(b), "name")));
+        }), v);
+        gtk_flow_box_append(GTK_FLOW_BOX(flow), b);
+    }
+    gtk_box_append(GTK_BOX(box), flow);
+    if (any_split)
+        gtk_box_append(GTK_BOX(box), note(any_whole ? "The grey ones are split into several files or lie in a subfolder: "
+                                                      "Ollama cannot download those."
+                                                    : "All of them are split into several files or lie in subfolders: Ollama "
+                                                      "cannot download this model. "
+                                                      "Try another repository of it (bartowski, lmstudio-community …).",
+                                          "ollama-error"));
+    GtkWidget *hint = note("Smaller = faster and less memory, bigger (Q6, Q8) = closer to the original. Q4_K_M is "
+                           "a good start; the model should fit into the memory of the graphics card.", "ollama-model-desc");
+    gtk_box_append(GTK_BOX(box), hint);
+    scroll_down(v);
+}
+
+void hf_results(View *v, GtkWidget *card, const std::string &query, JsonNode *root, const std::string &err) {
+    GtkWidget *head = gtk_widget_get_first_child(card);
+    if (!err.empty()) {
+        gtk_label_set_text(GTK_LABEL(head), err.c_str());
+        gtk_widget_add_css_class(head, "ollama-error");
+        return;
+    }
+    JsonArray *a = root && JSON_NODE_HOLDS_ARRAY(root) ? json_node_get_array(root) : nullptr;
+    guint n = a ? json_array_get_length(a) : 0;
+    gtk_label_set_text(GTK_LABEL(head), (n == 0 ? "Hugging Face: no GGUF models for “" + query + "”."
+                                                : "Hugging Face: GGUF models for “" + query + "”, most downloaded first. "
+                                                  "A click shows the sizes.").c_str());
+    if (n == 0) return;
+    GtkWidget *list = gtk_list_box_new();
+    gtk_widget_add_css_class(list, "ollama-hf-list");
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
+    gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(list), TRUE);
+    for (guint i = 0; i < n; ++i) {
+        JsonNode *en = json_array_get_element(a, i);
+        if (!JSON_NODE_HOLDS_OBJECT(en)) continue;
+        JsonObject *m = json_node_get_object(en);
+        const char *id = jstr(m, "id");
+        if (!id) id = jstr(m, "modelId");
+        if (!id) continue;
+        GtkWidget *item = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        GtkWidget *name = gtk_label_new(id);
+        gtk_label_set_xalign(GTK_LABEL(name), 0.0f);
+        gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_widget_set_hexpand(name, TRUE);
+        gtk_box_append(GTK_BOX(line), name);
+        std::string stats = count_text(jint(m, "downloads")) + " downloads   ♥ " + count_text(jint(m, "likes"));
+        GtkWidget *st = gtk_label_new(stats.c_str());
+        gtk_widget_add_css_class(st, "dim-label");
+        gtk_widget_add_css_class(st, "ollama-model-desc");
+        gtk_box_append(GTK_BOX(line), st);
+        gtk_box_append(GTK_BOX(item), line);
+        GtkWidget *files = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);   // its quantisations, after a click
+        gtk_widget_add_css_class(files, "ollama-hf-files");
+        gtk_widget_set_visible(files, FALSE);
+        gtk_box_append(GTK_BOX(item), files);
+        gtk_list_box_append(GTK_LIST_BOX(list), item);
+        GtkWidget *row = gtk_widget_get_parent(item);
+        g_object_set_data_full(G_OBJECT(row), "id", g_strdup(id), g_free);
+        g_object_set_data(G_OBJECT(row), "files", files);
+    }
+    g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox *, GtkListBoxRow *row, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        auto *files = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(row), "files"));
+        std::string id = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "id"));
+        bool show = !gtk_widget_get_visible(files);
+        gtk_widget_set_visible(files, show);
+        if (!show || gtk_widget_get_first_child(files)) return;   // read once
+        gtk_box_append(GTK_BOX(files), note("Reading its files…", "ollama-done"));
+        hf_get(v, "https://huggingface.co/api/models/" + id + "?blobs=true", files, id, hf_files);
+    }), v);
+    gtk_box_append(GTK_BOX(card), list);
+    scroll_down(v);
+}
+
+void hf_search(View *v, const std::string &query) {
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(card, "ollama-pull");
+    gtk_box_append(GTK_BOX(card), note("Searching Hugging Face for “" + query + "”…", "ollama-pull-text"));
+    v->turn = nullptr;
+    add_row(v, card);
+    gchar *q = g_uri_escape_string(query.c_str(), nullptr, FALSE);
+    hf_get(v, std::string("https://huggingface.co/api/models?filter=gguf&sort=downloads&direction=-1&limit=20&search=") + q,
+           card, query, hf_results);
+    g_free(q);
+}
+
+// What was typed: an address or NAME:TAG / USER/REPO is downloaded, plain words are searched for on Hugging Face.
+bool looks_like_model(const std::string &t) {
+    return t.find_first_of("/:") != std::string::npos;
+}
+
+// The bottom of the choice of the model: Ollama: a field to download one; Radiance: where its models come from.
+GtkWidget *download_part(View *v, GtkWidget *pop) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class(box, "ollama-download");
+    GtkWidget *head = gtk_label_new(v->srv->openai ? "More models" : "Download a model");
+    gtk_widget_add_css_class(head, "dim-label");
+    gtk_label_set_xalign(GTK_LABEL(head), 0.0f);
+    gtk_box_append(GTK_BOX(box), head);
+    if (v->srv->openai) {
+        GtkWidget *l = gtk_label_new("The models of this server are set in its own configuration. radiance: "
+                                     "model: ORG/REPO in radiance.yaml downloads it from Hugging Face "
+                                     "(or rad-convert packs a GGUF into .rad); then start the server again.");
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(l), 50);
+        gtk_widget_add_css_class(l, "ollama-model-desc");
+        gtk_box_append(GTK_BOX(box), l);
+        return box;
+    }
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *e = gtk_entry_new();
+    gtk_widget_set_hexpand(e, TRUE);
+    gtk_editable_set_width_chars(GTK_EDITABLE(e), 34);
+    gtk_entry_set_placeholder_text(GTK_ENTRY(e), "search Hugging Face · qwen3:8b · a Hugging Face link");
+    gtk_widget_set_tooltip_text(e, "Words (qwen, gemma coder …): Search looks for GGUF models on Hugging Face (also Enter).\n"
+                                   "Download: a model of the Ollama library (qwen3, gemma3:12b …), or one of Hugging Face: "
+                                   "hf.co/USER/REPO:Q4_K_M, or simply the address of its page or of its .gguf file "
+                                   "(with / or : Enter downloads it).");
+    GtkWidget *find = gtk_button_new_with_label("Search");
+    gtk_widget_set_tooltip_text(find, "Search Hugging Face for GGUF models");
+    g_object_set_data(G_OBJECT(find), "entry", e);
+    g_object_set_data(G_OBJECT(find), "popover", pop);
+    auto search = +[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        auto *e = GTK_WIDGET(g_object_get_data(G_OBJECT(w), "entry"));
+        std::string t = gtk_editable_get_text(GTK_EDITABLE(e));
+        while (!t.empty() && t.back() == ' ') t.pop_back();
+        while (!t.empty() && t.front() == ' ') t.erase(0, 1);
+        if (t.empty()) return;
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(w), "popover")));
+        hf_search(v, t);
+    };
+    g_signal_connect(find, "clicked", G_CALLBACK(search), v);
+    GtkWidget *go = gtk_button_new_with_label("Download");
+    g_object_set_data(G_OBJECT(go), "entry", e);
+    g_object_set_data(G_OBJECT(go), "popover", pop);
+    auto start = +[](GtkWidget *w, gpointer p) {
+        auto *v = static_cast<View *>(p);
+        auto *e = GTK_WIDGET(g_object_get_data(G_OBJECT(w), "entry"));
+        std::string t = gtk_editable_get_text(GTK_EDITABLE(e));
+        if (pull_name(t).empty()) return;
+        gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(w), "popover")));
+        start_pull(v, t);
+    };
+    g_signal_connect(go, "clicked", G_CALLBACK(start), v);
+    g_object_set_data(G_OBJECT(e), "entry", e);
+    g_object_set_data(G_OBJECT(e), "popover", pop);
+    g_object_set_data(G_OBJECT(e), "start", reinterpret_cast<gpointer>(start));
+    g_object_set_data(G_OBJECT(e), "search", reinterpret_cast<gpointer>(search));
+    g_signal_connect(e, "activate", G_CALLBACK(+[](GtkEntry *e, gpointer p) {
+        std::string t = gtk_editable_get_text(GTK_EDITABLE(e));
+        auto f = reinterpret_cast<void (*)(GtkWidget *, gpointer)>(g_object_get_data(G_OBJECT(e), looks_like_model(t) ? "start" : "search"));
+        f(GTK_WIDGET(e), p);
+    }), v);
+    gtk_box_append(GTK_BOX(row), e);
+    gtk_box_append(GTK_BOX(row), find);
+    gtk_box_append(GTK_BOX(row), go);
+    gtk_box_append(GTK_BOX(box), row);
+    return box;
 }
 
 void show_models(View *v, GtkWidget *button) {
@@ -931,15 +1651,23 @@ void show_models(View *v, GtkWidget *button) {
     g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover *p, gpointer) {
         g_idle_add_once([](gpointer w) { gtk_widget_unparent(GTK_WIDGET(w)); g_object_unref(w); }, g_object_ref(p));
     }), nullptr);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_popover_set_child(GTK_POPOVER(pop), box);
-    fill_models(v, box, pop, g_models_known ? "" : "Asking Ollama…");
+    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);   // the models (filled again when they come)
+    gtk_box_append(GTK_BOX(outer), box);
+    gtk_box_append(GTK_BOX(outer), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    gtk_box_append(GTK_BOX(outer), download_part(v, pop));
+    gtk_popover_set_child(GTK_POPOVER(pop), outer);
+    fill_models(v, box, pop, v->srv->known ? "" : std::string("Asking ") + v->srv->name + "…");
     gtk_popover_popup(GTK_POPOVER(pop));
-    // the list again (a model pulled meanwhile); the popover may be closed by then
+    // the list again (a model pulled meanwhile); the popover may be closed by then. The same models: left as they
+    // are (a list taken away under the mouse confused the focus of the popover)
+    std::vector<std::string> shown;
+    if (v->srv->known)
+        for (const auto &m : v->srv->models) shown.push_back(m.name);
     GWeakRef *weak = g_new0(GWeakRef, 1);
     g_weak_ref_init(weak, box);
     ++v->pending;
-    load_models([v, weak, pop](const std::string &err) {
+    load_models(v->srv, [v, weak, pop, shown](const std::string &err) {
         --v->pending;
         GtkWidget *box = GTK_WIDGET(g_weak_ref_get(weak));
         g_weak_ref_clear(weak);
@@ -949,8 +1677,14 @@ void show_models(View *v, GtkWidget *button) {
             release(v);
             return;
         }
+        std::vector<std::string> now;
+        for (const auto &m : v->srv->models) now.push_back(m.name);
+        if (v->model.empty() && !now.empty()) {    // the server came up after the tab opened
+            v->model = now.front();
+            update_chip(v);
+        }
         if (box) {
-            fill_models(v, box, pop, err);
+            if (!err.empty() || now != shown || shown.empty()) fill_models(v, box, pop, err);
             g_object_unref(box);
         }
     });
@@ -1042,6 +1776,9 @@ void on_destroy(GtkWidget *, gpointer p) {
     auto *v = static_cast<View *>(p);
     v->dead = true;
     if (v->cancel) g_cancellable_cancel(v->cancel);
+    if (v->pull_cancel) g_cancellable_cancel(v->pull_cancel);
+    pull_watch(v, false);
+    v->pull_label = v->pull_bar = v->pull_btn = nullptr;
     if (v->listen) listen::abandon(v->listen);
     v->listen = nullptr;
     release(v);
@@ -1087,6 +1824,12 @@ void ensure_css() {
         "  font-size: 0.92em; box-shadow: none; }"
         ".ollama-head .ollama-chip-btn { min-height: 0; padding: 4px 10px; }"
         ".ollama-models list { background: none; }"
+        ".ollama-download { padding: 2px 4px; }"
+        ".ollama-hf-list { background: none; }"
+        ".ollama-hf-list row { padding: 5px 8px; border-radius: 6px; }"
+        ".ollama-hf-files { padding: 6px 0 4px 12px; }"
+        ".ollama-hf-quant { padding: 2px 10px; min-height: 0; font-size: 0.92em; }"
+        ".ollama-pull { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: alpha(currentColor, 0.06); }"
         ".ollama-models row { padding: 6px 10px; border-radius: 6px; }"
         ".ollama-model-desc { font-size: 0.85em; }"
         ".ollama-tick { color: @theme_selected_bg_color; font-weight: 700; }"
@@ -1113,16 +1856,19 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     ensure_css();
     auto *v = new View;
     v->panel = panel;
-    v->dir = pk.size() > std::strlen(kPrefix) + 1 ? pk.substr(std::strlen(kPrefix) + 1) : g_get_home_dir();
+    v->srv = server_of(pk);
+    if (!v->srv) v->srv = &g_srv[0];
+    size_t colon = pk.find(':');
+    v->dir = colon != std::string::npos && colon + 1 < pk.size() ? pk.substr(colon + 1) : g_get_home_dir();
     if (!g_file_test(v->dir.c_str(), G_FILE_TEST_IS_DIR)) v->dir = g_get_home_dir();
-    v->model = g_model;
+    v->model = v->srv->model;
     v->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(v->root, "ollama-root");   // main.cc gives it the font of the lists
 
     // the head: as high as the path line of the lister, where it stands
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_add_css_class(head, "ollama-head");
-    GtkWidget *name = gtk_label_new("Ollama");
+    GtkWidget *name = gtk_label_new(v->srv->name);
     gtk_widget_add_css_class(name, "ollama-name");
     gtk_box_append(GTK_BOX(head), name);
     v->title = gtk_label_new("");
@@ -1144,7 +1890,7 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     gtk_widget_add_css_class(v->model_btn, "ollama-chip-btn");
     gtk_widget_set_focusable(v->model_btn, FALSE);
     gtk_widget_set_valign(v->model_btn, GTK_ALIGN_CENTER);
-    gtk_widget_set_tooltip_text(v->model_btn, "The model of this tab (the models Ollama has)");
+    gtk_widget_set_tooltip_text(v->model_btn, (std::string("The model of this tab (the models ") + v->srv->name + " has)").c_str());
     g_signal_connect(v->model_btn, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
         show_models(static_cast<View *>(p), GTK_WIDGET(b));
     }), v);
@@ -1345,25 +2091,31 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
 
     // no model chosen yet: the first one Ollama has; Ollama not running: said at once
     ++v->pending;
-    load_models([v](const std::string &err) {
+    load_models(v->srv, [v](const std::string &err) {
         --v->pending;
         if (v->dead) { release(v); return; }
+        v->asked = true;
         if (!err.empty()) {
-            add_row(v, note(err + " Start it: rc-service ollama start (or systemctl start ollama); "
-                            "another address: Settings → Services → Ollama.", "ollama-error"));
+            add_row(v, note(err + (v->srv->openai
+                ? std::string(" Start the server (radiance: radiance --config radiance.yaml, or its docker compose); "
+                              "another address or an API key: Settings → Services → Radiance.")
+                : std::string(" Start it: rc-service ollama start (or systemctl start ollama); "
+                              "another address: Settings → Services → Ollama.")), "ollama-error"));
             return;
         }
-        bool have = std::any_of(g_models.begin(), g_models.end(), [v](const Model &m) { return m.name == v->model; });
+        const auto &ms = v->srv->models;
+        bool have = std::any_of(ms.begin(), ms.end(), [v](const Model &m) { return m.name == v->model; });
         if (!have) {
-            v->model = g_models.empty() ? "" : g_models.front().name;
+            v->model = ms.empty() ? "" : ms.front().name;
             update_chip(v);
         }
-        if (g_models.empty())
-            add_row(v, note("Ollama has no models yet. In a terminal: ollama pull qwen3", "ollama-error"));
+        if (ms.empty())
+            add_row(v, note(v->srv->openai ? "The server has no models." : "Ollama has no models yet. In a terminal: ollama pull qwen3",
+                            "ollama-error"));
     });
 
     gchar *base = g_path_get_basename(v->dir.c_str());
-    panel->set_chat_title(std::string("Ollama · ") + base);
+    panel->set_chat_title(std::string(v->srv->name) + " · " + base);
     g_free(base);
     return v->root;
 }
@@ -1377,10 +2129,20 @@ void add_files(FilePanel *tab, const std::vector<std::string> &paths, GtkWindow 
     if (gtk_widget_get_root(v->input)) gtk_widget_grab_focus(v->input);
 }
 
-void check(std::function<void(const std::string &, const std::string &)> done) {
-    SoupMessage *msg = soup_message_new("GET", (url() + "/api/version").c_str());
+void check(Kind k, std::function<void(const std::string &, const std::string &)> done) {
+    Server *sv = &srv(k);
+    if (sv->openai) {                              // the OpenAI API has no version: the models will do
+        load_models(sv, [sv, done](const std::string &err) {
+            if (!done) return;
+            if (!err.empty()) done("", err);
+            else done("A server with the OpenAI API answers at " + addr(sv) + ": " + std::to_string(sv->models.size()) +
+                      (sv->models.size() == 1 ? " model" : " models"), "");
+        });
+        return;
+    }
+    SoupMessage *msg = request(sv, "GET", "/api/version");
     if (!msg) {
-        if (done) done("", "Not an address: " + url());
+        if (done) done("", "Not an address: " + addr(sv));
         return;
     }
     auto *cb = new std::function<void(const std::string &, const std::string &)>(std::move(done));
@@ -1388,9 +2150,9 @@ void check(std::function<void(const std::string &, const std::string &)> done) {
         auto *cb = static_cast<std::function<void(const std::string &, const std::string &)> *>(d);
         GError *e = nullptr;
         GBytes *body = soup_session_send_and_read_finish(SOUP_SESSION(src), res, &e);
-        std::string version, err;
+        std::string version, err, at = addr(&g_srv[0]);
         if (!body) {
-            err = std::string("No answer at ") + url() + ": " + (e ? e->message : "?");
+            err = "No answer at " + at + ": " + (e ? e->message : "?");
         } else {
             JsonParser *p = json_parser_new();
             gsize n = 0;
@@ -1398,12 +2160,12 @@ void check(std::function<void(const std::string &, const std::string &)> done) {
             if (json_parser_load_from_data(p, data, static_cast<gssize>(n), nullptr) &&
                 JSON_NODE_HOLDS_OBJECT(json_parser_get_root(p)))
                 if (const char *s = jstr(json_node_get_object(json_parser_get_root(p)), "version")) version = s;
-            if (version.empty()) err = "Something answers at " + url() + ", but it is not Ollama.";
+            if (version.empty()) err = "Something answers at " + at + ", but it is not Ollama.";
             g_object_unref(p);
             g_bytes_unref(body);
         }
         g_clear_error(&e);
-        if (*cb) (*cb)(version, err);
+        if (*cb) (*cb)(version.empty() ? "" : "Ollama " + version + " answers at " + at, err);
         delete cb;
     }, cb);
     g_object_unref(msg);

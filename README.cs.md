@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.277-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.278-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -83,7 +83,7 @@ její knihovny); vypneš ji např. `-Dmpv=disabled`. Bez nich OpusFM funguje, je
 | `github` | záložka GitHub (tvoje repozitáře, hledání, klonování) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | záložka Torrents (Transmission přes RPC) | libsoup 3, json-glib ≥ 1.6 |
 | `claude` | záložka Claude (asistent pracující ve složce) | json-glib ≥ 1.6; program `claude` (Claude Code) |
-| `ollama` | záložka Ollama (místní model AI) | libsoup 3, json-glib ≥ 1.6; běžící server Ollama |
+| `ollama` | záložky Ollama a Radiance (místní model AI) | libsoup 3, json-glib ≥ 1.6; běžící server Ollama nebo server s OpenAI API |
 | `vte` | terminály v záložce listeru | VTE pro GTK 4 (`vte-2.91-gtk4`) |
 | `webkit` | HTML stránky živě v náhledu a v HTML vieweru | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat s posíláním souborů a hovory | toxcore (s toxav), PipeWire, libsoup 3, qrencode |
@@ -192,8 +192,8 @@ každým řádkem stojí tlačítko tvé lišty, které tu funkci má, stejně v
 funkce jsou nahoře (`~/.config/opusfm/palette-recent`). Tlačítka jde vypnout: Settings → Listers → Lists → *Command
 palette: show the buttons* (`palette_chips=0` v `[ui]`).
 
-**Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude, Ollama): každý je jen v jedné záložce; když ho otevřeš znovu,
-ukáže se jeho záložka v kterémkoli listeru (Claude, Ollama: jedna záložka pro každou složku). Složka
+**Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude, Ollama, Radiance): každý je jen v jedné záložce; když ho otevřeš znovu,
+ukáže se jeho záložka v kterémkoli listeru (Claude, Ollama, Radiance: jedna záložka pro každou složku). Složka
 otevřená nad modulem (tlačítko cesty, disk …) se otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings
 → General → Modules (*One tab per module*, *Folders open beside a module*). Settings jsou vždy jen v jedné záložce;
 webová stránka otevře pokaždé novou záložku; *Terminal Here* se otevře přes seznam téže záložky (viz
@@ -725,13 +725,26 @@ se píše (formátovaný Markdown, bloky kódu barevně s tlačítky kopírovat 
 Přemýšlení přemýšlivých modelů (qwen3, deepseek-r1 …) je sbalené pod řádkem *Thought for N s*. Enter odešle,
 Shift+Enter začne nový řádek, Esc (nebo tlačítko pauzy) odpověď zastaví, **+** začne novou konverzaci (drží se jen,
 dokud je záložka otevřená). **Model** se vybírá v hlavičce: modely, které Ollama má, s velikostí a kvantizací (nové:
-`ollama pull JMÉNO`); výběr platí i pro nové záložky. **F5** souborů z druhého listeru je vloží do další zprávy:
+`ollama pull JMÉNO`); výběr platí i pro nové záložky. **Download a model** dole v tom výběru stáhne nový s ukazatelem
+průběhu (Cancel ho zastaví): model z knihovny Ollamy (`qwen3`, `gemma3:12b` …) nebo GGUF model z **Hugging Face**
+(`hf.co/UŽIVATEL/REPO:Q4_K_M`, nebo prostě adresa jeho stránky či jeho souboru `.gguf`: kvantizace se vezme ze jména
+souboru); jakmile je stažený, stane se modelem záložky. Obyčejná slova tam (`qwen`, `gemma coder` …) **hledají na
+Hugging Face** (Search, nebo Enter): karta v záložce vypíše jeho GGUF modely, nejstahovanější první; klik na model
+ukáže jeho kvantizace s velikostmi (Q4_K_M · 4.9 GB …), klik na jednu z nich ji stáhne. **F5** souborů z druhého listeru je vloží do další zprávy:
 textové soubory (do 256 KB) jejich obsahem, obrázky (JPEG, PNG, WebP, GIF, BMP) jako obrázky pro modely, které vidí;
 klik na soubor nad polem ho vynechá. Model sám soubory neotevírá a nic nespouští. Stavový řádek ukazuje rychlost
 poslední odpovědi (tokeny/s) a kolik kontextu zabrala. Mikrofon (Ctrl+M) diktuje jako v záložce Claude.
 
 **Settings → Services → Ollama**: adresa serveru (prázdná = `http://127.0.0.1:11434`), Save a Check (která verze
 Ollamy tam odpovídá).
+
+**`radiance`** otevře stejnou záložku pro server s **OpenAI API** (`/v1/chat/completions`, `/v1/models`):
+[radiance](https://codeberg.org/StillDeadcode/radiance) (grafiky AMD a CPU), `llama-server` z llama.cpp, LM Studio,
+vLLM … (umí ho i Ollama, na `…:11434/v1`). Všechno funguje jako v záložce Ollama (modely serveru v hlavičce, F5,
+obrázky, přemýšlení, diktování); modely takového serveru se nastavují v jeho vlastní konfiguraci (radiance:
+`model: ORG/REPO` v `radiance.yaml` ho stáhne z Hugging Face). **Settings → Services → Radiance (OpenAI API)**:
+adresa (prázdná = `http://127.0.0.1:8000`; `/v1` na konci se vynechá) a API klíč, když ho server chce
+(`RADIANCE_API_KEY`; posílá se jako `Authorization: Bearer`, uložený v buttons.conf).
 
 ## Tox chat
 

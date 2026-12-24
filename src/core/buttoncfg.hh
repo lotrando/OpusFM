@@ -150,6 +150,7 @@ struct Config {
     // default; opus, sonnet, haiku …), the permissions ("" = ask, "acceptEdits" = edits without asking, "plan")
     std::string claude_path, claude_email, claude_model, claude_perm;
     std::string ollama_url, ollama_model;               // Ollama tab: the server ("" = 127.0.0.1:11434), the model of new tabs
+    std::string radiance_url, radiance_model, radiance_key;   // Radiance tab (OpenAI API): "" = 127.0.0.1:8000, the model, the API key
     std::string claude_effort;                          // Claude tab: --effort ("" = Claude's default; low … max)
     std::string voice_off;                          // "1": dictation (the microphones) off (Settings → Services → Speech)
     std::string voice_mode;                         // "end": written down when the recording stops; "" = after each sentence

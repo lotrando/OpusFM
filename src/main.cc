@@ -3119,57 +3119,82 @@ GtkWidget *build_services_page() {
     about_text(ac, cn);
     claude_show_status();
 
-    GenCard ol = shared(gen_card(P[0], "Ollama"));
-    GtkWidget *aol = about_card(ol);
-    static GtkWidget *ol_state = nullptr;
-    GtkWidget *ourl = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(ourl), "http://127.0.0.1:11434");
-    gtk_editable_set_text(GTK_EDITABLE(ourl), g_state.buttons.ollama_url.c_str());
-    gen_add(ol, entry_row("Address", ourl));
-    GtkWidget *orow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_append(GTK_BOX(orow), gtk_label_new(""));
-    GtkWidget *obtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    auto ol_check = [] {
-        if (!ol_state) return;
-        gtk_label_set_text(GTK_LABEL(ol_state), "Asking Ollama…");
-        ollamapane::check([](const std::string &version, const std::string &err) {
-            if (ol_state)
-                gtk_label_set_text(GTK_LABEL(ol_state), err.empty() ? ("Ollama " + version + " answers at " + ollamapane::url()).c_str()
-                                                                    : err.c_str());
+    // Ollama and Radiance (a server with the OpenAI API): the address (Radiance: an API key too), Save, Check
+    struct LocalAi { ollamapane::Kind kind; GtkWidget *url = nullptr, *key = nullptr, *state = nullptr; };
+    static LocalAi lai[2] = {{ollamapane::Kind::Ollama}, {ollamapane::Kind::Radiance}};
+    static void (*lai_check)(LocalAi *) = [](LocalAi *a) {
+        if (!a->state) return;
+        gtk_label_set_text(GTK_LABEL(a->state), "Asking the server…");
+        ollamapane::check(a->kind, [a](const std::string &what, const std::string &err) {
+            if (a->state) gtk_label_set_text(GTK_LABEL(a->state), err.empty() ? what.c_str() : err.c_str());
         });
     };
-    static void (*ol_check_f)() = ol_check;
-    GtkWidget *osave = gtk_button_new_with_label("Save");
-    g_signal_connect(osave, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer e) {
-        std::string u = gtk_editable_get_text(GTK_EDITABLE(e));
-        while (!u.empty() && (u.back() == '/' || u.back() == ' ')) u.pop_back();
-        g_state.buttons.ollama_url = u;
-        std::string err;
-        if (bcfg::save(g_state.buttons, &err)) settingsui::flash_saved(GTK_WIDGET(b));
-        ollamapane::set_config(g_state.buttons.ollama_url, g_state.buttons.ollama_model);
-        ol_check_f();
-    }), ourl);
-    GtkWidget *ocheck = gtk_button_new_with_label("Check");
-    g_signal_connect(ocheck, "clicked", G_CALLBACK(+[](GtkButton *, gpointer) { ol_check_f(); }), nullptr);
-    gtk_box_append(GTK_BOX(obtns), osave);
-    gtk_box_append(GTK_BOX(obtns), ocheck);
-    gtk_box_append(GTK_BOX(orow), obtns);
-    gen_add(ol, orow);
-    ol_state = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(ol_state), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(ol_state), TRUE);
-    g_object_add_weak_pointer(G_OBJECT(ol_state), reinterpret_cast<gpointer *>(&ol_state));
-    gen_add_field(ol, ol_state);
-    GtkWidget *on = gtk_label_new(ollamapane::available()
-        ? "The Ollama tab (the function \"ollama\") talks with a model that runs on this computer: nothing you write "
-          "leaves it. The model is chosen in the head of the tab (the models Ollama has; new ones: ollama pull NAME). "
-          "Copy (F5) puts the selected files into the message: text files as their contents, pictures for the models "
-          "that see them. The model cannot open files or run commands itself. The microphone (Ctrl+M) as in the Claude tab."
-        : "This OpusFM was built without Ollama (USE flag \"ollama\").");
-    gtk_label_set_xalign(GTK_LABEL(on), 0.0f);
-    gtk_label_set_wrap(GTK_LABEL(on), TRUE);
-    about_text(aol, on);
-    if (ollamapane::available()) ol_check();
+    for (LocalAi &a : lai) {
+        bool rad = a.kind == ollamapane::Kind::Radiance;
+        GenCard ol = shared(gen_card(P[0], rad ? "Radiance (OpenAI API)" : "Ollama"));
+        GtkWidget *aol = about_card(ol);
+        a.url = gtk_entry_new();
+        gtk_entry_set_placeholder_text(GTK_ENTRY(a.url), rad ? "http://127.0.0.1:8000" : "http://127.0.0.1:11434");
+        gtk_editable_set_text(GTK_EDITABLE(a.url), (rad ? g_state.buttons.radiance_url : g_state.buttons.ollama_url).c_str());
+        g_object_add_weak_pointer(G_OBJECT(a.url), reinterpret_cast<gpointer *>(&a.url));
+        gen_add(ol, entry_row("Address", a.url));
+        if (rad) {
+            a.key = gtk_password_entry_new();
+            gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(a.key), TRUE);
+            g_object_set(a.key, "placeholder-text", "empty = none (RADIANCE_API_KEY of the server)", nullptr);
+            gtk_editable_set_text(GTK_EDITABLE(a.key), g_state.buttons.radiance_key.c_str());
+            g_object_add_weak_pointer(G_OBJECT(a.key), reinterpret_cast<gpointer *>(&a.key));
+            gen_add(ol, entry_row("API key", a.key));
+        }
+        GtkWidget *orow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(orow), gtk_label_new(""));
+        GtkWidget *obtns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *osave = gtk_button_new_with_label("Save");
+        g_signal_connect(osave, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
+            auto *a = static_cast<LocalAi *>(p);
+            if (!a->url) return;
+            std::string u = gtk_editable_get_text(GTK_EDITABLE(a->url));
+            while (!u.empty() && (u.back() == '/' || u.back() == ' ')) u.pop_back();
+            auto &c = g_state.buttons;
+            if (a->kind == ollamapane::Kind::Radiance) {
+                c.radiance_url = u;
+                if (a->key) c.radiance_key = gtk_editable_get_text(GTK_EDITABLE(a->key));
+                ollamapane::set_config(a->kind, c.radiance_url, c.radiance_model, c.radiance_key);
+            } else {
+                c.ollama_url = u;
+                ollamapane::set_config(a->kind, c.ollama_url, c.ollama_model);
+            }
+            std::string err;
+            if (bcfg::save(c, &err)) settingsui::flash_saved(GTK_WIDGET(b));
+            lai_check(a);
+        }), &a);
+        GtkWidget *ocheck = gtk_button_new_with_label("Check");
+        g_signal_connect(ocheck, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) { lai_check(static_cast<LocalAi *>(p)); }), &a);
+        gtk_box_append(GTK_BOX(obtns), osave);
+        gtk_box_append(GTK_BOX(obtns), ocheck);
+        gtk_box_append(GTK_BOX(orow), obtns);
+        gen_add(ol, orow);
+        a.state = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(a.state), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(a.state), TRUE);
+        g_object_add_weak_pointer(G_OBJECT(a.state), reinterpret_cast<gpointer *>(&a.state));
+        gen_add_field(ol, a.state);
+        GtkWidget *on = gtk_label_new(!ollamapane::available()
+            ? "This OpusFM was built without Ollama and Radiance (USE flag \"ollama\")."
+            : rad
+            ? "The Radiance tab (the function \"radiance\") talks with a model of a server with the OpenAI API on this "
+              "computer: radiance (AMD GPUs, ROCm), llama-server of llama.cpp, LM Studio, vLLM … The model is chosen in "
+              "the head of the tab (the models the server has). The API key only when the server wants one. Everything "
+              "else as in the Ollama tab."
+            : "The Ollama tab (the function \"ollama\") talks with a model that runs on this computer: nothing you write "
+              "leaves it. The model is chosen in the head of the tab (the models Ollama has; new ones: ollama pull NAME). "
+              "Copy (F5) puts the selected files into the message: text files as their contents, pictures for the models "
+              "that see them. The model cannot open files or run commands itself. The microphone (Ctrl+M) as in the Claude tab.");
+        gtk_label_set_xalign(GTK_LABEL(on), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(on), TRUE);
+        about_text(aol, on);
+        if (ollamapane::available()) lai_check(&a);
+    }
     build_speech_card(shared(gen_card(P[0], "Speech (Whisper)")));
     g_object_unref(labs);                              // the widgets in them keep them
     g_object_unref(flds);
@@ -3699,7 +3724,7 @@ GtkWidget *build_general_pages(GtkWidget **listers_page, GtkWidget **look_page, 
         g_state.buttons.module_single = on ? "" : "0";
         std::string err;
         bcfg::save(g_state.buttons, &err);
-    }), "Tox, Torrents, GitHub, Apps (Claude, Ollama: one for each folder) in one tab only: opening a module again shows its tab"));
+    }), "Tox, Torrents, GitHub, Apps (Claude, Ollama, Radiance: one for each folder) in one tab only: opening a module again shows its tab"));
     gen_add(modules, tip(check("Folders open beside a module", g_state.buttons.module_path != "replace", [](bool on) {
         g_state.buttons.module_path = on ? "" : "replace";
         std::string err;
@@ -5699,6 +5724,7 @@ const Cmd kCommands[] = {
     {"torrents",       "Torrents of Transmission in a new tab (F5 of .torrent files into it adds them; Settings → Services)", nullptr},
     {"claude",         "Claude: an assistant in a new tab, working in the folder of the other lister (F5 adds files; Settings → Services)", nullptr},
     {"ollama",         "Ollama: a local AI model in a new tab, nothing leaves the computer (F5 puts files into the message; Settings → Services)", nullptr},
+    {"radiance",       "Radiance: a local AI model of a server with the OpenAI API (radiance, llama-server …) in a new tab (F5 puts files into the message; Settings → Services)", nullptr},
     {"github",         "Your GitHub repositories in a new tab (Enter clones one into the other lister; Settings → Services)", nullptr},
     {"git_pull",       "Git: pull (the repository of the active lister)", nullptr},
     {"git_push",       "Git: push (the repository of the active lister)", nullptr},
@@ -5797,7 +5823,7 @@ int cmd_group(const std::string &id) {
             {"view", "edit", "markdown", "html", "image", "play", "play_url", "player_stop", "youtube"},
             {"git_pull", "git_push", "git_commit", "git_log", "git_status", "git_diff", "git_publish", "github"},
             {"web", "web_clear", "connect", "connections", "ssh", "share_web", "tox", "torrents"},
-            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "ollama", "calculator", "notes", "as_root"},
+            {"terminal", "terminal_root", "cmdline", "script_sudo", "apps", "claude", "ollama", "radiance", "calculator", "notes", "as_root"},
             {"settings", "buttons_editor", "documentation", "shortcuts", "palette", "welcome", "report", "quit"},
         };
         for (size_t i = 0; i < ids.size(); ++i)
@@ -6763,10 +6789,12 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         std::string ck = claudepane::pk_for(dir);       // one Claude tab for each folder
         open_module(ck, [ck](const std::string &pk) { return pk == ck; });
     };
-    if (id == "ollama")    return [] {
+    if (id == "ollama" || id == "radiance") {
+        auto kind = id == "radiance" ? ollamapane::Kind::Radiance : ollamapane::Kind::Ollama;
+        return [kind] {
         if (!ollamapane::available()) {
-            fileops::show_message(active_panel().window(), "Ollama",
-                                  "This OpusFM was built without Ollama (USE flag \"ollama\", meson option -Dollama=enabled).");
+            fileops::show_message(active_panel().window(), kind == ollamapane::Kind::Radiance ? "Radiance" : "Ollama",
+                                  "This OpusFM was built without Ollama and Radiance (USE flag \"ollama\", meson option -Dollama=enabled).");
             return;
         }
         // like Claude: the tab in this lister, named after the folder of the other one (one tab for each folder)
@@ -6774,9 +6802,10 @@ std::function<void()> make_action(const bcfg::Func &f, std::string *why) {
         for (FilePanel *p : {&other_panel(), &active_panel()})
             if (!p->is_chat() && p->current_dir())
                 if (char *d = g_file_get_path(p->current_dir())) { dir = d; g_free(d); break; }
-        std::string ok = ollamapane::pk_for(dir);
+        std::string ok = ollamapane::pk_for(dir, kind);
         open_module(ok, [ok](const std::string &pk) { return pk == ok; });
-    };
+        };
+    }
     if (id == "torrents")  return [] {
         if (!torrentpane::available()) {
             fileops::show_message(active_panel().window(), "Torrents",
@@ -8419,9 +8448,11 @@ void on_app_activate(GtkApplication *app, gpointer) {
         claudepane::set_voice(early.claude_voice_model, early.claude_voice_lang);
         claudepane::set_voice_enabled(early.voice_off != "1");
         voice_mode_apply(early);
-        ollamapane::set_config(early.ollama_url, early.ollama_model);
-        ollamapane::on_choice([](const std::string &model) {
-            g_state.buttons.ollama_model = model;     // a model chosen in an Ollama tab: the default of new tabs
+        ollamapane::set_config(ollamapane::Kind::Ollama, early.ollama_url, early.ollama_model);
+        ollamapane::set_config(ollamapane::Kind::Radiance, early.radiance_url, early.radiance_model, early.radiance_key);
+        ollamapane::on_choice([](ollamapane::Kind k, const std::string &model) {
+            // a model chosen in an Ollama / Radiance tab: the default of new tabs
+            (k == ollamapane::Kind::Radiance ? g_state.buttons.radiance_model : g_state.buttons.ollama_model) = model;
             std::string err;
             bcfg::save(g_state.buttons, &err);
         });

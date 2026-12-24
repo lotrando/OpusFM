@@ -242,6 +242,14 @@ Settings → Player & YouTube shows the defaults.
 | `url` | the address of the Ollama server (empty = `http://127.0.0.1:11434`) |
 | `model` | the model of new tabs (empty = the first one Ollama has; a model chosen in a tab is kept here) |
 
+### [radiance] – the Radiance tab: a server with the OpenAI API (Settings → Services)
+
+| Key | Meaning |
+|---|---|
+| `url` | the address of the server (empty = `http://127.0.0.1:8000`) |
+| `model` | the model of new tabs (empty = the first one the server has) |
+| `key` | the API key, sent as `Authorization: Bearer` (empty = none) |
+
 ### [terminal] – terminals in a tab (Settings → Services → Terminal)
 
 | Key | Meaning |

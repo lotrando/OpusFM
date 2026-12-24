@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.277-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.278-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -83,7 +83,7 @@ libraries are found); switch one off with e.g. `-Dmpv=disabled`. Without them Op
 | `github` | GitHub tab (your repositories, search, clone) | libsoup 3, json-glib ≥ 1.6, git |
 | `torrent` | Torrents tab (Transmission over RPC) | libsoup 3, json-glib ≥ 1.6 |
 | `claude` | Claude tab (an assistant working in the folder) | json-glib ≥ 1.6; the `claude` program (Claude Code) |
-| `ollama` | Ollama tab (a local AI model) | libsoup 3, json-glib ≥ 1.6; a running Ollama server |
+| `ollama` | Ollama and Radiance tabs (a local AI model) | libsoup 3, json-glib ≥ 1.6; a running Ollama server or one with the OpenAI API |
 | `vte` | terminals in a tab of the lister | VTE for GTK 4 (`vte-2.91-gtk4`) |
 | `webkit` | HTML pages live in the preview and the HTML viewer | WebKitGTK 6 (`webkitgtk-6.0`) |
 | `tox` | Tox chat with file transfer and calls | toxcore (with toxav), PipeWire, libsoup 3, qrencode |
@@ -195,8 +195,8 @@ with two functions has a line for each click); the keyboard shortcut stands on t
 last come first (`~/.config/opusfm/palette-recent`). The buttons can be switched off: Settings → Listers → Lists →
 *Command palette: show the buttons* (`palette_chips=0` in `[ui]`).
 
-**Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude, Ollama): each is in one tab only; opening it again shows its tab
-in either lister (Claude, Ollama: one tab for each folder). A folder opened over a module (a path button, a
+**Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude, Ollama, Radiance): each is in one tab only; opening it again shows its tab
+in either lister (Claude, Ollama, Radiance: one tab for each folder). A folder opened over a module (a path button, a
 disk …) opens in a new tab, the module stays. Both can be changed in Settings → General → Modules (*One tab per
 module*, *Folders open beside a module*). Settings is always one tab only; a web page opens a new tab every time; *Terminal Here*
 opens over the list of the same tab (see [Terminal](#terminal-command-line-ssh)), other terminals in a new tab.
@@ -736,7 +736,13 @@ Markdown, code blocks coloured with the copy and save buttons) beside a round ma
 thinking of thinking models (qwen3, deepseek-r1 …) is folded under the line *Thought for N s*. Enter sends, Shift+Enter
 starts a new line, Esc (or the pause button) stops the answer, **+** starts a new conversation (it is kept only while the
 tab is open). The **model** is chosen in the head: the models Ollama has, with their size and quantisation (new ones:
-`ollama pull NAME`); the choice is kept for new tabs. **F5** of files of the other lister puts them into the next
+`ollama pull NAME`); the choice is kept for new tabs. **Download a model** at the bottom of that choice downloads a
+new one with a progress bar (Cancel stops it): a model of the Ollama library (`qwen3`, `gemma3:12b` …) or a GGUF model
+of **Hugging Face** (`hf.co/USER/REPO:Q4_K_M`, or simply the address of its page or of its `.gguf` file: the
+quantisation is taken from the file name); when it is there it becomes the model of the tab. Plain words there
+(`qwen`, `gemma coder` …) **search Hugging Face** (Search, or Enter): a card in the tab lists its GGUF models, most
+downloaded first; a click on one shows its quantisations with their sizes (Q4_K_M · 4.9 GB …), a click on one of them
+downloads it. **F5** of files of the other lister puts them into the next
 message: text files (up to 256 KB) as their contents, pictures (JPEG, PNG, WebP, GIF, BMP) as pictures for the models that
 see them; a click on a file above the field leaves it out. The model cannot open files or run anything itself. The
 status line shows the speed of the last answer (tokens/s) and how much of the context it took. The microphone (Ctrl+M)
@@ -744,6 +750,14 @@ dictates as in the Claude tab.
 
 **Settings → Services → Ollama**: the address of the server (empty = `http://127.0.0.1:11434`), Save and Check (which
 version of Ollama answers there).
+
+**`radiance`** opens the same tab for a server with the **OpenAI API** (`/v1/chat/completions`, `/v1/models`):
+[radiance](https://codeberg.org/StillDeadcode/radiance) (AMD GPUs and CPU), `llama-server` of llama.cpp, LM Studio,
+vLLM … (Ollama speaks it too, at `…:11434/v1`). Everything works as in the Ollama tab (the models of the server in the
+head, F5, pictures, thinking, dictation); the models of such a server are set in its own configuration (radiance:
+`model: ORG/REPO` in `radiance.yaml` downloads it from Hugging Face). **Settings → Services → Radiance (OpenAI API)**:
+the address (empty = `http://127.0.0.1:8000`; a `/v1` at the end is left out) and the API key when the server wants one
+(`RADIANCE_API_KEY`; sent as `Authorization: Bearer`, kept in buttons.conf).
 
 ## Tox chat
 

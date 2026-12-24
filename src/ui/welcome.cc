@@ -22,6 +22,22 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.278", {
+        {false, {"The Radiance tab (the function \"radiance\"): the same conversation as the Ollama tab with a server "
+                 "that speaks the OpenAI API on this computer: radiance (AMD graphics cards), llama-server of llama.cpp, "
+                 "LM Studio, vLLM … The models of the server in the head, F5, pictures, thinking, dictation "
+                 "(Settings → Services → Radiance: the address and an API key).",
+                 "Záložka Radiance (funkce \"radiance\"): stejné povídání jako v záložce Ollama, se serverem s OpenAI "
+                 "API na tomto počítači: radiance (grafiky AMD), llama-server z llama.cpp, LM Studio, vLLM … Modely "
+                 "serveru v hlavičce, F5, obrázky, přemýšlení, diktování (Settings → Services → Radiance: adresa a "
+                 "klíč API)."}},
+        {false, {"Ollama: Download a model at the bottom of the choice of models: from the Ollama library or a GGUF "
+                 "model of Hugging Face (hf.co/USER/REPO:Q4_K_M or the address of its page); plain words search Hugging "
+                 "Face and list its models with their sizes.",
+                 "Ollama: Download a model dole ve výběru modelů: z knihovny Ollamy nebo model GGUF z Hugging Face "
+                 "(hf.co/UŽIVATEL/REPO:Q4_K_M nebo adresa jeho stránky); obyčejná slova hledají na Hugging Face a "
+                 "vypíšou jeho modely i s velikostmi."}},
+    }},
     {"0.8.277", {
         {true, {"The Ollama tab (the function \"ollama\"): talk with an AI model that runs on this computer, nothing "
                 "leaves it. The model is chosen in the head; Copy (F5) puts files into the message, pictures too for the "
