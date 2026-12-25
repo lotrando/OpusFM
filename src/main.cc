@@ -2175,6 +2175,103 @@ bool set_magnet_handler(bool on, std::string *err) {
     return ok;
 }
 
+// ---- pictures, Markdown and text files of the system → the viewer of OpusFM (Settings → File types): what other
+// programs open (Firefox, Tox …, the "Open with" window of the desktop portal) without asking. Two places: the key
+// of each type in [Default Applications] of ~/.config/mimeapps.list (programs that open files themselves) and the
+// portal's own memory of the choice (the table desktop-used-apps of the permission store: the portal looks only
+// there for files, and asks until the same program was chosen 3 times). Only for this user, only when ticked.
+constexpr const char *kViewerDesktop = "org.example.OpusFM.viewer.desktop";
+constexpr const char *kViewerId = "org.example.OpusFM.viewer";   // the portal's name of it (without .desktop)
+
+enum class ViewerGroup { Pictures, Markdown, Text };
+
+const std::vector<const char *> &viewer_types(ViewerGroup g) {    // as in org.example.OpusFM.viewer.desktop
+    static const std::vector<const char *> pictures = {
+        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff", "image/svg+xml",
+        "image/x-icon", "image/vnd.microsoft.icon", "image/avif", "image/heif", "image/jxl", "image/x-tga",
+        "image/x-portable-anymap"};
+    static const std::vector<const char *> markdown = {"text/markdown", "text/x-markdown"};
+    static const std::vector<const char *> text = {
+        "text/plain", "text/x-log", "text/csv", "text/x-readme", "application/json", "application/xml", "text/xml",
+        "application/x-yaml", "application/toml", "text/x-python", "text/x-csrc", "text/x-chdr", "text/x-c++src",
+        "text/x-c++hdr", "application/x-shellscript"};
+    return g == ViewerGroup::Pictures ? pictures : g == ViewerGroup::Markdown ? markdown : text;
+}
+
+// Ticked = every type of the group goes to the viewer of OpusFM in mimeapps.list.
+bool viewer_is_ours(ViewerGroup g) {
+    GKeyFile *kf = g_key_file_new();
+    bool ours = g_key_file_load_from_file(kf, mimeapps_file().c_str(), G_KEY_FILE_NONE, nullptr);
+    for (const char *t : viewer_types(g)) {
+        gchar *v = ours ? g_key_file_get_string(kf, "Default Applications", t, nullptr) : nullptr;
+        ours = v && std::strstr(v, kViewerDesktop) == v;
+        g_free(v);
+        if (!ours) break;
+    }
+    g_key_file_free(kf);
+    return ours;
+}
+
+// The portal's memory for `type` (programs outside a sandbox, app id ""): on = OpusFM, chosen "3 of 3 times";
+// off = forgotten, but only when it is OpusFM (another program chosen there stays).
+void viewer_portal_choice(const char *type, bool on) {
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (!bus) return;
+    const char *name = "org.freedesktop.impl.portal.PermissionStore", *path = "/org/freedesktop/impl/portal/PermissionStore";
+    if (on) {
+        const char *perms[] = {kViewerId, "3", "3", nullptr};
+        GVariant *r = g_dbus_connection_call_sync(bus, name, path, name, "SetPermission",
+                                                  g_variant_new("(sbss^as)", "desktop-used-apps", TRUE, type, "", perms),
+                                                  nullptr, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr);
+        if (r) g_variant_unref(r);
+    } else {
+        bool ours = false;
+        if (GVariant *r = g_dbus_connection_call_sync(bus, name, path, name, "Lookup",
+                                                      g_variant_new("(ss)", "desktop-used-apps", type),
+                                                      G_VARIANT_TYPE("(a{sas}v)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr)) {
+            GVariant *apps = g_variant_get_child_value(r, 0);
+            const gchar **perms = nullptr;
+            if (g_variant_lookup(apps, "", "^a&s", &perms)) {
+                ours = perms && perms[0] && std::strcmp(perms[0], kViewerId) == 0;
+                g_free(perms);
+            }
+            g_variant_unref(apps);
+            g_variant_unref(r);
+        }
+        if (ours)
+            if (GVariant *r = g_dbus_connection_call_sync(bus, name, path, name, "DeletePermission",
+                                                          g_variant_new("(sss)", "desktop-used-apps", type, ""),
+                                                          nullptr, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, nullptr))
+                g_variant_unref(r);
+    }
+    g_object_unref(bus);
+}
+
+// on: other programs open the group's files in the viewer of OpusFM; off: our entries go away (what the system
+// had before applies again; a type set to another program meanwhile is left alone).
+bool set_viewer_handler(ViewerGroup g, bool on, std::string *err) {
+    GKeyFile *kf = g_key_file_new();
+    std::string file = mimeapps_file();
+    g_key_file_load_from_file(kf, file.c_str(), static_cast<GKeyFileFlags>(G_KEY_FILE_KEEP_COMMENTS |
+                                                                        G_KEY_FILE_KEEP_TRANSLATIONS), nullptr);
+    for (const char *t : viewer_types(g)) {
+        if (on) {
+            g_key_file_set_string(kf, "Default Applications", t, (std::string(kViewerDesktop) + ";").c_str());
+        } else {
+            gchar *v = g_key_file_get_string(kf, "Default Applications", t, nullptr);
+            if (v && std::strstr(v, kViewerDesktop) == v) g_key_file_remove_key(kf, "Default Applications", t, nullptr);
+            g_free(v);
+        }
+        viewer_portal_choice(t, on);
+    }
+    GError *e = nullptr;
+    bool ok = g_key_file_save_to_file(kf, file.c_str(), &e);
+    if (!ok && err) *err = e ? e->message : "?";
+    g_clear_error(&e);
+    g_key_file_free(kf);
+    return ok;
+}
+
 // The Transmission address and password for the torrents tab; the password comes from the keyring (read once,
 // `reload` = again after Settings → Services saved it).
 void torrent_server(bool reload) {
@@ -7988,7 +8085,37 @@ GtkWidget *build_filetypes_page() {
         return ok;
     };
     h.close = [] { close_settings_page(); };
-    return ftedit::build(h);
+    GtkWidget *editor = ftedit::build(h);
+
+    // Above the rules (they are for OpusFM itself): which files other programs open in OpusFM, without asking.
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *sys = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+    gtk_widget_set_margin_start(sys, 16);
+    gtk_widget_set_margin_end(sys, 16);
+    gtk_widget_set_margin_top(sys, 10);
+    gtk_widget_set_margin_bottom(sys, 4);
+    GtkWidget *lab = gtk_label_new("Other programs open in OpusFM:");
+    gtk_widget_set_tooltip_text(lab, "Files opened from Firefox, Tox … or the \"Open with\" window of the desktop go "
+                                     "straight to the viewer of OpusFM, without asking. Only for you; unticked, "
+                                     "what the system had before applies again.");
+    gtk_box_append(GTK_BOX(sys), lab);
+    static GtkWidget *sys_status = nullptr;
+    sys_status = gtk_label_new("");
+    struct Item { const char *text; ViewerGroup g; };
+    for (Item it : {Item{"Pictures", ViewerGroup::Pictures}, Item{"Markdown", ViewerGroup::Markdown},
+                    Item{"Text files", ViewerGroup::Text}}) {
+        ViewerGroup g = it.g;
+        gtk_box_append(GTK_BOX(sys), check(it.text, viewer_is_ours(g), [g](bool on) {
+            std::string err;
+            bool ok = set_viewer_handler(g, on, &err);
+            if (sys_status) gtk_label_set_text(GTK_LABEL(sys_status), ok ? "" : ("Cannot change ~/.config/mimeapps.list: " + err).c_str());
+        }));
+    }
+    gtk_box_append(GTK_BOX(sys), sys_status);
+    gtk_box_append(GTK_BOX(box), sys);
+    gtk_widget_set_vexpand(editor, TRUE);
+    gtk_box_append(GTK_BOX(box), editor);
+    return box;
 }
 
 

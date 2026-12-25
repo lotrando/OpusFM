@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=OpusFM image viewer
-Name[cs]=Prohlížeč obrázků OpusFM
-Comment=Shows pictures in the image viewer of OpusFM, without the file manager
-Comment[cs]=Zobrazí obrázky v prohlížeči OpusFM bez správce souborů
+Name=OpusFM viewer
+Name[cs]=Prohlížeč OpusFM
+Comment=Shows pictures, Markdown and text files in the viewers of OpusFM, without the file manager
+Comment[cs]=Zobrazí obrázky, Markdown a textové soubory v prohlížečích OpusFM bez správce souborů
 Exec=opusfm --view %F
 Icon=opusfm
 Terminal=false
 NoDisplay=true
-MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/x-icon;image/vnd.microsoft.icon;image/avif;image/heif;image/jxl;image/x-tga;image/x-portable-anymap;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/x-icon;image/vnd.microsoft.icon;image/avif;image/heif;image/jxl;image/x-tga;image/x-portable-anymap;text/markdown;text/x-markdown;text/plain;text/x-log;text/csv;text/x-readme;application/json;application/xml;text/xml;application/x-yaml;application/toml;text/x-python;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;application/x-shellscript;
 Categories=Graphics;Viewer;

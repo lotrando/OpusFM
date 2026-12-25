@@ -22,6 +22,18 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.279", {
+        {true, {"Hyprland: the Markdown viewer (README, manual, What's new …) shows the whole document again; it showed "
+                "only its first line.",
+                "Hyprland: prohlížeč Markdownu (README, manuál, Co je nového …) zase ukazuje celý dokument; ukazoval jen "
+                "jeho první řádek."}},
+        {false, {"Settings → File types → Other programs open in OpusFM: Pictures, Markdown, Text files. Files opened "
+                 "from Firefox, Tox … or the Open with window go straight to OpusFM, without asking.",
+                 "Settings → File types → Other programs open in OpusFM: obrázky, Markdown, textové soubory. Soubory "
+                 "otevřené z Firefoxu, Toxu … nebo z okna Otevřít pomocí jdou rovnou do OpusFM, bez ptaní."}},
+        {false, {"The system offers OpusFM (\"OpusFM viewer\") also for Markdown and text files, not only for pictures.",
+                 "Systém nabízí OpusFM („Prohlížeč OpusFM“) i pro Markdown a textové soubory, ne jen pro obrázky."}},
+    }},
     {"0.8.278", {
         {false, {"The Radiance tab (the function \"radiance\"): the same conversation as the Ollama tab with a server "
                  "that speaks the OpenAI API on this computer: radiance (AMD graphics cards), llama-server of llama.cpp, "

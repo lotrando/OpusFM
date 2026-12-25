@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.278-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.279-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -163,7 +163,9 @@ s ním upravuje `/etc/portage`.
 **Jen prohlížeč:** `opusfm --view SOUBOR…` (zkráceně `opusfm -v SOUBOR…`) otevře to, co pro ten soubor otevírá
 samotný OpusFM, bez správce souborů: obrázky v prohlížeči obrázků (s ostatními obrázky složky), Markdown v prohlížeči
 Markdownu, video a hudbu v přehrávači, cokoli jiného v prohlížeči textu. Systém nabízí OpusFM jako program pro
-obrázky („Prohlížeč obrázků OpusFM“): vyber ho jako výchozí a každý obrázek se otevře v něm.
+obrázky, Markdown a textové soubory („Prohlížeč OpusFM“). Aby je jiné programy (Firefox, Tox …) otevíraly v OpusFM
+bez ptaní, zaškrtni **Settings → File types → Other programs open in OpusFM: Pictures, Markdown, Text files** (jen pro
+tebe; po odškrtnutí platí zase to, co měl systém předtím).
 
 **Uvítání a co je nového:** první spuštění otevře uvítací okno (poděkování, pomoc, odkazy); po každé aktualizaci
 jednou ukáže, co je v té verzi nového (`welcome.conf` si pamatuje verzi a jazyk EN / CZ); starší verze rozbalí

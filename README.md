@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.278-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.279-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -163,7 +163,9 @@ settings (fugis-portage) edit `/etc/portage` with it.
 **Only the viewer:** `opusfm --view FILE…` (short `opusfm -v FILE…`) opens what OpusFM itself opens for the file,
 without the file manager: pictures in the image viewer (with the other pictures of the folder), Markdown in the
 Markdown viewer, video and music in the player, anything else in the text viewer. The system offers OpusFM as a
-program for pictures ("OpusFM image viewer"): choose it as the default one and every picture opens there.
+program for pictures, Markdown and text files ("OpusFM viewer"). To open them from other programs (Firefox, Tox …)
+in OpusFM without being asked, tick **Settings → File types → Other programs open in OpusFM: Pictures, Markdown,
+Text files** (only for you; unticked, what the system had before applies again).
 
 **Welcome and what's new:** the first start opens a welcome window (a thank you, help, links); after every update
 it shows what is new in that version, once (`welcome.conf` remembers the version and the language EN / CZ); the
