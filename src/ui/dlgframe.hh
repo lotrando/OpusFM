@@ -74,6 +74,9 @@ inline void header(GtkWindow *win, const char *title) {
             GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
             g_object_set_data(G_OBJECT(box), "dlgframe-wrap", GINT_TO_POINTER(1));
             gtk_box_append(GTK_BOX(box), bar);
+            // the content takes all the room under the title bar: a box gives a child that does not expand only its
+            // minimum height (a scrolled window: one line high, the Markdown viewer showed only its first line)
+            gtk_widget_set_vexpand(c, TRUE);
             gtk_box_append(GTK_BOX(box), c);
             g_object_set_data(G_OBJECT(w), "dlgframe-content", c);
             gtk_window_set_child(w, box);
