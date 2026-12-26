@@ -3,6 +3,8 @@
 
 #include "ollamapane.hh"
 
+#include "agenttools.hh"
+
 #include "claudepane.hh"       // dictation: the Whisper model and language of Settings → Services → Speech
 #include "emojibtn.hh"
 #include "filepanel.hh"
@@ -199,6 +201,8 @@ struct Msg {                                       // one message of the convers
     std::string role, content;
     std::vector<std::string> images;               // base64
     std::vector<std::string> mimes;                // of the images (the OpenAI API wants data: addresses)
+    std::vector<agenttools::Call> calls;           // an answer that calls tools
+    std::string call_id;                           // role "tool": the result of which call
 };
 
 struct View {
@@ -241,6 +245,16 @@ struct View {
     GtkWidget *pull_label = nullptr, *pull_bar = nullptr, *pull_btn = nullptr;
     std::string pull_name, pull_error;
     bool pull_ok = false;
+
+    // the agent (Radiance): the model calls tools, the results go back to it, until it answers
+    bool tools_on = true;
+    bool always = false;                           // writes, edits and commands without asking (this tab)
+    std::vector<agenttools::Call> calls;           // of the answer being written / being done
+    size_t call_i = 0;
+    int steps = 0;                                 // answers with tools to one question
+    bool in_tools = false;                         // the tools of an answer are being done
+    GtkWidget *ok_box = nullptr, *ok_row = nullptr;   // a question to the user (Yes / No / Always)
+    GtkWidget *tools_btn = nullptr;
 
     int pending = 0;                               // requests on the way (the View lives until they come back)
     bool dead = false;
@@ -584,8 +598,17 @@ void content_delta(View *v, std::string text) {
 
 // ---- talking to Ollama ----
 
+void start_request(View *v, bool fresh = true);
+void run_tools(View *v);
+
+bool agent(const View *v) { return v->srv->openai && v->tools_on; }
+
 void finish(View *v, const std::string &err) {
     if (v->discard) {                              // the conversation it belonged to is gone
+        v->calls.clear();
+        v->call_i = 0;
+        v->steps = 0;
+        v->in_tools = false;
         end_stream(v);
         if (v->reader) {
             g_object_unref(v->reader);
@@ -612,8 +635,23 @@ void finish(View *v, const std::string &err) {
         v->reader = nullptr;
     }
     g_clear_object(&v->cancel);
-    if (!v->answer.empty()) v->history.push_back({"assistant", v->answer, {}, {}});
-    else if (!v->history.empty() && v->history.back().role == "user" && err.empty() && !v->stopped)
+    if (err.empty() && !v->stopped && !v->calls.empty() && agent(v)) {   // the model wants tools: do them, then ask on
+        for (size_t i = 0; i < v->calls.size(); ++i)
+            if (v->calls[i].id.empty()) v->calls[i].id = "call_" + std::to_string(v->steps) + "_" + std::to_string(i);
+        Msg m{"assistant", v->answer, {}, {}, {}, {}};
+        m.calls = v->calls;
+        v->history.push_back(std::move(m));
+        v->answer.clear();
+        v->thought.clear();
+        v->in_think = false;
+        v->think = v->think_label = nullptr;
+        run_tools(v);
+        return;
+    }
+    v->calls.clear();
+    v->steps = 0;
+    if (!v->answer.empty()) v->history.push_back({"assistant", v->answer, {}, {}, {}, {}});
+    else if (!v->history.empty() && v->history.back().role != "assistant" && err.empty() && !v->stopped)
         gtk_box_append(GTK_BOX(answer_box(v)), note("(no answer)", "ollama-done"));
     if (v->stopped) gtk_box_append(GTK_BOX(answer_box(v)), note("Stopped.", "ollama-done"));
     if (!err.empty()) add_row(v, note(err, "ollama-error"));
@@ -624,6 +662,213 @@ void finish(View *v, const std::string &err) {
     v->turn = v->think = v->think_label = nullptr;
     set_busy(v, false);
     scroll_down(v);
+}
+
+// ---- the agent: the tools the model calls (agenttools.cc), one after another ----
+
+constexpr int kMaxSteps = 30;                      // answers with tools to one question
+constexpr size_t kContextChars = 70000;            // about 32k tokens of context without the room for the answer
+
+void end_tools(View *v, const std::string &why) {  // the agent ends without an answer of the model
+    v->calls.clear();
+    v->call_i = 0;
+    v->steps = 0;
+    v->in_tools = false;
+    v->ok_box = v->ok_row = nullptr;
+    g_clear_object(&v->cancel);
+    if (!why.empty() && v->turn) gtk_box_append(GTK_BOX(v->turn), note(why, "ollama-done"));
+    v->stopped = false;
+    v->turn = v->think = v->think_label = nullptr;
+    set_busy(v, false);
+    scroll_down(v);
+}
+
+void set_tool_label(GtkWidget *ex, const std::string &text) {
+    gtk_expander_set_label(GTK_EXPANDER(ex), text.c_str());
+    if (GtkWidget *l = gtk_expander_get_label_widget(GTK_EXPANDER(ex)); l && GTK_IS_LABEL(l)) {
+        gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END);
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+    }
+}
+
+GtkWidget *tool_row(View *v, const agenttools::Call &c) {   // → read_file(path=main.py)  ·  what it gave
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class(row, "ollama-tool");
+    GtkWidget *ex = gtk_expander_new("");
+    std::string label = "→ " + c.name + "(" + agenttools::short_args(c.args) + ")";
+    set_tool_label(ex, label);
+    gtk_widget_set_hexpand(ex, TRUE);
+    gtk_box_append(GTK_BOX(row), ex);
+    g_object_set_data(G_OBJECT(row), "ex", ex);
+    g_object_set_data_full(G_OBJECT(row), "label", g_strdup(label.c_str()), g_free);
+    gtk_box_append(GTK_BOX(answer_box(v)), row);
+    scroll_down(v);
+    return row;
+}
+
+void run_next(View *v);
+
+void call_done(View *v, GtkWidget *row, const std::string &result) {
+    if (v->discard) {                              // a new conversation meanwhile
+        v->discard = false;
+        end_tools(v, "");
+        return;
+    }
+    const agenttools::Call &c = v->calls[v->call_i];
+    size_t nl = result.find('\n');
+    std::string first = result.substr(0, nl);
+    int lines = static_cast<int>(std::count(result.begin(), result.end(), '\n')) + (result.empty() || result.back() == '\n' ? 0 : 1);
+    if (g_utf8_strlen(first.c_str(), -1) > 90) first = std::string(first.c_str(), static_cast<const char *>(g_utf8_offset_to_pointer(first.c_str(), 90))) + "…";
+    GtkWidget *ex = static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(row), "ex"));
+    const char *label = static_cast<const char *>(g_object_get_data(G_OBJECT(row), "label"));
+    set_tool_label(ex, std::string(label) + "  ·  " + first + (lines > 1 ? "  (" + std::to_string(lines) + " lines)" : ""));
+    std::string shown = result.size() > 8000 ? result.substr(0, 8000) : result;
+    GtkWidget *out = note(g_utf8_validate(shown.c_str(), -1, nullptr) ? shown : result.substr(0, 4000), "ollama-tool-out");
+    gtk_expander_set_child(GTK_EXPANDER(ex), out);
+    Msg m{"tool", result, {}, {}, {}, {}};
+    m.call_id = c.id;
+    v->history.push_back(std::move(m));
+    ++v->call_i;
+    run_next(v);
+}
+
+struct ToolJob { View *v; GtkWidget *row; agenttools::Call c; std::string dir, result; };
+
+void launch(View *v, GtkWidget *row) {             // in a thread: a search of a big tree, a command
+    auto *job = new ToolJob{v, GTK_WIDGET(g_object_ref(row)), v->calls[v->call_i], v->dir, {}};
+    set_busy(v, true, "Running " + job->c.name + "…");
+    ++v->pending;
+    GTask *t = g_task_new(nullptr, v->cancel, [](GObject *, GAsyncResult *res, gpointer) {
+        auto *job = static_cast<ToolJob *>(g_task_get_task_data(G_TASK(res)));
+        View *v = job->v;
+        --v->pending;
+        if (v->dead) release(v);
+        else call_done(v, job->row, job->result);
+    }, nullptr);
+    g_task_set_task_data(t, job, [](gpointer d) {
+        auto *j = static_cast<ToolJob *>(d);
+        g_object_unref(j->row);
+        delete j;
+    });
+    g_task_run_in_thread(t, [](GTask *t, gpointer, gpointer data, GCancellable *c) {
+        auto *job = static_cast<ToolJob *>(data);
+        job->result = agenttools::run(job->c, job->dir, c);
+        g_task_return_boolean(t, TRUE);
+    });
+    g_object_unref(t);
+}
+
+void answer_ok(View *v, int ans) {                 // 0 no, 1 yes, 2 always
+    if (!v->ok_box) return;
+    GtkWidget *row = v->ok_row;
+    gtk_box_remove(GTK_BOX(gtk_widget_get_parent(v->ok_box)), v->ok_box);
+    v->ok_box = v->ok_row = nullptr;
+    if (ans == 2) v->always = true;
+    if (ans == 0) {
+        call_done(v, row, v->stopped ? "Not done: the user stopped it."
+                                     : "The user refused it. Do not try it another way; ask them what they want.");
+        return;
+    }
+    launch(v, row);
+}
+
+void ask_ok(View *v, GtkWidget *row, const agenttools::Preview &pv) {   // the preview with Yes / No / Always
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_add_css_class(box, "ollama-ask");
+    gtk_box_append(GTK_BOX(box), note(pv.title, "ollama-ask-title"));
+    if (!pv.markup.empty()) {
+        GtkWidget *l = gtk_label_new(nullptr);
+        gtk_label_set_markup(GTK_LABEL(l), pv.markup.c_str());
+        gtk_label_set_xalign(GTK_LABEL(l), 0.0f);
+        gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+        gtk_widget_add_css_class(l, "ollama-ask-preview");
+        gtk_box_append(GTK_BOX(box), l);
+    }
+    GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    struct B { const char *label, *tip; int ans; };
+    for (const B &b : {B{"_Yes", "Do it", 1}, B{"_No", "Do not do it; the model hears that you refused", 0},
+                       B{"_Always", "Writing, editing and commands without asking until a new conversation", 2}}) {
+        GtkWidget *w = gtk_button_new_with_mnemonic(b.label);
+        gtk_widget_set_tooltip_text(w, b.tip);
+        if (b.ans == 1) gtk_widget_add_css_class(w, "suggested-action");
+        g_object_set_data(G_OBJECT(w), "ans", GINT_TO_POINTER(b.ans));
+        g_signal_connect(w, "clicked", G_CALLBACK(+[](GtkButton *w, gpointer p) {
+            answer_ok(static_cast<View *>(p), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "ans")));
+        }), v);
+        gtk_box_append(GTK_BOX(btns), w);
+    }
+    gtk_box_append(GTK_BOX(box), btns);
+    gtk_box_append(GTK_BOX(row), box);
+    v->ok_box = btns;
+    v->ok_row = row;
+    set_busy(v, true, "Waiting for your answer…");
+    scroll_down(v);
+}
+
+void run_next(View *v) {
+    if (v->call_i >= v->calls.size()) {            // all done: their results to the model
+        v->calls.clear();
+        v->call_i = 0;
+        v->in_tools = false;
+        g_clear_object(&v->cancel);
+        if (v->stopped) { end_tools(v, "Stopped."); return; }
+        if (++v->steps >= kMaxSteps) {
+            end_tools(v, "The model called tools " + std::to_string(kMaxSteps) + " times and is not done; stopped. Write to it to go on.");
+            return;
+        }
+        start_request(v, false);
+        return;
+    }
+    const agenttools::Call &c = v->calls[v->call_i];
+    GtkWidget *row = tool_row(v, c);
+    if (v->stopped) { call_done(v, row, "Not done: the user stopped it."); return; }
+    if (agenttools::needs_ok(c.name) && !v->always) {
+        agenttools::Preview pv = agenttools::preview(c, v->dir);
+        if (!pv.error.empty()) { call_done(v, row, pv.error); return; }
+        ask_ok(v, row, pv);
+        return;
+    }
+    launch(v, row);
+}
+
+void run_tools(View *v) {
+    v->in_tools = true;
+    v->call_i = 0;
+    v->cancel = g_cancellable_new();
+    run_next(v);
+}
+
+// The conversation into the context: first the old outputs of the tools, then the oldest questions with their answers.
+size_t msg_size(const Msg &m) {
+    size_t n = m.content.size() + 40;
+    for (const auto &c : m.calls) n += c.name.size() + c.args.size() + 60;
+    return n;
+}
+
+void trim_history(View *v) {
+    auto total = [v] {
+        size_t n = 0;
+        for (const auto &m : v->history) n += msg_size(m);
+        return n;
+    };
+    if (total() <= kContextChars) return;
+    for (size_t i = 0; i + 6 < v->history.size(); ++i) {
+        Msg &m = v->history[i];
+        if (m.role == "tool" && m.content.size() > 200) {
+            m.content = "[an old output, left out to save room]";
+            if (total() <= kContextChars) return;
+        }
+    }
+    while (total() > kContextChars) {
+        size_t second = 0;
+        int users = 0;
+        for (size_t i = 0; i < v->history.size(); ++i)
+            if (v->history[i].role == "user" && ++users == 2) { second = i; break; }
+        if (!second) break;
+        v->history.erase(v->history.begin(), v->history.begin() + static_cast<long>(second));
+    }
 }
 
 void read_next(View *v);
@@ -661,6 +906,34 @@ std::string openai_line(View *v, const char *line) {
                 }
                 if (think) think_delta(v, think);
                 if (text) content_delta(v, text);
+                if (d && json_object_has_member(d, "tool_calls") && JSON_NODE_HOLDS_ARRAY(json_object_get_member(d, "tool_calls"))) {
+                    JsonArray *tc = json_object_get_array_member(d, "tool_calls");   // in pieces: by index
+                    for (guint i = 0; i < json_array_get_length(tc); ++i) {
+                        if (!JSON_NODE_HOLDS_OBJECT(json_array_get_element(tc, i))) continue;
+                        JsonObject *t = json_array_get_object_element(tc, i);
+                        gint64 idx = json_object_has_member(t, "index") ? jint(t, "index") : i;
+                        if (idx < 0 || idx > 64) continue;
+                        if (v->calls.size() <= static_cast<size_t>(idx)) v->calls.resize(idx + 1);
+                        agenttools::Call &c = v->calls[idx];
+                        if (const char *id = jstr(t, "id"); id && *id) c.id = id;
+                        JsonObject *fn = jobj(t, "function");
+                        if (const char *nm = jstr(fn, "name"); nm && *nm && c.name.empty()) {
+                            c.name = nm;
+                            gtk_label_set_text(GTK_LABEL(v->busy_label), ("Preparing " + c.name + "…").c_str());
+                        }
+                        if (const char *ar = jstr(fn, "arguments")) c.args += ar;
+                        else if (JsonObject *ao = jobj(fn, "arguments")) {   // a server that sends an object
+                            JsonNode *n = json_node_alloc();
+                            json_node_init_object(n, ao);
+                            gchar *t2 = json_to_string(n, FALSE);
+                            c.args += t2;
+                            g_free(t2);
+                            json_node_unref(n);
+                        }
+                    }
+                    if (!v->first_token) v->first_token = g_get_monotonic_time();
+                    ++v->pieces;
+                }
             }
         }
         if (JsonObject *u = jobj(o, "usage")) {      // the last piece (stream_options.include_usage)
@@ -790,7 +1063,9 @@ void on_sent(GObject *src, GAsyncResult *res, gpointer p) {
     read_next(v);
 }
 
-void start_request(View *v) {
+void start_request(View *v, bool fresh) {
+    bool tools = agent(v);
+    if (tools) trim_history(v);
     JsonBuilder *b = json_builder_new();
     json_builder_begin_object(b);
     json_builder_set_member_name(b, "model");
@@ -806,6 +1081,14 @@ void start_request(View *v) {
     }
     json_builder_set_member_name(b, "messages");
     json_builder_begin_array(b);
+    if (tools) {                                   // what the agent may do, and where
+        json_builder_begin_object(b);
+        json_builder_set_member_name(b, "role");
+        json_builder_add_string_value(b, "system");
+        json_builder_set_member_name(b, "content");
+        json_builder_add_string_value(b, agenttools::system_prompt(v->dir).c_str());
+        json_builder_end_object(b);
+    }
     for (const auto &m : v->history) {
         json_builder_begin_object(b);
         json_builder_set_member_name(b, "role");
@@ -841,9 +1124,44 @@ void start_request(View *v) {
             for (const auto &i : m.images) json_builder_add_string_value(b, i.c_str());
             json_builder_end_array(b);
         }
+        if (!m.call_id.empty()) {
+            json_builder_set_member_name(b, "tool_call_id");
+            json_builder_add_string_value(b, m.call_id.c_str());
+        }
+        if (!m.calls.empty()) {
+            json_builder_set_member_name(b, "tool_calls");
+            json_builder_begin_array(b);
+            for (const auto &c : m.calls) {
+                json_builder_begin_object(b);
+                json_builder_set_member_name(b, "id");
+                json_builder_add_string_value(b, c.id.c_str());
+                json_builder_set_member_name(b, "type");
+                json_builder_add_string_value(b, "function");
+                json_builder_set_member_name(b, "function");
+                json_builder_begin_object(b);
+                json_builder_set_member_name(b, "name");
+                json_builder_add_string_value(b, c.name.c_str());
+                json_builder_set_member_name(b, "arguments");
+                json_builder_add_string_value(b, c.args.empty() ? "{}" : c.args.c_str());
+                json_builder_end_object(b);
+                json_builder_end_object(b);
+            }
+            json_builder_end_array(b);
+        }
         json_builder_end_object(b);
     }
     json_builder_end_array(b);
+    if (tools) {
+        static JsonNode *schema = [] {
+            JsonParser *p = json_parser_new();
+            json_parser_load_from_data(p, agenttools::schema(), -1, nullptr);
+            JsonNode *n = json_node_copy(json_parser_get_root(p));
+            g_object_unref(p);
+            return n;
+        }();
+        json_builder_set_member_name(b, "tools");
+        json_builder_add_value(b, json_node_copy(schema));
+    }
     json_builder_end_object(b);
     JsonGenerator *g = json_generator_new();
     JsonNode *root = json_builder_get_root(b);
@@ -858,6 +1176,8 @@ void start_request(View *v) {
     if (!msg) {
         g_free(body);
         add_row(v, note("Not an address: " + addr(v->srv) + " (Settings → Services → " + v->srv->name + ").", "ollama-error"));
+        v->steps = 0;
+        if (v->busy_now) set_busy(v, false);       // (between the steps of the agent)
         return;
     }
     GBytes *bytes = g_bytes_new_take(body, len);
@@ -868,7 +1188,10 @@ void start_request(View *v) {
     v->stopped = false;
     v->first_token = 0;
     v->pieces = 0;
-    v->turn = v->think = v->think_label = nullptr;
+    v->calls.clear();
+    v->call_i = 0;
+    if (fresh) v->turn = nullptr;                  // the steps of the agent stay under one answer
+    v->think = v->think_label = nullptr;
     set_busy(v, true, "Waiting for " + v->model + "… (a model that is not loaded yet takes a while)");
     ++v->pending;
     soup_session_send_async(session(), msg, G_PRIORITY_DEFAULT, v->cancel, on_sent, v);
@@ -876,7 +1199,13 @@ void start_request(View *v) {
 }
 
 void stop_turn(View *v) {
-    if (!v->busy_now || !v->cancel) return;
+    if (!v->busy_now) return;
+    if (v->ok_box) {                               // it waits for Yes / No: no
+        v->stopped = true;
+        answer_ok(v, 0);
+        return;
+    }
+    if (!v->cancel) return;
     v->stopped = true;
     g_cancellable_cancel(v->cancel);
 }
@@ -992,19 +1321,34 @@ void send_message(View *v) {
     gtk_text_buffer_set_text(buf, "", -1);
     v->turn = nullptr;
     add_row(v, user_bubble(text, files));
-    Msg m{"user", text, {}, {}};
+    v->steps = 0;
+    Msg m{"user", text, {}, {}, {}, {}};
     pack_files(v, files, m.content, m.images, m.mimes);
     if (m.content.empty() && m.images.empty()) return;   // nothing of it could go
     v->history.push_back(std::move(m));
     start_request(v);
 }
 
+std::string welcome_text(const View *v) {
+    std::string t = std::string("A model that runs on this computer (") + v->srv->name + " at " + addr(v->srv) +
+                    "): nothing you write leaves it.\n"
+                    "Copy (F5) in the other lister puts the selected files into the message: text files as their "
+                    "contents, pictures for the models that see them.";
+    if (agent(v))
+        return t + "\nTools are on: the model looks at the files itself, in " + v->dir +
+               " and wherever you send it. Reading, searching and listing folders run at once; writing, editing and "
+               "commands wait for your Yes.";
+    return t + " The model cannot open files or run anything itself" +
+           (v->srv->openai ? " (Tools in the head let it)." : ".");
+}
+
 void new_conversation(View *v) {
     if (v->busy_now) {
         stop_turn(v);
-        v->discard = true;
+        if (v->busy_now) v->discard = true;        // (a question to the user ends at once)
     }
     v->history.clear();
+    v->always = false;
     v->speed = 0;
     v->context = 0;
     for (GtkWidget *c = gtk_widget_get_first_child(v->list); c;) {
@@ -1014,11 +1358,7 @@ void new_conversation(View *v) {
     }
     v->turn = v->think = v->think_label = nullptr;
     end_stream(v);
-    v->welcome = note(std::string("A model that runs on this computer (") + v->srv->name + " at " + addr(v->srv) +
-                      "): nothing you write leaves it.\n"
-                      "Copy (F5) in the other lister puts the selected files into the message: text files as their "
-                      "contents, pictures for the models that see them. The model cannot open files or run anything itself.",
-                      "ollama-welcome");
+    v->welcome = note(welcome_text(v), "ollama-welcome");
     gtk_box_append(GTK_BOX(v->list), v->welcome);
     update_status(v);
     if (v->model.empty() && v->asked) {            // + after the server came up: its models again
@@ -1823,6 +2163,13 @@ void ensure_css() {
         ".ollama-chip-btn { min-height: 30px; padding: 0 10px; border-radius: 6px; background: alpha(currentColor, 0.08);"
         "  font-size: 0.92em; box-shadow: none; }"
         ".ollama-head .ollama-chip-btn { min-height: 0; padding: 4px 10px; }"
+        ".ollama-head .ollama-chip-btn:checked { background: alpha(@theme_selected_bg_color, 0.45); }"
+        ".ollama-tool { margin: 1px 0; }"
+        ".ollama-tool > expander > title { opacity: 0.7; font-size: 0.92em; }"
+        ".ollama-tool-out { font-family: monospace; font-size: 0.88em; opacity: 0.8; padding: 4px 0 6px 18px; }"
+        ".ollama-ask { margin: 4px 0 8px 0; padding: 8px 12px; border-radius: 8px; background: alpha(currentColor, 0.06); }"
+        ".ollama-ask-title { font-weight: 700; }"
+        ".ollama-ask-preview { font-family: monospace; font-size: 0.9em; }"
         ".ollama-models list { background: none; }"
         ".ollama-download { padding: 2px 4px; }"
         ".ollama-hf-list { background: none; }"
@@ -1894,6 +2241,22 @@ GtkWidget *create(FilePanel *panel, const std::string &pk) {
     g_signal_connect(v->model_btn, "clicked", G_CALLBACK(+[](GtkButton *b, gpointer p) {
         show_models(static_cast<View *>(p), GTK_WIDGET(b));
     }), v);
+    if (v->srv->openai) {                          // the agent: the model calls the tools of agenttools.cc
+        v->tools_btn = gtk_toggle_button_new_with_label("Tools");
+        gtk_widget_add_css_class(v->tools_btn, "ollama-chip-btn");
+        gtk_widget_set_focusable(v->tools_btn, FALSE);
+        gtk_widget_set_valign(v->tools_btn, GTK_ALIGN_CENTER);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(v->tools_btn), v->tools_on);
+        gtk_widget_set_tooltip_text(v->tools_btn,
+            "On: the model reads, searches and lists the files of this folder by itself; writing, editing "
+            "and commands wait for your Yes.\nOff: only the conversation (the model needs tool calling).");
+        g_signal_connect(v->tools_btn, "toggled", G_CALLBACK(+[](GtkToggleButton *b, gpointer p) {
+            auto *v = static_cast<View *>(p);
+            v->tools_on = gtk_toggle_button_get_active(b);
+            if (v->welcome) gtk_label_set_text(GTK_LABEL(v->welcome), welcome_text(v).c_str());
+        }), v);
+        gtk_box_append(GTK_BOX(head), v->tools_btn);
+    }
     gtk_box_append(GTK_BOX(head), v->model_btn);
     v->stop = head_button("opusfm-pause-symbolic", "Stop (Esc)", G_CALLBACK(+[](GtkButton *, gpointer p) {
         stop_turn(static_cast<View *>(p));

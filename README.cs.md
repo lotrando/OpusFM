@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.279-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.280-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -442,6 +442,9 @@ přepínat na předchozí / další obrázek (pak zvětšuje Ctrl + kolečko). V
   | Ctrl+Space | pauza / přehrávat |
   | Ctrl+U | ukotví přehrávač do spodní lišty / vrátí ho do vlastního okna (U = undock) |
   | Ctrl+P | otevře / schová seznam stop, playlist (šipky a Enter vyberou stopu, zavře ho i Esc) |
+- **Audioknihy s titulky:** když vedle hudebního souboru leží `.srt` (stejné jméno), přehrávač ukazuje právě čtenou
+  větu: dole na obalu, nebo bez obalu uprostřed prázdné plochy se dvěma předchozími větami slaběji nad ní. **V** je
+  schová / ukáže.
 - Ve videích: seznamy **Audio track** a **Subtitles**. Dekódování na GPU, kde to jde (`hwdec=auto-safe`).
 
 ### Markdown viewer
@@ -747,6 +750,14 @@ obrázky, přemýšlení, diktování); modely takového serveru se nastavují v
 `model: ORG/REPO` v `radiance.yaml` ho stáhne z Hugging Face). **Settings → Services → Radiance (OpenAI API)**:
 adresa (prázdná = `http://127.0.0.1:8000`; `/v1` na konci se vynechá) a API klíč, když ho server chce
 (`RADIANCE_API_KEY`; posílá se jako `Authorization: Bearer`, uložený v buttons.conf).
+
+**Tools** (přepínač v hlavičce záložky Radiance, výchozí zapnuto) z modelu udělají agenta: sám se dívá do souborů, ve
+složce záložky i kamkoli ho pošleš. Čtení souboru, hledání v souborech, hledání souborů podle jména a výpis složky
+proběhnou hned; zápis souboru, jeho úprava (barevný diff) a spuštění příkazu nejdřív ukážou, co by udělaly, s tlačítky
+**Yes / No / Always** (Always: bez ptaní až do nové konverzace). Každé volání je řádek v odpovědi
+(`→ read_file(path=main.cc)  ·  …`); kliknutím uvidíš, co nástroj modelu vrátil. Stop (Esc) to ukončí v kterémkoli
+kroku; po 30 krocích se zastaví sám. Model musí umět volat nástroje (radiance: `capabilities.tools`); vypnuté = záložka
+je jen rozhovor.
 
 ## Tox chat
 

@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.279-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.280-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -445,6 +445,9 @@ go to the previous / next picture instead (Ctrl + wheel zooms then). A big pictu
   | Ctrl+Space | pause / play |
   | Ctrl+U | docks the player into the bottom bar / back into its own window (U = undock) |
   | Ctrl+P | opens / hides the track list, the playlist (arrows and Enter pick a track, Esc closes it too) |
+- **Audiobooks with subtitles:** when an `.srt` lies beside the music file (same name), the player shows the sentence
+  being read: at the bottom of the cover, or without a cover in the middle of an empty area with the two before it
+  dimmer above it. **V** hides / shows them.
 - In videos: **Audio track** and **Subtitles** lists. Decoding on the GPU where possible (`hwdec=auto-safe`).
 
 ### Markdown viewer
@@ -760,6 +763,14 @@ head, F5, pictures, thinking, dictation); the models of such a server are set in
 `model: ORG/REPO` in `radiance.yaml` downloads it from Hugging Face). **Settings → Services → Radiance (OpenAI API)**:
 the address (empty = `http://127.0.0.1:8000`; a `/v1` at the end is left out) and the API key when the server wants one
 (`RADIANCE_API_KEY`; sent as `Authorization: Bearer`, kept in buttons.conf).
+
+**Tools** (a switch in the head of the Radiance tab, on by default) make the model an agent: it looks at the files by
+itself, in the folder of the tab and wherever you send it. Reading a file, searching inside files, finding files by name
+and listing a folder run at once; writing a file, editing one (a coloured diff) and running a command first show what
+they would do, with **Yes / No / Always** (Always: without asking until a new conversation). Each call is a line in the
+answer (`→ read_file(path=main.cc)  ·  …`); click it for what the tool gave the model. Stop (Esc) ends it at any step;
+after 30 steps it stops by itself. The model needs tool calling (radiance: `capabilities.tools`); off, the tab is only
+the conversation.
 
 ## Tox chat
 

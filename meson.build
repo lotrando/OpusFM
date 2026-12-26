@@ -1,5 +1,5 @@
 project('OpusFM', 'cpp',
-  version : '0.8.279',
+  version : '0.8.280',
   license : 'GPL-2.0-or-later',
   default_options : ['cpp_std=c++17', 'warning_level=2', 'b_lto=true'])
 
@@ -133,7 +133,7 @@ executable('opusfm',
    'src/tools/webshare.cc', 'src/tools/writeimage.cc', 'src/tools/ytview.cc',
    # src/modules/: the optional tabs (each switched by its USE flag)
    'src/modules/apps/appspane.cc', 'src/modules/claude/claudepane.cc', 'src/modules/github/githubpane.cc',
-   'src/modules/ollama/ollamapane.cc', 'src/modules/terminal/termpane.cc', 'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
+   'src/modules/ollama/ollamapane.cc', 'src/modules/ollama/agenttools.cc', 'src/modules/terminal/termpane.cc', 'src/modules/torrent/torrentpane.cc', 'src/modules/tox/toxpane.cc', 'src/modules/web/webview.cc'
   ] + tox_src,
   dependencies : [gtk4, giounix, threads, sourceview, libmpv, libsecret, taglib, zlib, dl, toxcore, pipewire, soup, qrencode, soup_t, jsonglib, soup_g, jsonglib_g, jsonglib_c, soup_o, jsonglib_o, webkit, soup_w, vte, soup_s, qrencode_s],
   # the sources: src/core (the file manager itself), src/ui (shared parts of the look), src/tools (built-in tools),

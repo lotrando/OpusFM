@@ -22,6 +22,18 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.280", {
+        {true, {"Radiance: Tools make the model an agent: it reads and searches files by itself; writing, editing and "
+                "running a command ask first (Yes / No / Always). Each call is a line in the answer, a click shows "
+                "its result.",
+                "Radiance: Tools udělají z modelu agenta: sám čte a prohledává soubory; zápis, úprava a spuštění "
+                "příkazu se nejdřív zeptají (Yes / No / Always). Každé volání je řádek v odpovědi, klik ukáže "
+                "jeho výsledek."}},
+        {true, {"Player: audiobooks with an .srt beside them show the sentence being read (on the cover, or without "
+                "a cover with the two before it). V hides / shows them.",
+                "Přehrávač: audioknihy s .srt vedle ukazují právě čtenou větu (na obalu, nebo bez obalu i se dvěma "
+                "předchozími). V je schová / ukáže."}},
+    }},
     {"0.8.279", {
         {true, {"Hyprland: the Markdown viewer (README, manual, What's new …) shows the whole document again; it showed "
                 "only its first line.",

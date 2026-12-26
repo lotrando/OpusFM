@@ -115,6 +115,12 @@ struct Player {
     std::string cover;                     // audio: the picture of the album ("" = none), for the tray icon
     bool paused = false;
     double margin_top = -1, margin_bottom = -1;   // video: room kept for the bars (video-margin-ratio-*), as set
+    // audio: subtitles (an audiobook with its .srt beside it), shown by OpusFM over the cover / in an empty area
+    GtkWidget *subs = nullptr, *sub_now = nullptr, *sub_prev = nullptr;
+    std::string sub_cur;                   // the sentence shown
+    std::vector<std::string> sub_hist;     // the two before it (shown without a cover)
+    bool sub_has = false;                  // this file has subtitles (a sentence came)
+    bool sub_visible = true;               // mpv's sub-visibility (V)
 };
 
 Player *g_cur_audio = nullptr;             // the audio player the tray icon shows and controls
@@ -291,6 +297,57 @@ void fill_page(Player *p) {
 
 bool list_open(Player *p) { return p->list_rev && gtk_revealer_get_reveal_child(GTK_REVEALER(p->list_rev)); }
 
+// ---- Music with subtitles: mpv reads the .srt (sub-auto), but draws nothing without a picture, so OpusFM shows
+// the text itself (mpv's sub-text). With a cover: the sentence at its bottom; without one: an empty area with the
+// sentence in the middle and the two before it dimmer above it. V (mpv's key) hides / shows them.
+void fit_window(Player *p);
+
+bool subs_shown(Player *p) { return p->subs && p->sub_has && p->sub_visible; }
+
+// The subtitles step aside while the track list or the page about the song lies over the cover.
+void place_subs(Player *p) {
+    if (!p->subs) return;
+    bool sheet = list_open(p) || (p->page && gtk_revealer_get_reveal_child(GTK_REVEALER(p->page)));
+    gtk_widget_set_visible(p->subs, subs_shown(p) && !sheet);
+    bool refit = false;
+    int width = subs_shown(p) ? 640 : -1;                // with subtitles the window is a bit wider: longer lines
+    int old_w = -1;
+    gtk_widget_get_size_request(p->page_box, &old_w, nullptr);
+    if (width != old_w) { gtk_widget_set_size_request(p->page_box, width, -1); refit = true; }
+    if (p->page_alone) {                                 // no cover: the empty area is there only for them
+        bool want = subs_shown(p) || sheet;
+        if (want != gtk_widget_get_visible(p->page_box)) { gtk_widget_set_visible(p->page_box, want); refit = true; }
+    }
+    if (refit && !p->docked) fit_window(p);
+}
+
+void show_sub_lines(Player *p) {
+    std::string prev;
+    for (const std::string &s : p->sub_hist) prev += (prev.empty() ? "" : "\n") + s;
+    gtk_label_set_text(GTK_LABEL(p->sub_now), p->sub_cur.c_str());
+    gtk_label_set_text(GTK_LABEL(p->sub_prev), prev.c_str());
+    gtk_widget_set_visible(p->sub_prev, p->page_alone && !prev.empty());
+}
+
+void set_sub_text(Player *p, const std::string &t) {
+    if (!p->subs || t.empty() || t == p->sub_cur) return;   // between two sentences the last one stays
+    if (!p->sub_cur.empty()) {
+        p->sub_hist.push_back(p->sub_cur);
+        if (p->sub_hist.size() > 2) p->sub_hist.erase(p->sub_hist.begin());
+    }
+    p->sub_cur = t;
+    show_sub_lines(p);
+    if (!p->sub_has) { p->sub_has = true; place_subs(p); }
+}
+
+void clear_subs(Player *p, bool all) {                      // all: another file (it may have none); else a seek
+    if (!p->subs) return;
+    p->sub_hist.clear();
+    if (all) { p->sub_cur.clear(); p->sub_has = false; }
+    show_sub_lines(p);
+    if (all) place_subs(p);
+}
+
 // The track list in the player's own window: over the cover, from its bottom edge up.
 void reveal_list(Player *p, bool on) {
     if (!p->list_rev || on == list_open(p)) return;
@@ -298,9 +355,10 @@ void reveal_list(Player *p, bool on) {
         gtk_revealer_set_reveal_child(GTK_REVEALER(p->page), FALSE);
         gtk_widget_set_can_target(p->page, FALSE);
     }
-    if (p->page_alone) gtk_widget_set_visible(p->page_box, on || gtk_revealer_get_reveal_child(GTK_REVEALER(p->page)));
+    if (p->page_alone) gtk_widget_set_visible(p->page_box, on || gtk_revealer_get_reveal_child(GTK_REVEALER(p->page)) || subs_shown(p));
     gtk_revealer_set_reveal_child(GTK_REVEALER(p->list_rev), on);
     gtk_widget_set_can_target(p->list_rev, on);
+    place_subs(p);
     if (!on) gtk_widget_grab_focus(p->area);
 }
 
@@ -323,9 +381,10 @@ void place_list(Player *p) {
 void toggle_page(Player *p) {
     if (list_open(p)) { reveal_list(p, false); return; }     // the list goes first
     bool on = !gtk_revealer_get_reveal_child(GTK_REVEALER(p->page));
-    if (p->page_alone) gtk_widget_set_visible(p->page_box, on);
+    if (p->page_alone) gtk_widget_set_visible(p->page_box, on || subs_shown(p));
     gtk_revealer_set_reveal_child(GTK_REVEALER(p->page), on);
     gtk_widget_set_can_target(p->page, on);
+    place_subs(p);
     fill_page(p);
 }
 
@@ -361,6 +420,50 @@ GtkWidget *build_page(Player *p, GtkWidget *pic) {
     }
     p->page_box = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(p->page_box), pic);
+    {   // the subtitles: under the page and the list (they step aside for them: place_subs)
+        static bool css = false;
+        if (!css) {
+            css = true;
+            GtkCssProvider *cp = gtk_css_provider_new();
+            gtk_css_provider_load_from_string(cp,
+                "label.player-sub { font-size: 1.3em; font-weight: 600; }"
+                "label.player-sub-prev { opacity: 0.5; }"
+                "box.player-subs-cover { background: rgba(0,0,0,0.62); color: white; border-radius: 8px;"
+                " padding: 6px 12px; }");
+            gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(cp),
+                                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(cp);
+        }
+        p->sub_prev = gtk_label_new("");
+        p->sub_now = gtk_label_new("");
+        for (GtkWidget *l : {p->sub_prev, p->sub_now}) {
+            gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+            gtk_label_set_wrap_mode(GTK_LABEL(l), PANGO_WRAP_WORD_CHAR);
+            gtk_label_set_justify(GTK_LABEL(l), GTK_JUSTIFY_CENTER);
+            gtk_label_set_xalign(GTK_LABEL(l), 0.5f);
+        }
+        // a long sentence (a whole paragraph of the book) must not run out of the area: the lines are limited
+        gtk_label_set_lines(GTK_LABEL(p->sub_prev), 3);
+        gtk_label_set_ellipsize(GTK_LABEL(p->sub_prev), PANGO_ELLIPSIZE_START);   // the end of what was said
+        gtk_label_set_lines(GTK_LABEL(p->sub_now), pic ? 4 : 7);
+        gtk_label_set_ellipsize(GTK_LABEL(p->sub_now), PANGO_ELLIPSIZE_END);
+        gtk_widget_add_css_class(p->sub_prev, "player-sub-prev");
+        gtk_widget_add_css_class(p->sub_now, "player-sub");
+        gtk_widget_set_visible(p->sub_prev, FALSE);
+        p->subs = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_box_append(GTK_BOX(p->subs), p->sub_prev);
+        gtk_box_append(GTK_BOX(p->subs), p->sub_now);
+        gtk_widget_set_margin_start(p->subs, 14);
+        gtk_widget_set_margin_end(p->subs, 14);
+        gtk_widget_set_margin_top(p->subs, 12);
+        gtk_widget_set_margin_bottom(p->subs, 12);
+        gtk_widget_set_valign(p->subs, pic ? GTK_ALIGN_END : GTK_ALIGN_CENTER);
+        if (pic) gtk_widget_add_css_class(p->subs, "player-subs-cover");          // readable over any picture
+        gtk_widget_set_can_target(p->subs, FALSE);
+        gtk_widget_set_visible(p->subs, FALSE);
+        gtk_overlay_add_overlay(GTK_OVERLAY(p->page_box), p->subs);
+        gtk_overlay_set_clip_overlay(GTK_OVERLAY(p->page_box), p->subs, TRUE);
+    }
     gtk_overlay_add_overlay(GTK_OVERLAY(p->page_box), p->page);
     p->list_rev = gtk_revealer_new();
     gtk_revealer_set_transition_type(GTK_REVEALER(p->list_rev), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
@@ -452,10 +555,17 @@ void handle_events(Player *p) {
             gtk_window_close(GTK_WINDOW(p->win));
             return;
         }
+        if (ev->event_id == MPV_EVENT_SEEK) clear_subs(p, false);   // the sentences before are other ones now
         if (ev->event_id != MPV_EVENT_PROPERTY_CHANGE) continue;
         auto *prop = static_cast<mpv_event_property *>(ev->data);
         if (!prop) continue;
         switch (ev->reply_userdata) {
+        case 13:  // sub-text: the sentence of the subtitles now (music: shown by us)
+            if (prop->format == MPV_FORMAT_STRING && prop->data) set_sub_text(p, *static_cast<char **>(prop->data));
+            break;
+        case 14:  // sub-visibility (V)
+            if (prop->format == MPV_FORMAT_FLAG) { p->sub_visible = *static_cast<int *>(prop->data) != 0; place_subs(p); }
+            break;
         case 1:   // time-pos
             if (prop->format == MPV_FORMAT_DOUBLE) {
                 double t = *static_cast<double *>(prop->data);
@@ -511,7 +621,11 @@ void handle_events(Player *p) {
             update_info(p);
             break;
         case 7:   // playlist-pos
-            if (prop->format == MPV_FORMAT_INT64) { p->pos = *static_cast<int64_t *>(prop->data); update_info(p); }
+            if (prop->format == MPV_FORMAT_INT64) {
+                if (*static_cast<int64_t *>(prop->data) != p->pos) clear_subs(p, true);   // another file
+                p->pos = *static_cast<int64_t *>(prop->data);
+                update_info(p);
+            }
             break;
         case 8:   // playlist-count
             if (prop->format == MPV_FORMAT_INT64) { p->count = *static_cast<int64_t *>(prop->data); update_info(p); }
@@ -1365,6 +1479,8 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
     mpv_observe_property(h, 8, "playlist-count", MPV_FORMAT_INT64);
     mpv_observe_property(h, 9, "chapter-list", MPV_FORMAT_NODE);
     mpv_observe_property(h, 10, "chapter", MPV_FORMAT_INT64);
+    mpv_observe_property(h, 13, "sub-text", MPV_FORMAT_STRING);       // music: the subtitles are shown by us
+    mpv_observe_property(h, 14, "sub-visibility", MPV_FORMAT_FLAG);
     mpv_set_wakeup_callback(h, on_wakeup, p);
 
     // Audio file: a small player with the track list; a cover (cover / folder / front .jpg .png) is shown if there is one.
