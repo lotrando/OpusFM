@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/)
-[![Version](https://img.shields.io/badge/version-0.8.280-2ea44f)](https://opusfm.works/)
+[![Version](https://img.shields.io/badge/version-0.8.281-2ea44f)](https://opusfm.works/)
 [![License](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -200,7 +200,9 @@ last come first (`~/.config/opusfm/palette-recent`). The buttons can be switched
 **Modules in tabs** (Tox, Torrents, GitHub, Apps, Claude, Ollama, Radiance): each is in one tab only; opening it again shows its tab
 in either lister (Claude, Ollama, Radiance: one tab for each folder). A folder opened over a module (a path button, a
 disk …) opens in a new tab, the module stays. Both can be changed in Settings → General → Modules (*One tab per
-module*, *Folders open beside a module*). Settings is always one tab only; a web page opens a new tab every time; *Terminal Here*
+module*, *Folders open beside a module*). What a module shows in the other lister (a torrent's files, a file received in Tox, a
+cloned repository, the folder of a terminal) never replaces the folder shown there: the tab that shows that folder
+already is chosen, else a new tab opens. Settings is always one tab only; a web page opens a new tab every time; *Terminal Here*
 opens over the list of the same tab (see [Terminal](#terminal-command-line-ssh)), other terminals in a new tab.
 
 | Key / action | What it does |

@@ -164,6 +164,21 @@ void open_place_tab(int i, GFile *dir, bool inside) {
     else L.new_tab(dir);
 }
 
+// What a module hands over (a torrent, a received file, a cloned repository, the folder of a terminal) is shown in
+// lister `o` without taking the place of the folder shown there now: the tab that shows that folder already, else a
+// new tab. A folder is opened (open_dir) or a file is selected in its folder.
+void show_in_lister(Lister &o, const std::string &path, bool open_dir) {
+    GFile *f = g_file_new_for_path(path.c_str());
+    if (open_dir) {
+        o.new_tab(f);
+    } else if (GFile *dir = g_file_get_parent(f)) {
+        o.new_tab(dir);
+        o.current().reveal(f);
+        g_object_unref(dir);
+    }
+    g_object_unref(f);
+}
+
 void goto_path(FilePanel &p, const char *path) {
     if (!path) path = g_get_home_dir();
     GFile *f = g_file_new_for_path(path);
@@ -6273,13 +6288,7 @@ void setup_terminals() {
     };
     h.another = [](const std::string &dir) { open_term_tab(dir, {}, "", false); };
     h.show_folder = [side_of](FilePanel *p, const std::string &dir) {
-        Lister &o = *g_state.lister[1 - side_of(p)];
-        if (o.current().is_chat()) {                    // a module there stays: the folder in a tab of its own
-            GFile *f = g_file_new_for_path(dir.c_str());
-            o.new_tab(f);                                // (or the tab that shows it already)
-            g_object_unref(f);
-        }
-        else goto_path(o.current(), dir.c_str());
+        show_in_lister(*g_state.lister[1 - side_of(p)], dir, true);
     };
     FilePanel::on_open_tab_ = [](FilePanel *p, GFile *dir) {
         for (int i = 0; i < 2; ++i)
@@ -8670,7 +8679,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
         int side = 1 - g_state.active;
         for (int i = 0; i < 2; ++i)
             if (g_state.lister[i] && &g_state.lister[i]->current() == tab) side = 1 - i;
-        goto_path(g_state.lister[side]->current(), dir.c_str());
+        show_in_lister(*g_state.lister[side], dir, true);
     });
     torrentpane::on_reconnect([] { torrent_server(true); });
     webview::on_magnet([](const std::string &uri) {         // a magnet clicked in a web page of OpusFM
@@ -8685,13 +8694,8 @@ void on_app_activate(GtkApplication *app, gpointer) {
         for (int i = 0; i < 2; ++i)
             if (g_state.lister[i] && &g_state.lister[i]->current() == tab) side = 1 - i;
         // a folder is opened (Settings → Services can say "only show it"); a single file is shown in its folder
-        if (g_state.buttons.torrent_open != "0" && g_file_test(path.c_str(), G_FILE_TEST_IS_DIR)) {
-            goto_path(g_state.lister[side]->current(), path.c_str());
-            return;
-        }
-        GFile *f = g_file_new_for_path(path.c_str());
-        g_state.lister[side]->current().reveal(f);
-        g_object_unref(f);
+        show_in_lister(*g_state.lister[side], path,
+                       g_state.buttons.torrent_open != "0" && g_file_test(path.c_str(), G_FILE_TEST_IS_DIR));
     });
     if (toxpane::available()) {
         toxpane::setup([](FilePanel *chat, const std::string &path) {
@@ -8699,9 +8703,7 @@ void on_app_activate(GtkApplication *app, gpointer) {
             int side = 1 - g_state.active;
             for (int i = 0; i < 2; ++i)
                 if (g_state.lister[i] && &g_state.lister[i]->current() == chat) side = 1 - i;
-            GFile *f = g_file_new_for_path(path.c_str());
-            g_state.lister[side]->current().reveal(f);
-            g_object_unref(f);
+            show_in_lister(*g_state.lister[side], path, false);
         }, [] { show_main_window(); });
     }
     // What the user sets in one tab (dragged widths, a click on a column title) is what the tabs opened later get.

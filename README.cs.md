@@ -3,7 +3,7 @@
 ![OpusFM](docs/screenshots/logo.webp)
 
 [![Web](https://img.shields.io/badge/web-opusfm.works-3584e4)](https://opusfm.works/cs/)
-[![Verze](https://img.shields.io/badge/verze-0.8.280-2ea44f)](https://opusfm.works/cs/)
+[![Verze](https://img.shields.io/badge/verze-0.8.281-2ea44f)](https://opusfm.works/cs/)
 [![Licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](LICENSE)
 [![GTK 4](https://img.shields.io/badge/GTK-4-4a86cf?logo=gtk&logoColor=white)](https://gtk.org/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-00599c?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/17)
@@ -197,7 +197,9 @@ palette: show the buttons* (`palette_chips=0` v `[ui]`).
 **Moduly v záložkách** (Tox, Torrents, GitHub, Apps, Claude, Ollama, Radiance): každý je jen v jedné záložce; když ho otevřeš znovu,
 ukáže se jeho záložka v kterémkoli listeru (Claude, Ollama, Radiance: jedna záložka pro každou složku). Složka
 otevřená nad modulem (tlačítko cesty, disk …) se otevře v nové záložce a modul zůstane. Obojí jde změnit v Settings
-→ General → Modules (*One tab per module*, *Folders open beside a module*). Settings jsou vždy jen v jedné záložce;
+→ General → Modules (*One tab per module*, *Folders open beside a module*). Co modul ukáže v druhém listeru (soubory
+torrentu, soubor přijatý v Toxu, naklonovaný repozitář, složku terminálu), nikdy nenahradí složku, která je tam
+otevřená: vybere se záložka, která tu složku už ukazuje, jinak se otevře nová. Settings jsou vždy jen v jedné záložce;
 webová stránka otevře pokaždé novou záložku; *Terminal Here* se otevře přes seznam téže záložky (viz
 [Terminál](#terminál-příkazová-řádka-ssh)), ostatní terminály v nové záložce.
 

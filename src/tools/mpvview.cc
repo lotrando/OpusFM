@@ -1538,9 +1538,9 @@ void open_impl(GtkWindow *parent, const std::string &path, GtkWidget *host) {
         gtk_widget_add_css_class(p->win, "player-win");
         if (p->audio) gtk_window_set_default_size(GTK_WINDOW(p->win), 480, -1);
         else gtk_window_set_default_size(GTK_WINDOW(p->win), 1100, 680);
-        // the title bar of all OpusFM windows (on Hyprland inside the window: no gap while it is dragged)
-        dlgframe::header(GTK_WINDOW(p->win), "OpusFM player");
-        g_object_set_data(G_OBJECT(p->win), "dlgframe-no-esc", GINT_TO_POINTER(1));   // its keys as before: Esc is not "close" here
+        // no title bar of our own (like mpv): on Hyprland it stood above the picture even maximized / in full screen;
+        // Esc, Q or the window manager close it
+        gtk_window_set_title(GTK_WINDOW(p->win), "OpusFM player");
     }
 
     p->area = gtk_gl_area_new();

@@ -448,7 +448,9 @@ void open(GtkWindow *parent, const std::string &path) {
         winsize::get(winsize::Image, 1100, 780, &ww, &wh);
         gtk_window_set_default_size(GTK_WINDOW(v->win), ww, wh);
     }
-    dlgframe::header(GTK_WINDOW(v->win), "OpusFM image viewer");
+    // no title bar of our own (like the player): on Hyprland it stood above the picture even maximized / in full
+    // screen; Esc, Q or the window manager close it
+    gtk_window_set_title(GTK_WINDOW(v->win), "OpusFM image viewer");
 
     v->pic = gtk_picture_new();
     gtk_picture_set_alternative_text(GTK_PICTURE(v->pic), "picture");

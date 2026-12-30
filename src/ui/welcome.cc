@@ -22,6 +22,16 @@ struct Text { const char *en, *cs; };
 struct Item { bool fix; Text text; };
 struct Release { const char *version; std::vector<Item> items; };
 const std::vector<Release> kNews = {
+    {"0.8.281", {
+        {true, {"A torrent opened from the Torrents tab (and a file received in Tox, a cloned repository, the folder of "
+                "a terminal) no longer replaces the folder of the other lister: the tab with that folder, else a new tab.",
+                "Torrent otevřený ze záložky Torrents (a soubor přijatý v Toxu, naklonovaný repozitář, složka "
+                "terminálu) už nenahradí složku v druhém listeru: záložka s tou složkou, jinak nová záložka."}},
+        {true, {"Player and image viewer without a title bar (like mpv): on Hyprland it stood above the picture even "
+                "maximized and in full screen. Esc or Q closes them.",
+                "Přehrávač a prohlížeč obrázků bez titulkové lišty (jako mpv): na Hyprlandu stála nad obrazem i "
+                "maximalizovaná a na celé obrazovce. Zavře je Esc nebo Q."}},
+    }},
     {"0.8.280", {
         {true, {"Radiance: Tools make the model an agent: it reads and searches files by itself; writing, editing and "
                 "running a command ask first (Yes / No / Always). Each call is a line in the answer, a click shows "
